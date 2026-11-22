@@ -95,10 +95,21 @@ class IndexedProduct:
     serving_g: float = 0.0
 
 
+# Package words MFDS spells in English inside Korean product names ("진라면Cup매운맛"): one key
+# spelling on both the query and the index side. Keep in sync with scripts/build_product_index.py.
+KEY_SPELLING_SYNONYMS: tuple[tuple[str, str], ...] = (("cup", "컵"),)
+
+
+def _apply_key_synonyms(key: str) -> str:
+    for spelled, canonical in KEY_SPELLING_SYNONYMS:
+        key = key.replace(spelled, canonical)
+    return key
+
+
 def _norm_key(value: str) -> str:
     import re
     value = re.sub(r"[\(\[\{（【].*?[\)\]\}）】]", " ", value or "")
-    return re.sub(r"[^0-9A-Za-z가-힣]", "", value).lower()
+    return _apply_key_synonyms(re.sub(r"[^0-9A-Za-z가-힣]", "", value).lower())
 
 
 @lru_cache(maxsize=1)
@@ -111,9 +122,13 @@ def _processed_index() -> dict[str, IndexedProduct]:
         return index
     with PROCESSED_INDEX_CSV.open(encoding="utf-8") as handle:
         for row in csv.DictReader(handle):
+            key = _apply_key_synonyms(row["key"])
+            # an index built before the synonym existed: the Korean spelling wins a collision
+            if key != row["key"] and key in index:
+                continue
             try:
-                index[row["key"]] = IndexedProduct(
-                    key=row["key"], name=row["name"], kcal_100=float(row["kcal_100"]),
+                index[key] = IndexedProduct(
+                    key=key, name=row["name"], kcal_100=float(row["kcal_100"]),
                     protein_100=float(row["protein_100"]), carbs_100=float(row["carbs_100"]),
                     fat_100=float(row["fat_100"]), unit_g=float(row["unit_g"]),
                     package_sizes=tuple(float(x) for x in row["package_sizes"].split("|") if x),
@@ -284,6 +299,11 @@ def find_processed_product(food_name: Optional[str], allow_single_line: bool = T
     family += [p for k, p in index.items()
                if k.endswith(key) and k != key and len(k) - len(key) <= _MAX_BRAND_PREFIX
                and _is_packaged(p) and p not in family]
+    # a line sold both ready-to-drink and as powder (단백질 쉐이크): the powder row is not the guess
+    # (it portions per stick); a powder-only line (커피믹스) keeps its rows
+    solid = [p for p in family if not _is_powder_drink(p)]
+    if solid:
+        family = solid
     # A product line ("몽쉘 …", "포카칩 …") has several variants from one company. A one-off
     # longer name ("삶은계란모양구미") or a word many makers use is not the product the user named.
     if (allow_single_line and len(family) == 1 and len(key) >= 3 and family[0].key.startswith(key)
@@ -315,9 +335,24 @@ def _single_serve_package(product: IndexedProduct) -> Optional[float]:
     return min(fits) if fits else None
 
 
+# A per-100 g drink-category row this dense is a powder (커피믹스, 코코아, 미숫가루), sold as sticks:
+# the label package is the box (234 g) and the MFDS serving is blank, so one stick is a category
+# constant (instant coffee-mix sticks are 11.7-12 g).
+_POWDER_DRINK_MIN_KCAL_100 = 300.0
+_POWDER_STICK_G = 12.0
+_POWDER_STICK_UNITS = {"", "개", "봉", "봉지", "스틱", "포"}
+
+
+def _is_powder_drink(product: IndexedProduct) -> bool:
+    return product.category_lv3 == "음료류" and product.kcal_100 > _POWDER_DRINK_MIN_KCAL_100
+
+
 def _indexed_grams(product: IndexedProduct, food_name: str, qty: float, unit: str) -> Optional[float]:
     if unit in GRAM_UNITS:
         return qty
+    if _is_powder_drink(product):
+        # "화이트골드 2봉" = two sticks; a 병 / 캔 / 잔 is a made drink, not this powder row
+        return qty * _POWDER_STICK_G if unit in _POWDER_STICK_UNITS else None
     if unit in _CONTAINER_UNITS:
         sizes = product.package_sizes or (product.unit_g,)
         if unit == "캔":
@@ -413,6 +448,7 @@ def product_nutrition(food_name: Optional[str], amount, unit: Optional[str],
 
 
 _FAMILY_MIN_ROWS = 3
+_FEW_CONTAINED_MIN_KEY = 4
 _FAMILY_MAX_UNIT_G = 1000.0
 
 
@@ -443,6 +479,24 @@ def _median(values: list[float]) -> float:
     return values[mid] if len(values) % 2 else (values[mid - 1] + values[mid]) / 2.0
 
 
+def _few_contained_rows(food_name: str) -> tuple[IndexedProduct, ...]:
+    """A product name the user shortened ("화이트골드" -> Maxim 화이트골드 커피믹스): the one or two
+    rows of one category whose key contains it. The leading brand word may be spelled differently
+    from the label ("맥심" vs "Maxim"), so a branded name also tries the words after it."""
+    names = [food_name]
+    words = food_name.split()
+    if len(words) >= 2 and _names_a_brand(food_name):
+        names.append(" ".join(words[1:]))
+    for name in names:
+        key = _norm_key(name)
+        if len(key) < _FEW_CONTAINED_MIN_KEY or _is_generic_query(name):
+            continue
+        contained = [p for k, p in _processed_index().items() if key in k]
+        if 1 <= len(contained) < _FAMILY_MIN_ROWS and len({p.category_lv3 for p in contained}) == 1:
+            return tuple(contained)
+    return ()
+
+
 def product_family_density(food_name: Optional[str]) -> Optional[dict]:
     """Median per-100 g label values (and median unit weight) of the processed-index rows that
     name `food_name` (exact key, product line, or keys containing it). Used only when the LLM's
@@ -451,18 +505,23 @@ def product_family_density(food_name: Optional[str]) -> Optional[dict]:
     if key:
         rows = _family_rows(key)
         if not rows:
+            rows = _few_contained_rows(food_name or "")
+        if not rows:
             return None
         kcals = [p.kcal_100 for p in rows]
         median_kcal = _median(kcals)
         # interquartile window: drop powders / dried mixes far from the line's typical density
         kept = [p for p in rows if 0.5 * median_kcal <= p.kcal_100 <= 2.0 * median_kcal] or list(rows)
         units = [p.unit_g for p in kept if 0 < p.unit_g <= _FAMILY_MAX_UNIT_G]
+        unit_g = _median(units) if units else None
+        if all(_is_powder_drink(p) for p in kept):
+            unit_g = _POWDER_STICK_G  # coffee-mix / cocoa line: one stick, not the box
         return {
             "kcal_100": _median([p.kcal_100 for p in kept]),
             "protein_100": _median([p.protein_100 for p in kept]),
             "carbs_100": _median([p.carbs_100 for p in kept]),
             "fat_100": _median([p.fat_100 for p in kept]),
-            "unit_g": _median(units) if units else None,
+            "unit_g": unit_g,
             "rows": len(kept),
             "key": key,
         }

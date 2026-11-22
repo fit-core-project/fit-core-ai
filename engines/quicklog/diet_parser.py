@@ -1019,7 +1019,86 @@ def _drop_placeholder_amounts(parsed: ParsedDietLog, user_text: str) -> ParsedDi
     return ParsedDietLog(items=fixed)
 
 
+# "영수증 … / 나는 국수 1그릇", "그중 내가 먹은 건": what follows is the eater's own portion.
+_EATER_MARKER_RE = re.compile(r"(?:나는|내가|내꺼|내\s*꺼|내\s*몫|그\s*중(?:에)?|먹은\s*건|저는)\s")
+# The text before the marker must read as an order / receipt / shared table, not an earlier meal.
+_ORDER_CUE_RE = re.compile(
+    r"영수증|결제|주문|계산|시킴|시켰|시킨|세트|나눠|[둘셋넷]이(?:서)?|\d+\s*명|[두세네]\s*명|다\s*같이|같이\s*먹")
+# The later clause adds to the earlier eating ("우유 1잔 더", "또 커피") or is another meal / time.
+_ADDITIVE_RE = re.compile(r"더|또|추가|한\s*번\s*더")
+_MEAL_TIME_RE = re.compile(r"아침|점심|저녁|밤|새벽|오전|오후|야식|간식|자기\s*전|자기전|후식|디저트|다음")
+
+
+def _same_food_name(a: str | None, b: str | None) -> bool:
+    """"잔치국수" / "잔치국수", "해물파전" / "파전": one names the other (Korean head-final)."""
+    a, b = "".join((a or "").split()), "".join((b or "").split())
+    if not a or not b:
+        return False
+    return a == b or (len(b) >= 2 and a.endswith(b)) or (len(a) >= 2 and b.endswith(a))
+
+
+def _names_ordered_food(ordered: str | None, eaten: str | None) -> bool:
+    """The eaten mention names the ordered food: the same name or its head noun ("잔치국수" ->
+    "국수"), never a longer variant ("커피" -> "아이스커피" is another drink)."""
+    a, b = "".join((ordered or "").split()), "".join((eaten or "").split())
+    return bool(a and b) and (a == b or (len(b) >= 2 and a.endswith(b)))
+
+
+def _mentions_food(text: str, food_name: str | None) -> bool:
+    """The text names the food, or its head noun ("잔치국수" is mentioned by "국수 1그릇")."""
+    compact_text = "".join((text or "").split())
+    name = "".join((food_name or "").split())
+    if not name or not compact_text:
+        return False
+    return any(name[i:] in compact_text for i in range(max(1, len(name) - 1)))
+
+
+def _not_more_than(ordered: DietParseItem, eaten: DietParseItem) -> bool:
+    """An eaten portion of an order is at most the ordered amount (same unit)."""
+    if (ordered.unit or "").strip() != (eaten.unit or "").strip():
+        return True
+    try:
+        return float(eaten.amount if eaten.amount is not None else 1.0) <= float(
+            ordered.amount if ordered.amount is not None else 1.0)
+    except (TypeError, ValueError):
+        return True
+
+
 def _reconcile_amounts_with_text(parsed: ParsedDietLog, user_text: str) -> ParsedDietLog:
+    """Receipt / order list followed by the eater's own portion ("잔치국수 2그릇 / 막걸리 1병 /
+    나는 국수 1그릇이랑 막걸리 반병"): a food listed again after the eater marker was eaten in the
+    later amount, so its earlier (ordered) mentions are dropped and the kept mention is checked
+    against the text after the marker only. This applies only when the text before the marker is
+    an order (receipt / 시킴 / shared-table cue) and the later clause neither adds to it (더, 또)
+    nor names another meal or time ("아침 우유 1잔 … 자기 전에 나는 우유 1잔" keeps both), and the
+    eaten amount is not larger than the ordered one. Everything else: `_reconcile_with_literal_amounts`."""
+    text = user_text or ""
+    marker = _EATER_MARKER_RE.search(text)
+    items = list(parsed.items)
+    if marker is None:
+        return _reconcile_with_literal_amounts(parsed, text)
+    ordered_text, eaten_text = text[:marker.start()], text[marker.start():]
+    if (not _ORDER_CUE_RE.search(ordered_text) or _ADDITIVE_RE.search(eaten_text)
+            or _MEAL_TIME_RE.search(eaten_text)):
+        return _reconcile_with_literal_amounts(parsed, text)
+    repeated = [_mentions_food(ordered_text, item.food_name) and any(
+        _names_ordered_food(item.food_name, later.food_name) and _mentions_food(eaten_text, later.food_name)
+        and _not_more_than(item, later)
+        for later in items[i + 1:]) for i, item in enumerate(items)]
+    if not any(repeated):
+        return _reconcile_with_literal_amounts(parsed, text)
+    fixed = []
+    for i, item in enumerate(items):
+        if repeated[i]:
+            continue  # the ordered amount; the eaten mention follows
+        listed_before = any(repeated[j] and _names_ordered_food(items[j].food_name, item.food_name)
+                            for j in range(i))
+        scope = eaten_text if listed_before else text
+        fixed.extend(_reconcile_with_literal_amounts(ParsedDietLog(items=[item]), scope).items)
+    return ParsedDietLog(items=fixed)
+
+
+def _reconcile_with_literal_amounts(parsed: ParsedDietLog, user_text: str) -> ParsedDietLog:
     """LLM 이 "계란 2개" 를 200 g 처럼 임의 환산한 경우 사용자가 쓴 수량/단위로 되돌린다."""
     literal = {}
     for item in _deterministic_diet_parse(user_text).items:
@@ -1231,10 +1310,57 @@ def _leftover_factor(item: DietParseItem, items: list[DietParseItem], user_text:
     return 0.5 if target is item and positions[id(item)] >= 0 else 1.0
 
 
+# "안주는 셋이서", "음식은 둘이 나눠": every food item (not the drinks) was shared.
+_SHARE_TOPIC_ALL_FOOD = frozenset({"안주", "음식", "요리", "메뉴"})
+_TOPIC_BEFORE_SHARE_RE = re.compile(r"([가-힣A-Za-z]+?)(?:은|는)\s*$")
+_ITEM_SEGMENT_SPLIT_RE = re.compile(r"[/,·\n]")
+
+
+def _share_targets(parsed: ParsedDietLog, user_text: str) -> list[DietParseItem] | None:
+    """The items a sharing phrase is about, when the text scopes it; None = the whole log.
+
+    - a topic-marked name right before the phrase: "막걸리는 셋이 나눠 마심" -> 막걸리 only
+      ("안주는 / 음식은" -> every non-drink item);
+    - a parenthesised phrase right after an item: "로제떡볶이 1인분 (둘이서 나눠 먹음)" -> that item.
+    """
+    text = user_text or ""
+    m = _SHARE_RE.search(text)
+    if not m:
+        return None
+    before = text[:m.start()]
+    topic = _TOPIC_BEFORE_SHARE_RE.search(before)
+    if topic:
+        word = topic.group(1)
+        if word in _SHARE_TOPIC_ALL_FOOD:
+            # the shared dishes, not a personal 공기밥 / 짜장면 1그릇 next to them (same guard as
+            # the whole-log rule); a table of only personal portions is all shared
+            food = [i for i in parsed.items if not _is_drink_item(i)]
+            return [i for i in food if _has_nutrition(i) and not _is_personal_portion(i)] or food
+        named = [i for i in parsed.items if _same_food_name(i.food_name, word)]
+        if named:
+            return named
+    paren = before.rfind("(")
+    if paren >= 0 and ")" not in before[paren:]:
+        segment = "".join(_ITEM_SEGMENT_SPLIT_RE.split(before[:paren])[-1].split())
+        named = [i for i in parsed.items if "".join((i.food_name or "").split()) and
+                 "".join((i.food_name or "").split()) in segment]
+        if named:
+            return named
+    return None
+
+
 def _apply_portion_context(parsed: ParsedDietLog, user_text: str) -> ParsedDietLog:
-    """Size words scale the item next to them; sharing ("둘이서") divides every item;
-    "반은 남김" halves the item it follows."""
+    """Size words scale the item next to them; sharing ("둘이서") divides every item, or only the
+    items the phrase is scoped to (`_share_targets`); "반은 남김" halves the item it follows."""
     divisor = _share_divisor(user_text)
+    targets = _share_targets(parsed, user_text) if divisor != 1.0 else None
+    if targets is not None:
+        target_ids = {id(i) for i in targets}
+        return ParsedDietLog(items=[
+            _scale_item(i, _size_factor(i.food_name, user_text) * _leftover_factor(i, parsed.items, user_text)
+                        / (divisor if id(i) in target_ids else 1.0))
+            for i in parsed.items
+        ])
     shared = {id(i) for i in parsed.items if _has_nutrition(i) and not _is_personal_portion(i)}
     if not any(not _is_drink_item(i) for i in parsed.items if id(i) in shared):
         shared = set()  # only drinks shared ("소주 1병 맥주 2캔 둘이"): every drink is divided

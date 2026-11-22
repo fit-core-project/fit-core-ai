@@ -665,4 +665,46 @@ def rerank_food_candidates(
         # report no DB hit instead of a wrong one.
         return []
     reranked = sorted(plausible, key=lambda candidate: _rerank_key(analysis, candidate), reverse=True)
-    return reranked[:final_k]
+    return _promote_specific_dish_row(analysis, reranked)[:final_k]
+
+
+_SPECIFIC_DISH_MIN_KCAL_GAP = 0.3
+
+
+def _row_kcal(candidate: FoodSearchCandidate) -> float:
+    try:
+        return float(get_food_candidate_metadata(candidate.document).get("kcal") or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _promote_specific_dish_row(analysis: FoodQueryAnalysis,
+                               reranked: list[FoodSearchCandidate]) -> list[FoodSearchCandidate]:
+    """MFDS names dish variants "<head> <specific dish>" ("국밥 순대국밥", "떡볶이 치즈떡볶이").
+    When the top row is the bare head dish but a dish row in the pool names the whole query as one
+    of its later words under that head (its rep_name a strict suffix of the query), that row is
+    the food the user named. Only when the densities differ materially (> 30 %): otherwise the
+    head row is an equally good answer."""
+    if not reranked or analysis.protected:
+        return reranked
+    query = _compact_food_text(analysis.normalized_query)
+    top = reranked[0]
+    if len(query) < 3 or _compact_food_text(get_food_candidate_name(top.document)) == query:
+        return reranked
+    top_meta = get_food_candidate_metadata(top.document)
+    for candidate in reranked[1:]:
+        meta = get_food_candidate_metadata(candidate.document)
+        if (meta.get("data_type") or "") != "음식":
+            continue  # a raw-ingredient row ("옥수수 찰옥수수 말린것") is not a dish variant
+        rep = _compact_food_text(get_food_candidate_rep_name(candidate.document))
+        if not rep or rep == query or not query.endswith(rep):
+            continue
+        if query not in _name_words(get_food_candidate_name(candidate.document))[1:]:
+            continue
+        if meta.get("basis_unit") != top_meta.get("basis_unit"):
+            continue
+        kcal, top_kcal = _row_kcal(candidate), _row_kcal(top)
+        if kcal <= 0 or abs(top_kcal - kcal) / kcal <= _SPECIFIC_DISH_MIN_KCAL_GAP:
+            continue
+        return [candidate] + [c for c in reranked if c is not candidate]
+    return reranked

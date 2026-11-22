@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import functools
+from collections import Counter
 import csv
 import re
 import os
@@ -26,6 +27,7 @@ from engines.food.food_query_normalization import analyze_food_query_for_search
 from engines.food.food_query_normalization import build_food_search_queries
 from engines.food.food_units import (
     FOOD_UNIT_GRAMS,
+    SERVING_GRAMS_BY_SUFFIX,
     GRAM_UNITS,
     UNIT_DEFAULT_GRAMS,
     category_portion_grams,
@@ -179,6 +181,21 @@ def _dish_rows_by_suffix() -> dict[str, list[dict]]:
     return out
 
 
+_CATEGORY_VARIANT_SHARE = 0.8
+
+
+def _is_head_noun_bucket(suffix: str, rows: list[dict]) -> bool:
+    """A suffix bucket names a dish category (볶음, 버거) unless it is a variant word inside one
+    dish family: "골드" is 239 "피자 … 골드 (L)" crust rows, so "화이트골드" is not a pizza.
+    Rejected when >= 80 % of its rows share one rep_name that does not itself end with the suffix,
+    unless the portion tables know the suffix as a dish word ("파스타" rows are rep 스파게티)."""
+    if suffix in SERVING_GRAMS_BY_SUFFIX or suffix in FOOD_UNIT_GRAMS:
+        return True
+    reps = Counter("".join((r.get("rep_name") or "").split()) for r in rows)
+    rep, count = reps.most_common(1)[0]
+    return not (count / len(rows) >= _CATEGORY_VARIANT_SHARE and not rep.endswith(suffix))
+
+
 def category_nutrition(food_name: str, amount=None, unit=None) -> dict | None:
     """Deterministic fallback when no DB row names the food: the median kcal/macros per 100 of the
     dish rows whose representative name is the query's head noun (longest rep_name the name ends
@@ -193,6 +210,8 @@ def category_nutrition(food_name: str, amount=None, unit=None) -> dict | None:
         if len(compact) > size and len(by_suffix.get(suffix, ())) >= _CATEGORY_MIN_ROWS:
             best = suffix
             break
+    if best and not _is_head_noun_bucket(best, by_suffix[best]):
+        return None
     rows = by_suffix.get(best) if best else None
     if not rows:
         return None

@@ -24,14 +24,18 @@ ROOT = Path(__file__).resolve().parents[1]
 RAW_GLOB = str(ROOT / "data" / "food_db" / "raw" / "식품의약품안전처_통합식품영양성분정보(가공식품)_*.csv")
 OUT = ROOT / "data" / "food_db" / "processed_product_index.csv"
 
+KEY_SPELLING_SYNONYMS: tuple[tuple[str, str], ...] = (("cup", "컵"),)
 _SIZE_RE = re.compile(r"^\s*([\d.]+)\s*(kg|g|ml|mL|l|L)\b")
 _BRACKETS_RE = re.compile(r"[\(\[\{（【].*?[\)\]\}）】]")
 
 
 def normalise_name(name: str) -> str:
     name = _BRACKETS_RE.sub(" ", name or "")
-    name = re.sub(r"[^0-9A-Za-z가-힣]", "", name)
-    return name.lower()
+    name = re.sub(r"[^0-9A-Za-z가-힣]", "", name).lower()
+    # same key spelling as engines/food/curated_products.KEY_SPELLING_SYNONYMS ("진라면Cup" = 진라면컵)
+    for spelled, canonical in KEY_SPELLING_SYNONYMS:
+        name = name.replace(spelled, canonical)
+    return name
 
 
 def grams(size: str) -> float | None:
@@ -85,6 +89,39 @@ def serving_grams(text: str, name: str = "") -> float | None:
     return float(m.group(1)) if m else None
 
 
+# Same threshold as engines/food/curated_products._POWDER_DRINK_MIN_KCAL_100.
+POWDER_DRINK_MIN_KCAL_100 = 300.0
+
+
+def is_entry_error(kcal100: float, category_lv3: str, basis: str) -> bool:
+    """Entry errors seen in the data: per-package energy typed into the per-100ml field
+    (칠성사이다 215, 코카-콜라 158 kcal/100ml). Real drinks stay well under 120 per 100 ml.
+    A per-100 g drink-category row denser than that is kept only when it is a real powder
+    (coffee mix, cocoa, grain powder ~400 kcal/100 g); the 120-300 band is 액상차 청 /
+    concentrate bases, which would inflate a ready-to-drink key of the same name."""
+    if kcal100 > 900:
+        return True
+    if "음료" not in category_lv3 or kcal100 <= 120:
+        return False
+    ml_basis = "ml" in basis.lower()
+    return ml_basis or kcal100 <= POWDER_DRINK_MIN_KCAL_100
+
+
+def is_powder_row(row: dict) -> bool:
+    return "음료" in row["category_lv3"] and row["kcal_100"] > POWDER_DRINK_MIN_KCAL_100
+
+
+def single_basis(rows: list[dict]) -> list[dict]:
+    """Never median a drink powder (per-100 g, > 300 kcal) with ready-to-drink rows of the same
+    name (구기자차 tea 50 + 구기자차 powder 328 -> 189): keep the majority reading, ties keep
+    the ready-to-drink rows. Ready-to-drink rows on a g or ml basis (both <= 120) mix as before."""
+    powder = [r for r in rows if is_powder_row(r)]
+    if not powder or len(powder) == len(rows):
+        return rows
+    drink = [r for r in rows if not is_powder_row(r)]
+    return powder if len(powder) > len(drink) else drink
+
+
 def main() -> int:
     files = sorted(glob.glob(RAW_GLOB))
     if not files:
@@ -103,10 +140,7 @@ def main() -> int:
                 continue
             per100 = 100.0 / basis
             kcal100 = kcal * per100
-            is_drink = "음료" in (row.get("FOOD_LV3_NM") or "")
-            # Entry errors seen in the data: per-package energy typed into the per-100ml field
-            # (칠성사이다 215, 코카-콜라 158 kcal/100ml). Real drinks stay well under 120.
-            if kcal100 > 900 or (is_drink and kcal100 > 120):
+            if is_entry_error(kcal100, row.get("FOOD_LV3_NM") or "", row.get("NUT_CON_SRTR_QUA") or ""):
                 dropped += 1
                 continue
             groups[key].append({
@@ -131,6 +165,7 @@ def main() -> int:
         writer = csv.DictWriter(handle, fieldnames=fields)
         writer.writeheader()
         for key, rows in groups.items():
+            rows = single_basis(rows)
             med = {f: statistics.median(r[f] for r in rows) for f in ("kcal_100", "protein_100", "carbs_100", "fat_100")}
             rep = min(rows, key=lambda r: abs(r["kcal_100"] - med["kcal_100"]))
             sizes = sorted({r["package_g"] for r in rows if r["package_g"]})

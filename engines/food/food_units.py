@@ -231,6 +231,12 @@ SERVING_GRAMS_BY_SUFFIX: dict[str, float] = {
     "빙수": 500.0, "카푸치노": 355.0, "에이드": 450.0, "스무디": 400.0, "쉐이크": 400.0, "밀크티": 400.0, "차": 300.0, "식혜": 240.0,
     "아메리카노": 355.0, "커피": 355.0, "라떼": 355.0, "우유": 200.0, "콜라": 355.0,
 }
+# 컵 of a solid food with a cup-sized serving (감자튀김 120 g) is one serving; drinks keep 컵 =
+# 200 ml, and handful-sized servings (견과 25 g) or table dishes (> 250 g) keep the default.
+_CUP_SERVING_MIN_G = 100.0
+_CUP_SERVING_MAX_G = 250.0
+_LIQUID_NAME_RE = re.compile(
+    r"커피|라떼|아메리카노|티$|차$|에이드|주스|스무디|쉐이크|음료|우유|식혜|콜라|사이다|맥주|국$|탕$|수프|스프")
 # Units that mean "one serving of this dish" rather than a fixed weight.
 _SERVING_UNITS = {"인분", "그릇", "접시", "개", "마리", "판", "공기", "대접", "뚝배기", "잔", "serving", "bowl", "plate"}
 
@@ -370,6 +376,11 @@ def resolve_portion_grams(food_name: str | None, amount, unit: str | None) -> fl
             return amount * UNIT_DEFAULT_GRAMS["개"]
         return amount
     overrides = food_unit_overrides(food_name)
+    if u == "컵" and u not in overrides and not _LIQUID_NAME_RE.search(_food_key(food_name)):
+        # "감자튀김 한 컵": a snack served in a cup is one serving of it, not 200 ml of liquid
+        serving = serving_grams(food_name)
+        if serving is not None and _CUP_SERVING_MIN_G <= serving <= _CUP_SERVING_MAX_G:
+            return amount * serving
     if u not in overrides and u in _SERVING_UNITS:
         serving = serving_grams(food_name)
         if serving is not None:
@@ -519,3 +530,32 @@ def category_portion_grams(meta: dict | None, food_name: str | None, amount, uni
             and not _NOT_FISH_RE.search((meta.get("name") or "") + (food_name or ""))):
         return _FISH_PIECE_G * n
     return None
+
+
+# ---------- Piece weights derived from MFDS multi-count dish rows ----------
+# MFDS 통합식품영양성분정보(음식) 20260429 rows named "(N개입)" / "N개" with a real 식품중량:
+# median 식품중량 / N per 대표식품명 (scripts/build_piece_weights.py; n = supporting rows).
+# Fried / snack reps only: bakery multi-packs are mini breads and are skipped by the script, as
+# are rows naming another cut (닭다리튀김_봉 = drumettes; 닭튀김 rows are all wings / tenders).
+# Hand-set "개" weights above win; a new key keeps its head-noun entry's other units.
+MFDS_PIECE_GRAMS: dict[str, float] = {
+    "닭다리튀김": 82.0,  # n=1 (the "(1조각)" drumstick row)
+    "도넛": 35.0,  # n=16
+    "새우튀김": 25.0,  # n=2
+    "츄러스": 62.1,  # n=2
+    "치즈볼": 28.3,  # n=1
+    "치즈스틱": 22.0,  # n=4
+    "호떡": 49.0,  # n=1
+}
+
+
+def _merge_mfds_piece_grams() -> None:
+    for key, grams in MFDS_PIECE_GRAMS.items():
+        inherited = dict(food_unit_overrides(key))  # e.g. a suffix entry's 조각 keeps applying
+        if "개" in inherited:
+            continue
+        inherited["개"] = grams
+        FOOD_UNIT_GRAMS[key] = inherited
+
+
+_merge_mfds_piece_grams()
