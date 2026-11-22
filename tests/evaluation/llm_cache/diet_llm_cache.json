@@ -11986,5 +11986,1310 @@
   "provider": "local",
   "model": "gemma4:latest",
   "raw_json": true
+ },
+ "직관 승리 기념 #후라이드치킨 반마리 #카스 한캔 #야구장": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"후라이드치킨\",\"amount\":0.5,\"unit\":\"마리\",\"protein_g\":35.0,\"carbs_g\":15.0,\"fat_g\":25.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"카스\",\"amount\":1.0,\"unit\":\"캔\",\"protein_g\":0.0,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:07:30",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "#집관 #양념치킨 3조각 #포카리스웨트 한캔 오늘 연장까지 감": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"양념치킨\",\"amount\":3.0,\"unit\":\"조각\",\"protein_g\":25.0,\"carbs_g\":45.0,\"fat_g\":18.0,\"meal_type\":\"null\",\"time_of_day\":null},{\"food_name\":\"포카리스웨트\",\"amount\":1.0,\"unit\":\"캔\",\"protein_g\":0.0,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":\"null\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:07:34",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "#야구장먹방 #츄러스 1개 #그릴소시지 1개 #비타500": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"츄러스\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":2.3,\"carbs_g\":48.6,\"fat_g\":9.7,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"그릴소시지\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":15.0,\"carbs_g\":2.0,\"fat_g\":8.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"비타500\",\"amount\":1.0,\"unit\":\"병\",\"protein_g\":0.0,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:07:38",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "#축구직관 #핫도그 하나 #포카리스웨트 한캔": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"핫도그\",\"amount\":1.0,\"unit\"null,\"protein_g\":35.0,\"carbs_g\":45.0,\"fat_g\":12.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"포카리스웨트\",\"amount\":1.0,\"unit\":\"캔\",\"protein_g\":0.0,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:07:40",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "📸 3루 응원석 오늘의 한상: 컵떡볶이 한 컵이랑 그릴소시지 1개": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"컵떡볶이\",\"amount\":1.0,\"unit\":\"컵\",\"protein_g\":15.0,\"carbs_g\":30.0,\"fat_g\":8.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"그릴소시지\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":12.0,\"carbs_g\":1.0,\"fat_g\":5.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:07:43",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "사진 속 저 팝콘 한 봉지 친구랑 반띵함 ㅎ 콜라 1캔은 내 거": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"팝콘\",\"amount\":null,\"unit\":\"봉지\",\"protein_g\":0.0,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"콜라\",\"amount\":1.0,\"unit\":\"캔\",\"protein_g\":0.0,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:07:45",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "경기 전 구장 앞에서 산 김밥 한 줄 + 바나나맛우유 하나, 직관 루틴 완성 📷": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"김밥\",\"amount\":1.0,\"unit\":\"줄\",\"protein_g\":25.0,\"carbs_g\":30.0,\"fat_g\":8.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"바나나맛우유\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":7.0,\"carbs_g\":15.0,\"fat_g\":3.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:07:47",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "치맥 인증샷 🍗🍺 후라이드 두 조각에 카스 생맥주 한 잔, 감자튀김은 조금": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"후라이드\",\"amount\":2.0,\"unit\":\"조각\",\"protein_g\":35.0,\"carbs_g\":40.0,\"fat_g\":15.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"카스 생맥주\",\"amount\":1.0,\"unit\":\"잔\",\"protein_g\":0.0,\"carbs_g\":20.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"감자튀김\",\"amount\":null,\"unit\":null,\"protein_g\":1.5,\"carbs_g\":3.0,\"fat_g\":2.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:07:50",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "야구장 가면 가볍게 먹으려 했는데 결국 후라이드 한 마리 시켜서 셋이 나눠 먹음. 콜라는 각자 한 캔": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"후라이드 치킨\",\"amount\":1.0,\"unit\":\"마리\",\"protein_g\":35.0,\"carbs_g\":20.0,\"fat_g\":15.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"콜라\",\"amount\":3.0,\"unit\":\"캔\",\"protein_g\":0.0,\"carbs_g\":45.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:07:52",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "맥주는 참으려 했는데 카스 한 캔 마셔버렸고 감자튀김도 한 컵 먹음": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"카스\",\"amount\":1.0,\"unit\":\"캔\",\"protein_g\":0.0,\"carbs_g\":20.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"감자튀김\",\"amount\":1.0,\"unit\":\"컵\",\"protein_g\":5.0,\"carbs_g\":30.0,\"fat_g\":8.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:07:55",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "샐러드 싸가려다 귀찮아서 구장 매점에서 핫도그 2개랑 바나나맛우유 하나 사 먹음": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"핫도그\",\"amount\":2.0,\"unit\":\"개\",\"protein_g\":45.0,\"carbs_g\":80.0,\"fat_g\":15.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"바나나맛우유\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":2.0,\"carbs_g\":20.0,\"fat_g\":3.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:07:57",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "직관 끝나고 국밥 먹기로 했다가 다들 피곤해서 편의점에서 신라면 하나 끓여 먹고 맥스봉 하나로 끝": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"신라면\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":8.0,\"carbs_g\":25.0,\"fat_g\":3.0,\"meal_type\":\"dinner\",\"time_of_day\":null},{\"food_name\":\"맥스봉\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":0.0,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":\"dinner\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:07:59",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "섭취 기록 / 경기장: 양념치킨 4조각, 감자튀김 1컵, 포카리스웨트 1캔": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"양념치킨\",\"amount\":4.0,\"unit\":\"조각\",\"protein_g\":35.0,\"carbs_g\":28.0,\"fat_g\":15.0,\"meal_type\":\"null\",\"time_of_day\":null},{\"food_name\":\"감자튀김\",\"amount\":1.0,\"unit\":\"컵\",\"protein_g\":1.0,\"carbs_g\":30.0,\"fat_g\":6.0,\"meal_type\":\"null\",\"time_of_day\":null},{\"food_name\":\"포카리스웨트\",\"amount\":1.0,\"unit\":\"캔\",\"protein_g\":0.0,\"carbs_g\":50.0,\"fat_g\":0.0,\"meal_type\":\"null\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:08:02",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "[직관 식단] 중식 – 김밥 1줄 / 간식 – 츄러스 1개, 포카리스웨트 1캔": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"김밥\",\"amount\":1.0,\"unit\":\"줄\",\"protein_g\":25.0,\"carbs_g\":30.0,\"fat_g\":8.0,\"meal_type\":\"lunch\",\"time_of_day\":null},{\"food_name\":\"츄러스\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":1.5,\"carbs_g\":25.0,\"fat_g\":7.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"포카리스웨트\",\"amount\":1.0,\"unit\":\"캔\",\"protein_g\":0.0,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:08:05",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "기록: 18시 입장 전 햄버거 1개, 7회 말에 팝콘 1봉지(혼자)": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"햄버거\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":30.0,\"carbs_g\":40.0,\"fat_g\":15.0,\"meal_type\":\"snack\",\"time_of_day\":\"18:00\"},{\"food_name\":\"팝콘\",\"amount\":1.0,\"unit\":\"봉지\",\"protein_g\":2.0,\"carbs_g\":30.0,\"fat_g\":4.0,\"meal_type\":\"snack\",\"time_of_day\":\"null\"}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:08:08",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "섭취 내역 - 카스 프레시 2캔, 그릴소시지 1개, 오징어땅콩 1/4봉지": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"카스 프레시\",\"amount\":2.0,\"unit\":\"캔\",\"protein_g\":0.0,\"carbs_g\":50.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"그릴소시지\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":20.0,\"carbs_g\":3.0,\"fat_g\":8.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"오징어땅콩\",\"amount\":0.25,\"unit\":\"봉지\",\"protein_g\":15.0,\"carbs_g\":25.0,\"fat_g\":10.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:08:11",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "첫 직관 썰) 회사 동기들이랑 갔는데 줄이 미쳐서 닭강정 한 컵 겨우 사서 둘이 나눠 먹음. 포카리는 각자 한 캔씩 ㅋㅋ": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"닭강정\",\"amount\":1.0,\"unit\":\"컵\",\"protein_g\":25.0,\"carbs_g\":30.0,\"fat_g\":8.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"포카리\",\"amount\":2.0,\"unit\":\"캔\",\"protein_g\":0.0,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:08:13",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "우천취소 썰 푼다: 비 와서 조마조마하면서 매점 우동 한 그릇이랑 핫도그 하나 먹었는데 결국 취소됨 ㅋㅋㅋ": {
+  "kind": "raw",
+  "payload": "{\"items\":[]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:08:14",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "목 쉰 썰) 응원가 부르다 목 나가서 포카리 한 캔 사 마시고 9회에 배고파서 츄러스 하나 더 먹음": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"포카리\",\"amount\":1.0,\"unit\":\"캔\",\"protein_g\":0.0,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"츄러스\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":0.0,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:08:16",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "한일전 썰: 혼자 보면서 페퍼로니 피자 L 한 판 시켰는데 두 조각 먹고 나머진 냉장고행, 꼬깔콘 고소한맛도 반 봉지 털었음": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"페퍼로니 피자\",\"amount\":2.0,\"unit\":\"조각\",\"protein_g\":35.0,\"carbs_g\":40.0,\"fat_g\":18.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"꼬깔콘 고소한맛\",\"amount\":0.5,\"unit\":\"봉지\",\"protein_g\":1.2,\"carbs_g\":30.0,\"fat_g\":9.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:08:19",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "오늘 치킨 두 번째... 아까 후라이드 2조각 먹었고 지금 양념 3조각에 카스 한 잔": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"후라이드 치킨\",\"amount\":2.0,\"unit\":\"조각\",\"protein_g\":15.0,\"carbs_g\":10.0,\"fat_g\":18.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"양념 치킨\",\"amount\":3.0,\"unit\":\"조각\",\"protein_g\":20.0,\"carbs_g\":15.0,\"fat_g\":25.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"카스\",\"amount\":1.0,\"unit\":\"잔\",\"protein_g\":0.0,\"carbs_g\":12.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:08:22",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "직관 3연전 마지막 날, 오늘은 소시지 구이 하나랑 카스 한 캔만": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"소시지\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":25.0,\"carbs_g\":10.0,\"fat_g\":8.0,\"meal_type\":\"dinner\",\"time_of_day\":null},{\"food_name\":\"카스\",\"amount\":1.0,\"unit\":\"캔\",\"protein_g\":0.0,\"carbs_g\":20.0,\"fat_g\":0.0,\"meal_type\":\"dinner\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:08:24",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "맥주 몇 캔째인지 모르겠다… 마지막으로 카스 한 캔 더 땄고 안주로 꿀꽈배기 반 봉지": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"카스\",\"amount\":1.0,\"unit\":\"캔\",\"protein_g\":0.0,\"carbs_g\":20.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"꿀꽈배기\",\"amount\":0.5,\"unit\":\"봉지\",\"protein_g\":1.0,\"carbs_g\":30.0,\"fat_g\":8.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:08:26",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "#캠핑 #삼겹살 2인분 #햇반 하나 #쌈채소는 패스": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"삼겹살\",\"amount\":2.0,\"unit\":\"인분\",\"protein_g\":50.0,\"carbs_g\":0.0,\"fat_g\":30.0,\"meal_type\":\"dinner\",\"time_of_day\":null},{\"food_name\":\"햇반\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":3.0,\"carbs_g\":25.0,\"fat_g\":0.0,\"meal_type\":\"dinner\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:08:28",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "#차박 #신라면 1봉 #왕교자 4개 넣어서": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"신라면\",\"amount\":1.0,\"unit\":\"봉\",\"protein_g\":35.0,\"carbs_g\":60.0,\"fat_g\":12.0,\"meal_type\":\"dinner\",\"time_of_day\":null},{\"food_name\":\"왕교자\",\"amount\":4.0,\"unit\":\"개\",\"protein_g\":20.0,\"carbs_g\":30.0,\"fat_g\":10.0,\"meal_type\":\"dinner\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:08:31",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "#불멍 #군고구마 2개 #메로나 1개": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"군고구마\",\"amount\":2.0,\"unit\":\"개\",\"protein_g\":3.6,\"carbs_g\":45.0,\"fat_g\":0.8,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"메로나\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":0.2,\"carbs_g\":16.0,\"fat_g\":0.5,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:08:33",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "#캠핑요리 #부대찌개 한냄비 넷이서 #공기밥 1": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"부대찌개\",\"amount\":null,\"unit\":null,\"protein_g\":0.0,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":\"dinner\",\"time_of_day\":null},{\"food_name\":\"공기밥\",\"amount\":1.0,\"unit\":\"그릇\",\"protein_g\":3.0,\"carbs_g\":25.0,\"fat_g\":0.5,\"meal_type\":\"dinner\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:08:35",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "🏕️ 캠핑 아침, 버너에 끓인 어묵탕 한 그릇이랑 햇반 반 개": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"어묵탕\",\"amount\":1.0,\"unit\":\"그릇\",\"protein_g\":25.0,\"carbs_g\":30.0,\"fat_g\":8.0,\"meal_type\":\"breakfast\",\"time_of_day\":null},{\"food_name\":\"햇반\",\"amount\":0.5,\"unit\":\"개\",\"protein_g\":1.5,\"carbs_g\":20.0,\"fat_g\":0.5,\"meal_type\":\"breakfast\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:08:37",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "사진은 목살 한 판인데 나는 구운 거 기준 200g 정도 먹은 듯, 쌈 대신 배추김치 조금": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"목살\",\"amount\":200.0,\"unit\":\"g\",\"protein_g\":58.0,\"carbs_g\":0.0,\"fat_g\":35.0,\"meal_type\":\"dinner\",\"time_of_day\":null},{\"food_name\":\"배추김치\",\"amount\":null,\"unit\":null,\"protein_g\":1.2,\"carbs_g\":2.8,\"fat_g\":0.1,\"meal_type\":\"dinner\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:08:39",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "바다 앞 차박 저녁 📷 비비고 왕교자 6개 구워서 + 카스 한 캔": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"비비고 왕교자\",\"amount\":6.0,\"unit\":\"개\",\"protein_g\":35.0,\"carbs_g\":42.0,\"fat_g\":18.0,\"meal_type\":\"dinner\",\"time_of_day\":null},{\"food_name\":\"카스\",\"amount\":1.0,\"unit\":\"캔\",\"protein_g\":0.0,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":null,\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:08:42",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "새벽 캠핑장 매점에서 산 레쓰비 마일드 하나랑 몽쉘 오리지널 2개, 그거 먹으면서 일출 구경함": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"레쓰비 마일드\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":0.0,\"carbs_g\":35.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"몽쉘 오리지널\",\"amount\":2.0,\"unit\":\"개\",\"protein_g\":14.0,\"carbs_g\":68.0,\"fat_g\":10.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:08:44",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "캠핑 가서 고기 적게 먹으려 했는데 생삼겹살 300g 산 거 혼자 다 구워 먹고 카스도 한 캔": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"생삼겹살\",\"amount\":300.0,\"unit\":\"g\",\"protein_g\":78.0,\"carbs_g\":0.0,\"fat_g\":65.0,\"meal_type\":\"dinner\",\"time_of_day\":null},{\"food_name\":\"카스\",\"amount\":1.0,\"unit\":\"캔\",\"protein_g\":0.0,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:08:46",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "라면은 하나만 끓이려다 너무 맛있어서 진짬뽕 두 봉 끓여서 둘이 나눠 먹고, 나는 계란 하나 더 넣어 먹음": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"진짬뽕\",\"amount\":2.0,\"unit\":\"봉\",\"protein_g\":35.0,\"carbs_g\":80.0,\"fat_g\":14.0,\"meal_type\":\"null\",\"time_of_day\":null},{\"food_name\":\"계란\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":6.2,\"carbs_g\":0.1,\"fat_g\":5.9,\"meal_type\":\"null\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:08:49",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "아침은 시리얼로 대충 하려 했는데 캠핑장 옆 식당에서 김치찌개 1인분이랑 계란말이 두 조각": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"김치찌개\",\"amount\":1.0,\"unit\":\"인분\",\"protein_g\":25.0,\"carbs_g\":30.0,\"fat_g\":8.0,\"meal_type\":\"breakfast\",\"time_of_day\":null},{\"food_name\":\"계란말이\",\"amount\":2.0,\"unit\":\"조각\",\"protein_g\":14.6,\"carbs_g\":1.2,\"fat_g\":10.5,\"meal_type\":\"breakfast\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:08:51",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "다이어트 중이라 고구마만 먹을 계획이었는데 군고구마 1개에 꿀꽈배기 한 봉지 다 먹음": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"군고구마\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":2.5,\"carbs_g\":43.0,\"fat_g\":0.5,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"꿀꽈배기\",\"amount\":1.0,\"unit\":\"봉지\",\"protein_g\":8.0,\"carbs_g\":60.0,\"fat_g\":25.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:08:53",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "캠핑 1일차 식사 기록: 석식 – 목살구이 1인분, 배추김치 약간, 햇반 1개": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"목살구이\",\"amount\":1.0,\"unit\":\"인분\",\"protein_g\":35.0,\"carbs_g\":0.0,\"fat_g\":15.0,\"meal_type\":\"dinner\",\"time_of_day\":null},{\"food_name\":\"배추김치\",\"amount\":null,\"unit\":null,\"protein_g\":0.0,\"carbs_g\":null,\"fat_g\":0.0,\"meal_type\":\"dinner\",\"time_of_day\":null},{\"food_name\":\"햇반\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":3.0,\"carbs_g\":42.0,\"fat_g\":0.5,\"meal_type\":\"dinner\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:08:56",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "조식 기록) 육개장사발면 1개, 삶은 달걀 2개": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"육개장사발면\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":35.0,\"carbs_g\":68.0,\"fat_g\":10.0,\"meal_type\":\"breakfast\",\"time_of_day\":null},{\"food_name\":\"삶은 달걀\",\"amount\":2.0,\"unit\":\"개\",\"protein_g\":12.6,\"carbs_g\":0.4,\"fat_g\":9.5,\"meal_type\":\"breakfast\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:08:58",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "섭취: 어묵탕 한 그릇 / 소시지 구이 2개": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"어묵탕\",\"amount\":1.0,\"unit\":\"그릇\",\"protein_g\":35.0,\"carbs_g\":15.0,\"fat_g\":10.0,\"meal_type\":\"dinner\",\"time_of_day\":null},{\"food_name\":\"소시지 구이\",\"amount\":2.0,\"unit\":\"개\",\"protein_g\":14.0,\"carbs_g\":8.0,\"fat_g\":6.0,\"meal_type\":\"dinner\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:09:01",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "기록 – 밤 간식: 오징어땅콩 한 줌, 카스 1캔": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"오징어땅콩\",\"amount\":null,\"unit\":null,\"protein_g\":20.0,\"carbs_g\":35.0,\"fat_g\":8.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"카스\",\"amount\":1.0,\"unit\":\"캔\",\"protein_g\":0.0,\"carbs_g\":12.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:09:03",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "텐트 감금 썰) 비 와서 할 게 없어서 불닭볶음면 하나 끓였는데 너무 매워서 반만 먹고 바나나맛우유 하나로 진화함": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"불닭볶음면\",\"amount\":0.5,\"unit\":\"개\",\"protein_g\":12.6,\"carbs_g\":38.4,\"fat_g\":7.2,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"바나나맛우유\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":5.0,\"carbs_g\":15.0,\"fat_g\":3.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:09:05",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "애들이랑 첫 캠핑 썰: 정신없어서 목살구이 1인분 겨우 먹고 애들이 남긴 햇반 반 공기 정도 해치움": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"목살구이\",\"amount\":1.0,\"unit\":\"인분\",\"protein_g\":35.0,\"carbs_g\":0.0,\"fat_g\":15.0,\"meal_type\":\"dinner\",\"time_of_day\":null},{\"food_name\":\"햇반\",\"amount\":0.5,\"unit\":\"공기\",\"protein_g\":2.5,\"carbs_g\":17.5,\"fat_g\":0.5,\"meal_type\":\"dinner\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:09:07",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "산속 캠핑장 얼어 죽을 뻔한 썰) 너무 추워서 화이트골드 두 봉 연달아 타 마시고 군고구마도 하나 까먹음": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"화이트골드\",\"amount\":2.0,\"unit\":\"봉\",\"protein_g\":0.0,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"군고구마\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":1.5,\"carbs_g\":30.0,\"fat_g\":0.2,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:09:10",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "수박 통째 썰: 친구가 아이스박스에 수박을 통으로 들고 옴. 나는 큰 조각 두 개 먹고 맥주는 사양, 메로나 하나로 마무리": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"수박\",\"amount\":null,\"unit\":null,\"protein_g\":0.0,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"메로나\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":2.0,\"carbs_g\":45.0,\"fat_g\":8.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:09:12",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "캠핑 둘째 날 아침: 남은 부대찌개 1인분 데워서 햇반 하나랑": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"부대찌개\",\"amount\":1.0,\"unit\":\"인분\",\"protein_g\":25.0,\"carbs_g\":15.0,\"fat_g\":10.0,\"meal_type\":\"breakfast\",\"time_of_day\":null},{\"food_name\":\"햇반\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":3.0,\"carbs_g\":20.0,\"fat_g\":0.5,\"meal_type\":\"breakfast\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:09:14",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "오늘 세 끼째 고기… 저녁엔 소시지 구이 3개랑 오이 하나로 끝": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"소시지\",\"amount\":3.0,\"unit\":\"개\",\"protein_g\":25.0,\"carbs_g\":10.0,\"fat_g\":15.0,\"meal_type\":\"dinner\",\"time_of_day\":null},{\"food_name\":\"오이\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":0.3,\"carbs_g\":2.0,\"fat_g\":0.1,\"meal_type\":\"dinner\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:09:16",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "캠핑 3박 중 마지막 밤, 남은 고기 털이로 목살 구운 거 150g이랑 신라면 반 봉": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"목살\",\"amount\":150.0,\"unit\":\"g\",\"protein_g\":45.0,\"carbs_g\":0.0,\"fat_g\":25.0,\"meal_type\":\"dinner\",\"time_of_day\":null},{\"food_name\":\"신라면\",\"amount\":1.0,\"unit\":\"봉\",\"protein_g\":8.0,\"carbs_g\":45.0,\"fat_g\":13.0,\"meal_type\":\"dinner\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:09:19",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "#추석 #송편 5개 #식혜 한잔 #배부름": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"송편\",\"amount\":5.0,\"unit\":\"개\",\"protein_g\":10.0,\"carbs_g\":30.0,\"fat_g\":4.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"식혜\",\"amount\":1.0,\"unit\":\"잔\",\"protein_g\":0.5,\"carbs_g\":15.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:09:21",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "#설날 #떡국 한그릇 #동그랑땡 4개 #세배": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"떡국\",\"amount\":1.0,\"unit\":\"그릇\",\"protein_g\":25.0,\"carbs_g\":60.0,\"fat_g\":8.0,\"meal_type\":\"breakfast\",\"time_of_day\":null},{\"food_name\":\"동그랑땡\",\"amount\":4.0,\"unit\":\"개\",\"protein_g\":15.0,\"carbs_g\":20.0,\"fat_g\":10.0,\"meal_type\":\"breakfast\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:09:23",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "#명절 #갈비찜 1인분 #잡채 한접시 #흰밥 한공기": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"갈비찜\",\"amount\":1.0,\"unit\":\"인분\",\"protein_g\":35.0,\"carbs_g\":20.0,\"fat_g\":15.0,\"meal_type\":\"dinner\",\"time_of_day\":null},{\"food_name\":\"잡채\",\"amount\":1.0,\"unit\":\"접시\",\"protein_g\":8.0,\"carbs_g\":30.0,\"fat_g\":10.0,\"meal_type\":\"dinner\",\"time_of_day\":null},{\"food_name\":\"흰밥\",\"amount\":1.0,\"unit\":\"공기\",\"protein_g\":3.0,\"carbs_g\":60.0,\"fat_g\":0.5,\"meal_type\":\"dinner\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:09:26",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "#제사음식 #동태전 3장 #산적 2개 #배 한쪽": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"동태전\",\"amount\":3.0,\"unit\":\"장\",\"protein_g\":15.0,\"carbs_g\":18.0,\"fat_g\":12.0,\"meal_type\":\"null\",\"time_of_day\":null},{\"food_name\":\"산적\",\"amount\":2.0,\"unit\":\"개\",\"protein_g\":10.0,\"carbs_g\":5.0,\"fat_g\":8.0,\"meal_type\":\"null\",\"time_of_day\":null},{\"food_name\":\"배\",\"amount\":1.0,\"unit\":\"쪽\",\"protein_g\":0.5,\"carbs_g\":12.0,\"fat_g\":0.1,\"meal_type\":\"null\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:09:29",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "할머니 댁 상차림 사진 📷 나는 토란국 한 그릇이랑 밥 반 공기만": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"토란국\",\"amount\":1.0,\"unit\":\"그릇\",\"protein_g\":3.5,\"carbs_g\":40.0,\"fat_g\":2.0,\"meal_type\":\"dinner\",\"time_of_day\":null},{\"food_name\":\"밥\",\"amount\":0.5,\"unit\":\"공기\",\"protein_g\":1.5,\"carbs_g\":20.0,\"fat_g\":0.5,\"meal_type\":\"dinner\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:09:32",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "엄마표 약과 2개랑 생강차 한 잔, 명절 끝 디저트 타임 📸": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"약과\",\"amount\":2.0,\"unit\":\"개\",\"protein_g\":1.5,\"carbs_g\":30.0,\"fat_g\":8.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"생강차\",\"amount\":1.0,\"unit\":\"잔\",\"protein_g\":0.0,\"carbs_g\":5.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:09:34",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "사진은 큰 상인데 내 접시엔 시금치나물 조금, 동그랑땡 3개, 쌀밥 한 공기": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"시금치나물\",\"amount\":null,\"unit\":null,\"protein_g\":0.0,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":\"null\",\"time_of_day\":null},{\"food_name\":\"동그랑땡\",\"amount\":3.0,\"unit\":\"개\",\"protein_g\":15.0,\"carbs_g\":12.0,\"fat_g\":18.0,\"meal_type\":\"null\",\"time_of_day\":null},{\"food_name\":\"쌀밥\",\"amount\":1.0,\"unit\":\"공기\",\"protein_g\":4.0,\"carbs_g\":60.0,\"fat_g\":2.0,\"meal_type\":\"null\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:09:37",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "조카들이랑 빚은 송편 사진! 근데 나는 3개만 먹고 단감 1개": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"송편\",\"amount\":3.0,\"unit\":\"개\",\"protein_g\":2.7,\"carbs_g\":8.1,\"fat_g\":0.5,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"단감\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":0.4,\"carbs_g\":12.0,\"fat_g\":0.1,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:09:39",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "명절엔 적게 먹자 다짐했는데 갈비찜 두 그릇에 식혜까지 마심": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"갈비찜\",\"amount\":2.0,\"unit\":\"그릇\",\"protein_g\":35.0,\"carbs_g\":60.0,\"fat_g\":15.0,\"meal_type\":\"dinner\",\"time_of_day\":null},{\"food_name\":\"식혜\",\"amount\":1.0,\"unit\":\"잔\",\"protein_g\":0.5,\"carbs_g\":25.0,\"fat_g\":0.0,\"meal_type\":\"dinner\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:09:41",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "전은 안 먹으려 했는데 동태전 다섯 장 집어먹고 유과도 2개": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"동태전\",\"amount\":5.0,\"unit\":\"장\",\"protein_g\":35.0,\"carbs_g\":40.0,\"fat_g\":15.0,\"meal_type\":null,\"time_of_day\":null},{\"food_name\":\"유과\",\"amount\":2.0,\"unit\":\"개\",\"protein_g\":1.0,\"carbs_g\":30.0,\"fat_g\":0.5,\"meal_type\":null,\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:09:44",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "다이어트 식단 지키려다 큰집 가서 떡국 반 그릇에 동태전 두 장만 먹음, 선방": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"떡국\",\"amount\":0.5,\"unit\":\"그릇\",\"protein_g\":12.0,\"carbs_g\":30.0,\"fat_g\":4.0,\"meal_type\":\"null\",\"time_of_day\":null},{\"food_name\":\"동태전\",\"amount\":2.0,\"unit\":\"장\",\"protein_g\":15.0,\"carbs_g\":8.0,\"fat_g\":10.0,\"meal_type\":\"null\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:09:46",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "과일은 한 조각만 먹으려 했는데 결국 단감 2개랑 배 3쪽": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"단감\",\"amount\":2.0,\"unit\":\"개\",\"protein_g\":1.5,\"carbs_g\":4.8,\"fat_g\":0.1,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"배\",\"amount\":3.0,\"unit\":\"쪽\",\"protein_g\":0.2,\"carbs_g\":1.5,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:09:48",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "섭취 기록(설 당일) — 조식: 떡국 1그릇 / 중식: 갈비찜 1인분, 백미밥 2/3공기": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"떡국\",\"amount\":null,\"unit\":\"그릇\",\"protein_g\":0.0,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":\"breakfast\",\"time_of_day\":null},{\"food_name\":\"갈비찜\",\"amount\":1.0,\"unit\":\"인분\",\"protein_g\":0.0,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":\"lunch\",\"time_of_day\":null},{\"food_name\":\"백미밥\",\"amount\":0.67,\"unit\":\"공기\",\"protein_g\":0.0,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":\"lunch\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:09:51",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "[명절 기록] 간식: 약과 1개, 비락식혜 1캔": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"약과\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":1.5,\"carbs_g\":25.0,\"fat_g\":8.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"비락식혜\",\"amount\":1.0,\"unit\":\"캔\",\"protein_g\":0.0,\"carbs_g\":30.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:09:53",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "기록: 성묘 후 산적 3꼬치, 동그랑땡 5개, 막걸리 1잔": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"산적\",\"amount\":3.0,\"unit\":\"꼬치\",\"protein_g\":25.0,\"carbs_g\":15.0,\"fat_g\":8.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"동그랑땡\",\"amount\":5.0,\"unit\":\"개\",\"protein_g\":30.0,\"carbs_g\":20.0,\"fat_g\":15.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"막걸리\",\"amount\":1.0,\"unit\":\"잔\",\"protein_g\":4.0,\"carbs_g\":8.0,\"fat_g\":0.5,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:09:57",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "식사 내역: 차례 후 아침 – 토란국 1그릇, 시금치나물 1접시, 쌀밥 1공기": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"토란국\",\"amount\":null,\"unit\":null,\"protein_g\":0.0,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":\"breakfast\",\"time_of_day\":null},{\"food_name\":\"시금치나물\",\"amount\":null,\"unit\":null,\"protein_g\":0.0,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":\"breakfast\",\"time_of_day\":null},{\"food_name\":\"쌀밥\",\"amount\":null,\"unit\":null,\"protein_g\":0.0,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":\"breakfast\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:10:00",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "시댁 송편 썰) 어머님이 계속 권하셔서 송편 열 개 가까이 먹고 비락식혜도 한 캔 마신 듯.. 거절 불가": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"송편\",\"amount\":10.0,\"unit\":\"개\",\"protein_g\":25.0,\"carbs_g\":60.0,\"fat_g\":8.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"식혜\",\"amount\":1.0,\"unit\":\"캔\",\"protein_g\":0.0,\"carbs_g\":35.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:10:02",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "전 부치기 노동 썰: 새벽부터 부치느라 밥은 못 먹고 동태전 두 장이랑 산적 하나 집어먹은 게 전부임": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"동태전\",\"amount\":2.0,\"unit\":\"장\",\"protein_g\":15.0,\"carbs_g\":10.0,\"fat_g\":8.0,\"meal_type\":\"dinner\",\"time_of_day\":null},{\"food_name\":\"산적\",\"amount\":1.0,\"unit,\"\"protein_g\":7.0,\"carbs_g\":5.0,\"fat_g\":4.0,\"meal_type\":\"dinner\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:10:04",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "치킨 쟁탈전 썰) 가족 다섯이 양념 한 마리 나눠 먹는 바람에 나는 두 조각에 식혜 한 잔이 끝": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"양념치킨\",\"amount\":2.0,\"unit\":\"조각\",\"protein_g\":35.0,\"carbs_g\":15.0,\"fat_g\":15.0,\"meal_type\":\"null\",\"time_of_day\":null},{\"food_name\":\"식혜\",\"amount\":1.0,\"unit\":\"잔\",\"protein_g\":0.0,\"carbs_g\":20.0,\"fat_g\":0.0,\"meal_type\":\"null\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:10:06",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "단감 썰: 큰아버지가 직접 따 오신 단감이 너무 달아서 앉은 자리에서 3개 먹고 약과도 하나 먹음": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"단감\",\"amount\":3.0,\"unit\":\"개\",\"protein_g\":1.2,\"carbs_g\":45.0,\"fat_g\":0.3,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"약과\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":1.5,\"carbs_g\":25.0,\"fat_g\":8.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:10:09",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "연휴 3일째 기름진 음식에 질려서 오늘 첫 끼는 토란국 남은 거 한 그릇이랑 배추김치": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"토란국\",\"amount\":1.0,\"unit\":\"그릇\",\"protein_g\":25.0,\"carbs_g\":30.0,\"fat_g\":8.0,\"meal_type\":\"breakfast\",\"time_of_day\":null},{\"food_name\":\"배추김치\",\"amount\":1.0,\"unit\":\"그릇\",\"protein_g\":4.0,\"carbs_g\":15.0,\"fat_g\":2.0,\"meal_type\":\"breakfast\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:10:11",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "오늘 송편 두 번째 접시: 이번엔 깨송편 4개 + 생강차 한 잔": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"깨송편\",\"amount\":4.0,\"unit\":\"개\",\"protein_g\":12.0,\"carbs_g\":35.0,\"fat_g\":2.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"생강차\",\"amount\":1.0,\"unit\":\"잔\",\"protein_g\":0.0,\"carbs_g\":4.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:10:13",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "설 연휴 마지막 날, 남은 전 정리 담당: 동그랑땡 6개에 막걸리 반 잔": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"동그랑땡\",\"amount\":6.0,\"unit\":\"개\",\"protein_g\":30.0,\"carbs_g\":24.0,\"fat_g\":18.0,\"meal_type\":\"dinner\",\"time_of_day\":null},{\"food_name\":\"막걸리\",\"amount\":0.5,\"unit\":\"잔\",\"protein_g\":2.0,\"carbs_g\":15.0,\"fat_g\":0.5,\"meal_type\":\"dinner\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:10:16",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "#보호자밥 #병원매점 #에그마요샌드위치 하나 #바나나맛우유 하나": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"에그마요샌드위치\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":25.0,\"carbs_g\":35.0,\"fat_g\":15.0,\"meal_type\":\"null\",\"time_of_day\":null},{\"food_name\":\"바나나맛우유\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":8.0,\"carbs_g\":12.0,\"fat_g\":3.0,\"meal_type\":\"null\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:10:18",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "#간병일기 #소고기버섯죽 한그릇 #야쿠르트": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"소고기버섯죽\",\"amount\":1.0,\"unit\":\"그릇\",\"protein_g\":25.0,\"carbs_g\":30.0,\"fat_g\":8.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"야쿠르트\",\"amount\":1.0,\"unit\":null,\"protein_g\":4.0,\"carbs_g\":12.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:10:20",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "#병원밥 #보호자식 #미역국 #흰밥 #달걀말이 두조각": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"미역국\",\"amount\":null,\"unit\":null,\"protein_g\":0.0,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":\"breakfast\",\"time_of_day\":null},{\"food_name\":\"흰밥\",\"amount\":null,\"unit\":null,\"protein_g\":0.0,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":\"breakfast\",\"time_of_day\":null},{\"food_name\":\"달걀말이\",\"amount\":2.0,\"unit\":\"조각\",\"protein_g\":14.6,\"carbs_g\":1.2,\"fat_g\":13.8,\"meal_type\":\"breakfast\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:10:23",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "#밤샘간병 #비타500 한병 #카스테라 한조각": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"비타500\",\"amount\":1.0,\"unit\":\"병\",\"protein_g\":0.0,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"카스테라\",\"amount\":1.0,\"unit\":\"조각\",\"protein_g\":2.5,\"carbs_g\":35.0,\"fat_g\":1.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:10:26",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "엄마 수술 끝나고 겨우 한숨 돌리며 먹은 육개장사발면 1개 + 매일두유 99.9 한 팩 사진": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"육개장사발면\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":25.0,\"carbs_g\":45.0,\"fat_g\":8.0,\"meal_type\":\"dinner\",\"time_of_day\":null},{\"food_name\":\"매일두유 99.9\",\"amount\":1.0,\"unit\":\"팩\",\"protein_g\":3.0,\"carbs_g\":12.0,\"fat_g\":2.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:10:28",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "병실 창가에서 찍은 오늘 아침: 아빠가 남기신 야채죽 반 그릇 + 귤 2개": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"야채죽\",\"amount\":1.5,\"unit\":\"그릇\",\"protein_g\":3.0,\"carbs_g\":45.0,\"fat_g\":2.0,\"meal_type\":\"breakfast\",\"time_of_day\":null},{\"food_name\":\"귤\",\"amount\":2.0,\"unit\":\"개\",\"protein_g\":1.0,\"carbs_g\":18.0,\"fat_g\":0.5,\"meal_type\":\"breakfast\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:10:30",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "📷 병원 지하 식당 김치찌개 정식, 밥은 반만 먹고 조미김 한 봉 추가": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"김치찌개 정식\",\"amount\":null,\"unit\":null,\"protein_g\":0.0,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":\"lunch\",\"time_of_day\":null},{\"food_name\":\"밥\",\"amount\":null,\"unit\":null,\"protein_g\":0.0,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":\"lunch\",\"time_of_day\":null},{\"food_name\":\"조미김\",\"amount\":1.0,\"unit\":\"봉\",\"protein_g\":0.0,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:10:33",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "보호자 대기실에서 먹은 오예스 2개, 그리고 야쿠르트 하나 📸": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"오예스\",\"amount\":2.0,\"unit\":\"개\",\"protein_g\":1.5,\"carbs_g\":48.0,\"fat_g\":13.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"야쿠르트\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":2.0,\"carbs_g\":15.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:10:35",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "밥 제대로 먹으려 했는데 시간이 없어서 에그마요 샌드위치 반 개랑 레쓰비마일드 한 캔으로 때움": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"에그마요 샌드위치\",\"amount\":0.5,\"unit\":\"개\",\"protein_g\":12.6,\"carbs_g\":10.4,\"fat_g\":9.5,\"meal_type\":\"lunch\",\"time_of_day\":null},{\"food_name\":\"레쓰비마일드\",\"amount\":1.0,\"unit\":\"캔\",\"protein_g\":0.0,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":\"lunch\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:10:38",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "병원 식당 가려다 줄이 너무 길어서 매점 햇반 하나랑 조미김 한 봉만 먹음": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"햇반\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":3.5,\"carbs_g\":23.0,\"fat_g\":1.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"조미김\",\"amount\":1.0,\"unit\":\"봉\",\"protein_g\":2.0,\"carbs_g\":4.0,\"fat_g\":1.5,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:10:40",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "오늘은 꼭 따뜻한 밥 먹자 했는데 결국 육개장사발면이랑 바나나 1개": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"육개장사발면\",\"amount\":null,\"unit\":null,\"protein_g\":0.0,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":null,\"time_of_day\":null},{\"food_name\":\"바나나\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":1.0,\"carbs_g\":27.0,\"fat_g\":0.5,\"meal_type\":null,\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:10:42",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "단 거 안 먹으려 했는데 간호사 선생님들이 주신 몽쉘 오리지널 하나 먹고 아메리카노 한 잔": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"몽쉘 오리지널\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":null,\"carbs_g\":null,\"fat_g\":null,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"아메리카노\",\"amount\":1.0,\"unit\":\"잔\",\"protein_g\":0.5,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:10:44",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "보호자 식사 기록 — 조식: 소고기버섯죽 1/2그릇(환자분 남긴 것) / 중식: 김밥 1줄": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"소고기버섯죽\",\"amount\":0.5,\"unit\":\"그릇\",\"protein_g\":30.0,\"carbs_g\":40.0,\"fat_g\":5.0,\"meal_type\":\"breakfast\",\"time_of_day\":null},{\"food_name\":\"김밥\",\"amount\":1.0,\"unit\":\"줄\",\"protein_g\":20.0,\"carbs_g\":30.0,\"fat_g\":8.0,\"meal_type\":\"lunch\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:10:46",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "기록) 병원 매점: 바나나맛우유 1개, 호두과자 5알": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"바나나맛우유\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":3.2,\"carbs_g\":18.0,\"fat_g\":4.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"호두과자\",\"amount\":5.0,\"unit\":\"알\",\"protein_g\":2.5,\"carbs_g\":35.0,\"fat_g\":10.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:10:49",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "섭취 내역 3/12: 비빔밥 1그릇(병원 식당), 비타500 1병": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"비빔밥\",\"amount\":null,\"unit\":\"그릇\",\"protein_g\":45.0,\"carbs_g\":60.0,\"fat_g\":15.0,\"meal_type\":\"lunch\",\"time_of_day\":null},{\"food_name\":\"비타500\",\"amount\":1.0,\"unit\":\"병\",\"protein_g\":0.0,\"carbs_g\":20.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:10:51",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "보호자 배고픔 썰) 아버지 항암 주사 기다리다 배고파서 매점 카스테라 하나를 통째로 다 먹어버림": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"카스테라\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":2.5,\"carbs_g\":45.0,\"fat_g\":1.5,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:10:52",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "새벽 병실 썰: 엄마랑 같이 깨서 야쿠르트 하나씩 나눠 마시고 나는 귤 하나 더 까먹음": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"야쿠르트\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":3.5,\"carbs_g\":12.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"귤\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":0.8,\"carbs_g\":9.0,\"fat_g\":0.2,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:10:54",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "교대 국밥 썰) 동생이랑 교대하면서 순대국밥 한 그릇을 반씩 나눠 먹고 비타500도 하나씩 마심": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"순대국밥\",\"amount\":1.0,\"unit\":\"그릇\",\"protein_g\":35.0,\"carbs_g\":40.0,\"fat_g\":15.0,\"meal_type\":\"lunch\",\"time_of_day\":null},{\"food_name\":\"비타500\",\"amount\":2.0,\"unit\":\"개\",\"protein_g\":0.0,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:10:56",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "퇴원 기념 삼계탕 썰: 다 같이 갔는데 입맛 없어서 나는 반 마리 정도랑 배추김치만 조금 먹음": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"삼계탕\",\"amount\":0.5,\"unit\":\"마리\",\"protein_g\":35.0,\"carbs_g\":15.0,\"fat_g\":8.0,\"meal_type\":\"dinner\",\"time_of_day\":null},{\"food_name\":\"배추김치\",\"amount\":null,\"unit\":null,\"protein_g\":0.0,\"carbs_g\":null,\"fat_g\":0.0,\"meal_type\":\"dinner\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:10:59",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "커피 오늘 세 캔째... 레쓰비마일드 1캔 더 + 오예스 1개": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"레쓰비마일드\",\"amount\":1.0,\"unit\":\"캔\",\"protein_g\":0.0,\"carbs_g\":25.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"오예스\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":1.0,\"carbs_g\":20.0,\"fat_g\":5.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:11:01",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "보호자식 두 번째 신청한 날: 미역국 1그릇, 쌀밥 1공기, 동그랑땡 3개": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"미역국\",\"amount\":1.0,\"unit\":\"그릇\",\"protein_g\":5.0,\"carbs_g\":20.0,\"fat_g\":8.0,\"meal_type\":\"breakfast\",\"time_of_day\":null},{\"food_name\":\"쌀밥\",\"amount\":1.0,\"unit\":\"공기\",\"protein_g\":3.0,\"carbs_g\":65.0,\"fat_g\":1.0,\"meal_type\":\"breakfast\",\"time_of_day\":null},{\"food_name\":\"동그랑땡\",\"amount\":3.0,\"unit\":\"개\",\"protein_g\":25.0,\"carbs_g\":15.0,\"fat_g\":18.0,\"meal_type\":\"breakfast\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:11:04",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "병원 생활 2주차, 소고기죽은 질려서 오늘은 야채죽 1그릇이랑 매일두유 99.9 1팩": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"야채죽\",\"amount\":1.0,\"unit\":\"그릇\",\"protein_g\":3.5,\"carbs_g\":45.0,\"fat_g\":2.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"매일두유 99.9\",\"amount\":1.0,\"unit\":\"팩\",\"protein_g\":3.0,\"carbs_g\":4.5,\"fat_g\":2.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:11:06",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "#외근러 #기사식당 #돈가스 1인분 #우동 반그릇": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"돈가스\",\"amount\":1.0,\"unit\":\"인분\",\"protein_g\":35.0,\"carbs_g\":40.0,\"fat_g\":12.0,\"meal_type\":\"lunch\",\"time_of_day\":null},{\"food_name\":\"우동\",\"amount\":0.5,\"unit\":\"그릇\",\"protein_g\":5.0,\"carbs_g\":15.0,\"fat_g\":3.0,\"meal_type\":\"lunch\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:11:08",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "#거래처미팅 #카페라떼 한잔 #소금빵 1개": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"카페라떼\",\"amount\":1.0,\"unit\":\"잔\",\"protein_g\":8.0,\"carbs_g\":15.0,\"fat_g\":3.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"소금빵\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":4.0,\"carbs_g\":30.0,\"fat_g\":8.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:11:11",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "#운전중간식 #핫식스 1캔 #맥스봉 1개": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"핫식스\",\"amount\":1.0,\"unit\":\"캔\",\"protein_g\":0.0,\"carbs_g\":25.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"맥스봉\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":0.0,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:11:13",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "#접대 #삼겹살 2인분 #소주는안마심 #된장찌개": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"삼겹살\",\"amount\":2.0,\"unit\":\"인분\",\"protein_g\":60.0,\"carbs_g\":0.0,\"fat_g\":35.0,\"meal_type\":\"dinner\",\"time_of_day\":null},{\"food_name\":\"된장찌개\",\"amount\":1.0,\"unit\"null,\"protein_g\":8.0,\"carbs_g\":4.0,\"fat_g\":3.0,\"meal_type\":\"dinner\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:11:15",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "국도변 식당 사진 📷 칼국수 한 그릇에 김치 조금": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"칼국수\",\"amount\":1.0,\"unit\":\"그릇\",\"protein_g\":25.0,\"carbs_g\":40.0,\"fat_g\":8.0,\"meal_type\":\"lunch\",\"time_of_day\":null},{\"food_name\":\"김치\",\"amount\":null,\"unit\":null,\"protein_g\":1.0,\"carbs_g\":2.0,\"fat_g\":0.5,\"meal_type\":\"lunch\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:11:17",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "차 안에서 찍은 점심: 편의점 김밥 한 줄 + 컨디션 헛개 한 병 (어제 회식 여파)": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"김밥\",\"amount\":1.0,\"unit\":\"줄\",\"protein_g\":25.0,\"carbs_g\":30.0,\"fat_g\":8.0,\"meal_type\":\"lunch\",\"time_of_day\":null},{\"food_name\":\"컨디션 헛개\",\"amount\":1.0,\"unit\":\"병\",\"protein_g\":0.0,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":null,\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:11:20",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "영업 마감 기념 📸 콩나물국밥 한 그릇 + 깍두기": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"콩나물국밥\",\"amount\":1.0,\"unit\":\"그릇\",\"protein_g\":25.0,\"carbs_g\":35.0,\"fat_g\":8.0,\"meal_type\":\"lunch\",\"time_of_day\":null},{\"food_name\":\"깍두기\",\"amount\":null,\"unit\":null,\"protein_g\":1.0,\"carbs_g\":2.0,\"fat_g\":0.1,\"meal_type\":\"lunch\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:11:22",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "점심 샐러드로 하려 했는데 거래처 부장님이 사주셔서 삼계탕 한 그릇 다 먹고 깍두기도 조금": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"삼계탕\",\"amount\":1.0,\"unit\":\"그릇\",\"protein_g\":45.0,\"carbs_g\":30.0,\"fat_g\":15.0,\"meal_type\":\"lunch\",\"time_of_day\":null},{\"food_name\":\"깍두기\",\"amount\":null,\"unit\":null,\"protein_g\":1.0,\"carbs_g\":2.0,\"fat_g\":0.1,\"meal_type\":\"lunch\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:11:24",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "오늘은 굶으려다 오후 미팅 전 너무 배고파서 햇반 대신 김밥 한 줄 + 핫식스": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"김밥\",\"amount\":1.0,\"unit\":\"줄\",\"protein_g\":25.0,\"carbs_g\":40.0,\"fat_g\":10.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"핫식스\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":0.0,\"carbs_g\":25.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:11:26",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "커피 줄이기로 했는데 미팅 두 탕 뛰면서 아메리카노 2잔에 바닐라라떼 1잔": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"아메리카노\",\"amount\":2.0,\"unit\":\"잔\",\"protein_g\":0.0,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":null,\"time_of_day\":null},{\"food_name\":\"바닐라라떼\",\"amount\":1.0,\"unit\":\"잔\",\"protein_g\":3.5,\"carbs_g\":12.6,\"fat_g\":4.8,\"meal_type\":null,\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:11:28",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "저녁은 집에서 먹으려 했는데 회식이 잡혀서 곱창볶음 1인분이랑 공깃밥 반": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"곱창볶음\",\"amount\":1.0,\"unit\":\"인분\",\"protein_g\":35.0,\"carbs_g\":25.0,\"fat_g\":15.0,\"meal_type\":\"dinner\",\"time_of_day\":null},{\"food_name\":\"공깃밥\",\"amount\":0.5,\"unit\":\"공기\",\"protein_g\":3.8,\"carbs_g\":16.0,\"fat_g\":0.7,\"meal_type\":\"dinner\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:11:31",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "업무일지식 식사 기록: 11:40 중식 – 김치찌개 1인분, 공기밥 1 / 15:00 – 아메리카노 1잔": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"김치찌개\",\"amount\":1.0,\"unit\":\"인분\",\"protein_g\":25.0,\"carbs_g\":15.0,\"fat_g\":8.0,\"meal_type\":\"lunch\",\"time_of_day\":\"11:40\"},{\"food_name\":\"공기밥\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":3.0,\"carbs_g\":6.0,\"fat_g\":0.5,\"meal_type\":\"lunch\",\"time_of_day\":\"11:40\"},{\"food_name\":\"아메리카노\",\"amount\":1.0,\"unit\":\"잔\",\"protein_g\":0.0,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":\"15:00\"}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:11:34",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "기록) 외근 중 – 돈가스 1장, 콜라 1캔": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"돈가스\",\"amount\":1.0,\"unit\":\"장\",\"protein_g\":35.0,\"carbs_g\":40.0,\"fat_g\":12.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"콜라\",\"amount\":1.0,\"unit\":\"캔\",\"protein_g\":0.0,\"carbs_g\":39.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:11:37",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "식사 보고: 거래처 접대 – 삼겹살 1.5인분, 물냉면 1그릇": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"삼겹살\",\"amount\":1.5,\"unit\":\"인분\",\"protein_g\":40.0,\"carbs_g\":0.0,\"fat_g\":28.0,\"meal_type\":\"dinner\",\"time_of_day\":null},{\"food_name\":\"물냉면\",\"amount\":1.0,\"unit\":\"그릇\",\"protein_g\":15.0,\"carbs_g\":40.0,\"fat_g\":5.0,\"meal_type\":\"dinner\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:11:39",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "[식사] 육개장 1그릇, 쌀밥 2/3공기, 깍두기 약간": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"육개장\",\"amount\":1.0,\"unit\":\"그릇\",\"protein_g\":35.0,\"carbs_g\":40.0,\"fat_g\":10.0,\"meal_type\":\"lunch\",\"time_of_day\":null},{\"food_name\":\"쌀밥\",\"amount\":2/3,\"unit\":\"공기\",\"protein_g\":3.0,\"carbs_g\":15.0,\"fat_g\":0.5,\"meal_type\":\"lunch\",\"time_of_day\":null},{\"food_name\":\"깍두기\",\"amount\":null,\"unit\":null,\"protein_g\":0.5,\"carbs_g\":2.0,\"fat_g\":0.1,\"meal_type\":\"lunch\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:11:42",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "운전 지옥 썰) 하루 종일 운전하다 4시쯤에야 기사식당 들어가서 제육볶음 1인분이랑 콜라 한 캔 흡입": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"제육볶음\",\"amount\":1.0,\"unit\":\"인분\",\"protein_g\":35.0,\"carbs_g\":25.0,\"fat_g\":8.0,\"meal_type\":\"lunch\",\"time_of_day\":null},{\"food_name\":\"콜라\",\"amount\":1.0,\"unit\":\"캔\",\"protein_g\":0.0,\"carbs_g\":39.0,\"fat_g\":0.0,\"meal_type\":\"lunch\",\"time_of_day\":\"16:00\"}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:11:44",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "계약 축하 족발 썰: 팀장님이 족발 중자 쏘셨는데 넷이서 똑같이 나눠 먹었고 막걸리는 한 잔만": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"족발\",\"amount\":null,\"unit\":\"중자/4\",\"protein_g\":35.0,\"carbs_g\":20.0,\"fat_g\":15.0,\"meal_type\":\"dinner\",\"time_of_day\":null},{\"food_name\":\"막걸리\",\"amount\":1.0,\"unit\":\"잔\",\"protein_g\":2.0,\"carbs_g\":8.0,\"fat_g\":0.0,\"meal_type\":\"dinner\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:11:46",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "비 오는 날 외근 썰) 따뜻한 게 당겨서 칼국수 한 그릇 먹었는데 김치는 너무 시어서 안 먹고 식후에 아메리카노 한 잔": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"칼국수\",\"amount\":1.0,\"unit\":\"그릇\",\"protein_g\":25.0,\"carbs_g\":40.0,\"fat_g\":8.0,\"meal_type\":\"lunch\",\"time_of_day\":null},{\"food_name\":\"아메리카노\",\"amount\":1.0,\"unit\":\"잔\",\"protein_g\":0.3,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:11:49",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "행사장 득템 썰: 고객사가 나눠준 꼬깔콘 고소한맛 한 봉지랑 포카리스웨트 한 캔 차에서 다 먹음": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"꼬깔콘 고소한맛\",\"amount\":1.0,\"unit\":\"봉지\",\"protein_g\":2.5,\"carbs_g\":30.0,\"fat_g\":8.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"포카리스웨트\",\"amount\":1.0,\"unit\":\"캔\",\"protein_g\":0.0,\"carbs_g\":50.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:11:51",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "오늘 세 번째 미팅 끝, 이번엔 카페라떼 1잔이랑 호두과자 3알": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"카페라떼\",\"amount\":1.0,\"unit\":\"잔\",\"protein_g\":25.0,\"carbs_g\":15.0,\"fat_g\":4.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"호두과자\",\"amount\":3.0,\"unit\":\"알\",\"protein_g\":6.0,\"carbs_g\":20.0,\"fat_g\":8.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:11:53",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "국밥만 두 끼 연속이라 오늘은 육개장 1그릇 + 깍두기 조금": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"육개장\",\"amount\":1.0,\"unit\":\"그릇\",\"protein_g\":35.0,\"carbs_g\":40.0,\"fat_g\":10.0,\"meal_type\":\"lunch\",\"time_of_day\":null},{\"food_name\":\"깍두기\",\"amount\":null,\"unit\":null,\"protein_g\":1.0,\"carbs_g\":5.0,\"fat_g\":0.2,\"meal_type\":\"dinner\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:11:55",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "하루 커피 다섯 잔째지만 마지막 아메리카노 한 잔에 오예스 하나": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"아메리카노\",\"amount\":1.0,\"unit\":\"잔\",\"protein_g\":0.0,\"carbs_g\":null,\"fat_g\":0.0,\"meal_type\":null,\"time_of_day\":null},{\"food_name\":\"오예스\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":2.5,\"carbs_g\":30.0,\"fat_g\":8.0,\"meal_type\":null,\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:11:57",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "#필라테스강사 #수업사이 #그릭요거트 한컵 #방울토마토 6개": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"그릭요거트\",\"amount\":1.0,\"unit\":\"컵\",\"protein_g\":9.5,\"carbs_g\":8.0,\"fat_g\":4.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"방울토마토\",\"amount\":6.0,\"unit\":\"개\",\"protein_g\":0.6,\"carbs_g\":2.4,\"fat_g\":0.1,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:12:00",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "#브런치 #아보카도 반개 #베이글 1개 #아메리카노": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"아보카도\",\"amount\":0.5,\"unit\":\"개\",\"protein_g\":2.7,\"carbs_g\":0.3,\"fat_g\":0.8,\"meal_type\":\"breakfast\",\"time_of_day\":null},{\"food_name\":\"베이글\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":4.0,\"carbs_g\":50.0,\"fat_g\":2.0,\"meal_type\":\"breakfast\",\"time_of_day\":null},{\"food_name\":\"아메리카노\",\"amount\":null,\"unit\":null,\"protein_g\":0.0,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":\"breakfast\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:12:03",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "#클린식단 #닭가슴살 100g #방울토마토 10개": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"닭가슴살\",\"amount\":100.0,\"unit\":\"g\",\"protein_g\":25.0,\"carbs_g\":0.0,\"fat_g\":3.0,\"meal_type\":\"null\",\"time_of_day\":null},{\"food_name\":\"방울토마토\",\"amount\":10.0,\"unit\":\"개\",\"protein_g\":0.4,\"carbs_g\":2.0,\"fat_g\":0.1,\"meal_type\":\"null\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:12:08",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "#요가끝 #아사이볼 한그릇 #아몬드 한줌": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"아사이볼\",\"amount\":1.0,\"unit\":\"그릇\",\"protein_g\":5.0,\"carbs_g\":70.0,\"fat_g\":8.0,\"meal_type\":\"breakfast\",\"time_of_day\":null},{\"food_name\":\"아몬드\",\"amount\":1.0,\"unit\":\"줌\",\"protein_g\":3.0,\"carbs_g\":4.0,\"fat_g\":15.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:12:11",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "수업 전 🥣 건조 오트밀 40g을 우유 한 컵에 불려서 바나나 반 개 썰어 올림": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"건조 오트밀\",\"amount\":40.0,\"unit\":\"g\",\"protein_g\":5.2,\"carbs_g\":18.0,\"fat_g\":2.8,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"우유\",\"amount\":1.0,\"unit\":\"컵\",\"protein_g\":8.0,\"carbs_g\":17.0,\"fat_g\":5.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"바나나\",\"amount\":0.5,\"unit\":\"개\",\"protein_g\":0.4,\"carbs_g\":10.5,\"fat_g\":0.2,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:12:14",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "회원님이 주신 단호박 한 조각이랑 매일두유 99.9 한 팩 📸": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"단호박\",\"amount\":1.0,\"unit\":\"조각\",\"protein_g\":1.0,\"carbs_g\":25.0,\"fat_g\":0.5,\"meal_type\":\"null\",\"time_of_day\":null},{\"food_name\":\"매일두유 99.9\",\"amount\":1.0,\"unit\":\"팩\",\"protein_g\":3.0,\"carbs_g\":8.0,\"fat_g\":2.0,\"meal_type\":\"null\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:12:17",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "점심 사진.. 구운 닭가슴살 120g + 현미밥 반 공기": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"구운 닭가슴살\",\"amount\":120.0,\"unit\":\"g\",\"protein_g\":37.2,\"carbs_g\":0.0,\"fat_g\":5.0,\"meal_type\":\"lunch\",\"time_of_day\":null},{\"food_name\":\"현미밥\",\"amount\":0.5,\"unit\":\"공기\",\"protein_g\":3.5,\"carbs_g\":18.0,\"fat_g\":0.5,\"meal_type\":\"lunch\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:12:19",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "📷 오늘의 간식: 삶은 계란 2개, 아몬드 10알, 블루베리 한 줌": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"삶은 계란\",\"amount\":2.0,\"unit\":\"개\",\"protein_g\":12.6,\"carbs_g\":0.4,\"fat_g\":9.5,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"아몬드\",\"amount\":10.0,\"unit\":\"알\",\"protein_g\":3.5,\"carbs_g\":2.0,\"fat_g\":5.8,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"블루베리\",\"amount\":1.0,\"unit\":\"줌\",\"protein_g\":0.4,\"carbs_g\":3.0,\"fat_g\":0.2,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:12:22",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "수업 끝나고 샐러드 먹으려 했는데 회원님들이랑 떡볶이 1인분이랑 어묵탕 한 그릇 시켜서 셋이 나눠 먹음": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"샐러드\",\"amount\":null,\"unit\":null,\"protein_g\":0.0,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"떡볶이\",\"amount\":1.0,\"unit\":\"인분\",\"protein_g\":25.0,\"carbs_g\":40.0,\"fat_g\":8.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"어묵탕\",\"amount\":1.0,\"unit\":\"그릇\",\"protein_g\":15.0,\"carbs_g\":20.0,\"fat_g\":6.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:12:26",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "단백질 챙기려다 깜빡해서 편의점 에그마요 샌드위치 1개랑 매일두유 하나로 대체": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"에그마요 샌드위치\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":25.0,\"carbs_g\":30.0,\"fat_g\":10.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"매일두유\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":4.0,\"carbs_g\":15.0,\"fat_g\":2.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:12:28",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "오늘 치팅 안 하려 했는데 친구랑 페퍼로니 피자 L 한 판 시켜서 나는 세 조각 먹고 포카리스웨트 한 캔": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"페퍼로니 피자\",\"amount\":3.0,\"unit\":\"조각\",\"protein_g\":25.0,\"carbs_g\":40.0,\"fat_g\":15.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"포카리스웨트\",\"amount\":1.0,\"unit\":\"캔\",\"protein_g\":0.0,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:12:30",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "저녁은 그릭요거트로 때우려다 배고파서 오므라이스 한 접시 다 먹고 바닐라라떼까지 마셨다": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"그릭요거트\",\"amount\":null,\"unit\":null,\"protein_g\":0.0,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":\"dinner\",\"time_of_day\":null},{\"food_name\":\"오므라이스\",\"amount\":1.0,\"unit\":\"접시\",\"protein_g\":25.0,\"carbs_g\":40.0,\"fat_g\":10.0,\"meal_type\":\"dinner\",\"time_of_day\":null},{\"food_name\":\"바닐라라떼\",\"amount\":1.0,\"unit\":null,\"protein_g\":3.0,\"carbs_g\":25.0,\"fat_g\":4.0,\"meal_type\":\"dinner\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:12:34",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "식단 기록 — 아침: 오트밀 50g(건조 중량), 블루베리 50g": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"오트밀\",\"amount\":50.0,\"unit\":\"g\",\"protein_g\":6.5,\"carbs_g\":32.0,\"fat_g\":3.0,\"meal_type\":\"breakfast\",\"time_of_day\":null},{\"food_name\":\"블루베리\",\"amount\":50.0,\"unit\":\"g\",\"protein_g\":0.4,\"carbs_g\":3.1,\"fat_g\":0.2,\"meal_type\":\"breakfast\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:12:36",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "섭취 기록: 그릭요거트 150g, 아몬드 20g, 사과 1/2개": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"그릭요거트\",\"amount\":150.0,\"unit\":\"g\",\"protein_g\":18.0,\"carbs_g\":7.5,\"fat_g\":4.5,\"meal_type\":\"breakfast\",\"time_of_day\":null},{\"food_name\":\"아몬드\",\"amount\":20.0,\"unit\":\"g\",\"protein_g\":4.6,\"carbs_g\":3.8,\"fat_g\":10.0,\"meal_type\":\"breakfast\",\"time_of_day\":null},{\"food_name\":\"사과\",\"amount\":0.5,\"unit\":\"개\",\"protein_g\":0.2,\"carbs_g\":0.2,\"fat_g\":0.0,\"meal_type\":\"breakfast\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:12:39",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "기록) 수업 4타임 후 – 찐고구마 1개, 매일두유 99.9 1팩": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"찐고구마\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":2.5,\"carbs_g\":43.0,\"fat_g\":0.6,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"매일두유 99.9\",\"amount\":1.0,\"unit\":\"팩\",\"protein_g\":2.5,\"carbs_g\":4.8,\"fat_g\":3.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:12:42",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "식사 내역: 플레인 베이글 1개(크림치즈 없이), 아메리카노 1잔": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"플레인 베이글\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":3.5,\"carbs_g\":45.0,\"fat_g\":1.0,\"meal_type\":\"breakfast\",\"time_of_day\":null},{\"food_name\":\"아메리카노\",\"amount\":1.0,\"unit\":\"잔\",\"protein_g\":0.0,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":\"breakfast\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:12:44",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "새벽 수업 썰) 6시 수업이라 눈 뜨자마자 바나나 하나 먹고 출근, 수업 끝나고 아사이볼 한 그릇으로 보상": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"바나나\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":1.0,\"carbs_g\":27.0,\"fat_g\":0.5,\"meal_type\":\"breakfast\",\"time_of_day\":null},{\"food_name\":\"아사이볼\",\"amount\":1.0,\"unit\":\"그릇\",\"protein_g\":8.0,\"carbs_g\":30.0,\"fat_g\":6.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:12:46",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "쉬는 날 브런치 썰: 계란 2개로 스크램블 하고 베이글 반 개 구워 먹음, 이게 행복이지": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"계란\",\"amount\":2.0,\"unit\":\"개\",\"protein_g\":13.0,\"carbs_g\":0.4,\"fat_g\":11.6,\"meal_type\":\"breakfast\",\"time_of_day\":null},{\"food_name\":\"베이글\",\"amount\":0.5,\"unit\":\"개\",\"protein_g\":2.5,\"carbs_g\":35.0,\"fat_g\":1.0,\"meal_type\":\"breakfast\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:12:49",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "요가 후 탈수 썰) 목이 너무 말라서 포카리스웨트 한 캔 원샷하고 남은 방울토마토 대여섯 개 집어먹음": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"포카리스웨트\",\"amount\":1.0,\"unit\":\"캔\",\"protein_g\":0.0,\"carbs_g\":50.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"방울토마토\",\"amount\":6.0,\"unit\":\"개\",\"protein_g\":0.4,\"carbs_g\":2.0,\"fat_g\":0.1,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:12:51",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "요거트 맛집 썰: 회원님이 추천한 가게 가서 그릭요거트 한 컵에 아몬드 몇 알 토핑해서 먹음": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"그릭요거트\",\"amount\":1.0,\"unit\":\"컵\",\"protein_g\":8.0,\"carbs_g\":15.0,\"fat_g\":3.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"아몬드\",\"amount\":null,\"unit\":\"몇 알\",\"protein_g\":0.2,\"carbs_g\":0.1,\"fat_g\":0.1,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:12:53",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "오늘 수업 5타임 중 3타임 끝, 쉬는 시간에 단호박 1조각 + 아메리카노 1잔": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"단호박\",\"amount\":1.0,\"unit\":\"조각\",\"protein_g\":1.0,\"carbs_g\":20.0,\"fat_g\":0.5,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"아메리카노\",\"amount\":1.0,\"unit\":\"잔\",\"protein_g\":0.3,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:12:56",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "물 2L 목표 중 1L 달성, 간식은 블루베리 한 컵이랑 매일두유 99.9 한 팩": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"블루베리\",\"amount\":null,\"unit\":\"한 컵\",\"protein_g\":0.5,\"carbs_g\":12.0,\"fat_g\":0.3,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"매일두유 99.9\",\"amount\":null,\"unit\":\"한 팩\",\"protein_g\":3.5,\"carbs_g\":12.0,\"fat_g\":2.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:12:58",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "점심을 두 번에 나눠 먹는 중 2/2: 남은 구운 닭가슴살 80g + 현미밥 1/3공기 + 방울토마토 5개": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"구운 닭가슴살\",\"amount\":80.0,\"unit\":\"g\",\"protein_g\":25.0,\"carbs_g\":0.0,\"fat_g\":4.8,\"meal_type\":\"lunch\",\"time_of_day\":null},{\"food_name\":\"현미밥\",\"amount\":1/3,\"unit\":\"공기\",\"protein_g\":10.0,\"carbs_g\":50.0,\"fat_g\":2.0,\"meal_type\":\"lunch\",\"time_of_day\":null},{\"food_name\":\"방울토마토\",\"amount\":5.0,\"unit\":\"개\",\"protein_g\":0.5,\"carbs_g\":1.5,\"fat_g\":0.0,\"meal_type\":\"lunch\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:13:01",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "📸 외야석 직관 간식: 오징어땅콩 한 줌이랑 콜라 한 캔": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"오징어땅콩\",\"amount\":1.0,\"unit\":\"한 줌\",\"protein_g\":25.0,\"carbs_g\":30.0,\"fat_g\":8.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"콜라\",\"amount\":1.0,\"unit\":\"캔\",\"protein_g\":0.0,\"carbs_g\":35.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:13:04",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "#집관 #족발 1인분 #카스 두캔": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"족발\",\"amount\":1.0,\"unit\":\"인분\",\"protein_g\":35.0,\"carbs_g\":25.0,\"fat_g\":15.0,\"meal_type\":\"dinner\",\"time_of_day\":null},{\"food_name\":\"카스\",\"amount\":2.0,\"unit\":\"캔\",\"protein_g\":0.0,\"carbs_g\":18.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:13:06",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "#캠핑아침 #오뎅탕 한그릇 #왕교자 네개 구움": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"오뎅탕\",\"amount\":1.0,\"unit\":\"그릇\",\"protein_g\":25.0,\"carbs_g\":15.0,\"fat_g\":8.0,\"meal_type\":\"breakfast\",\"time_of_day\":null},{\"food_name\":\"왕교자\",\"amount\":4.0,\"unit\":\"개\",\"protein_g\":30.0,\"carbs_g\":40.0,\"fat_g\":15.0,\"meal_type\":\"breakfast\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:13:09",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "📷 차례상 물리고 나서 내 몫: 산적 1꼬치, 시금치나물 조금, 배 2쪽": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"산적\",\"amount\":1.0,\"unit\":\"꼬치\",\"protein_g\":35.0,\"carbs_g\":10.0,\"fat_g\":8.0,\"meal_type\":\"null\",\"time_of_day\":null},{\"food_name\":\"시금치나물\",\"amount\":null,\"unit\":null,\"protein_g\":2.0,\"carbs_g\":3.0,\"fat_g\":0.5,\"meal_type\":\"null\",\"time_of_day\":null},{\"food_name\":\"배\",\"amount\":2.0,\"unit\":\"쪽\",\"protein_g\":1.0,\"carbs_g\":15.0,\"fat_g\":0.0,\"meal_type\":\"null\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:13:12",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "#보호자 #편의점저녁 #햇반 #조미김 2봉 #매일두유": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"햇반\",\"amount\":null,\"unit\":null,\"protein_g\":0.0,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":\"dinner\",\"time_of_day\":null},{\"food_name\":\"조미김\",\"amount\":2.0,\"unit\":\"봉\",\"protein_g\":0.0,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":\"dinner\",\"time_of_day\":null},{\"food_name\":\"매일두유\",\"amount\":null,\"unit\":null,\"protein_g\":0.0,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":\"dinner\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:13:15",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "식사 기록: 야채죽 1/2그릇, 카스테라 1개, 야쿠르트 1개": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"야채죽\",\"amount\":0.5,\"unit\":\"그릇\",\"protein_g\":3.0,\"carbs_g\":40.0,\"fat_g\":2.0,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"카스테라\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":3.5,\"carbs_g\":30.0,\"fat_g\":1.5,\"meal_type\":\"snack\",\"time_of_day\":null},{\"food_name\":\"야쿠르트\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":2.0,\"carbs_g\":15.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:13:18",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "#외근 #편의점점심 #육개장사발면 1개 #햇반 반개 #핫식스": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"육개장사발면\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":25.0,\"carbs_g\":38.0,\"fat_g\":9.0,\"meal_type\":\"lunch\",\"time_of_day\":null},{\"food_name\":\"햇반\",\"amount\":0.5,\"unit\":\"개\",\"protein_g\":1.7,\"carbs_g\":20.0,\"fat_g\":0.3,\"meal_type\":\"lunch\",\"time_of_day\":null},{\"food_name\":\"핫식스\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":0.0,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":\"snack\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:13:21",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "기록: 아사이볼 1그릇(토핑 포함), 아메리카노 1잔": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"아사이볼\",\"amount\":1.0,\"unit\":\"그릇\",\"protein_g\":5.0,\"carbs_g\":60.0,\"fat_g\":3.0,\"meal_type\":\"breakfast\",\"time_of_day\":null},{\"food_name\":\"아메리카노\",\"amount\":1.0,\"unit\":\"잔\",\"protein_g\":0.2,\"carbs_g\":0.0,\"fat_g\":0.0,\"meal_type\":null,\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:13:24",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
+ },
+ "📸 브런치 플레이트: 베이글 반 개, 아보카도 반 개, 삶은 계란 1개": {
+  "kind": "raw",
+  "payload": "{\"items\":[{\"food_name\":\"베이글\",\"amount\":0.5,\"unit\":\"개\",\"protein_g\":3.7,\"carbs_g\":28.4,\"fat_g\":1.1,\"meal_type\":\"breakfast\",\"time_of_day\":null},{\"food_name\":\"아보카도\",\"amount\":0.5,\"unit\":\"개\",\"protein_g\":1.0,\"carbs_g\":1.3,\"fat_g\":2.1,\"meal_type\":\"breakfast\",\"time_of_day\":null},{\"food_name\":\"삶은 계란\",\"amount\":1.0,\"unit\":\"개\",\"protein_g\":6.3,\"carbs_g\":0.4,\"fat_g\":5.5,\"meal_type\":\"breakfast\",\"time_of_day\":null}]}",
+  "prompt_hash": "f6831227f34d",
+  "ts": "2026-11-22T15:13:27",
+  "provider": "local",
+  "model": "gemma4:latest",
+  "raw_json": true
  }
 }
