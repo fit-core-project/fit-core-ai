@@ -310,7 +310,7 @@ def _normalize_number_words(text: str) -> str:
     text = _KOREAN_NUMBER_UNIT_RE.sub(
         lambda m: f"{_fmt_number(_KOREAN_NUMBERS[m['num']])}{m['unit']}", text)
     text = _AND_HALF_RE.sub(lambda m: f"{_fmt_number(float(m['n']) + 0.5)}{m['unit']}", text)
-    return text
+    return _read_in_advance(text) if "미리" in text else text
 
 
 # ---------- spoken corrections in the text ----------
@@ -833,7 +833,7 @@ _CHATTER_WORDS = frozenset({
     "오늘", "어제", "그제", "방금", "아까", "지금", "너무", "진짜", "정말", "좀", "조금",
     "많이", "약간", "그냥", "그래도", "근데", "그런데", "그리고", "그래서", "하지만",
     "나", "난", "내가", "저", "전", "제가", "우리", "다", "또", "안", "못", "같이",
-    "엔", "에", "때", "후", "전에", "후에", "다음", "먼저", "대충", "간단히", "든든하게",
+    "엔", "에", "때", "후", "전에", "후에", "다음", "먼저", "미리", "대충", "간단히", "든든하게",
     "아", "어", "음", "잘", "다시", "혼자", "많이", "배부르게",
     "만", "씩", "정도", "쯤", "의",
     "내일", "모레", "이따", "이따가", "나중에", "결국", "전혀", "아예", "절대", "일부러", "딱", "겨우",
@@ -1032,8 +1032,9 @@ def _is_table_food(name: str) -> bool:
 
 def _after_workout(text: str, strict: bool) -> str:
     """" 뛰고 집 와서 닭가슴살 200g" -> " 닭가슴살 200g"."""
-    amount, cut = _QTY_RE.search(text), 0
-    for over in _WORKOUT_OVER_RE.finditer(text, 0, amount.start() if amount else len(text)):
+    # "핫도그 12 쪄서": a bare number that was cooked is an amount too, and 쪄서 is not the end of the workout
+    amounts, cut = [m.start() for m in (_QTY_RE.search(text), _PREPARED_COUNT_RE.search(text)) if m], 0
+    for over in _WORKOUT_OVER_RE.finditer(text, 0, min(amounts, default=len(text))):
         told = text[cut:over.start()]
         if (told.endswith(("  ", " 먹 ", " 먹으면", " 마시면"))                    # "고사리파이 먹은 뒤", "… 먹으면서"
                 or any(map(_is_table_food, _named(told).split()))                # "바나나 갈아서"
@@ -2302,6 +2303,9 @@ def _restate_amount(item: DietParseItem, amount: float, unit: str | None) -> Die
     """The same portion in the user's own words. The LLM read that text too, so when it only turned a
     count into grams (or back) its macros already describe the portion. A per-food weight (계란 1개 =
     50 g) is evidence that they are for another size; a generic serving weight is not."""
+    if not unit and item.unit == "개" and (
+            _portion_grams(item.food_name, amount, None) == _portion_grams(item.food_name, amount, "개")):
+        unit = item.unit  # "핫도그 12" is twelve pieces, which is what the LLM says
     old, new = ((u or "개").strip().lower() for u in (item.unit, unit))
     if (old in GRAM_LIKE_UNITS) != (new in GRAM_LIKE_UNITS):
         count_unit = new if old in GRAM_LIKE_UNITS else old
@@ -3208,7 +3212,8 @@ _COOKED = (
     r"|(?:구운|튀긴|찐|삶은|볶은|끓인|데운|부친|만든|빚은|썬)\s*(?:다음|뒤|후)에?(?![가-힣]))"
     r"(?:\s?(?:놓|놨|놔|두고|두었|뒀|둬|주고|주었|줬|줘|드렸|드리|냈|왔)[가-힣]*)?")
 _COOKED_RE = re.compile(_COOKED)
-_COOKED_WORD_RE = re.compile(rf"{_COOKED}(?![가-힣])")  # not the start of "구워먹는 치즈"
+# not the start of "구워먹는 치즈". 사서 is no chatter word: "1kg 사서 운동하고" would become a lifted weight.
+_COOKED_WORD_RE = re.compile(rf"(?:{_COOKED}|(?<![가-힣])사(?:\s?와)?서)(?![가-힣])")
 _COOKED_AFTER_RE = re.compile(  # "(6개)를 직접 구웠어", "(6개) 에어프라이어에 돌렸어"
     r"\s*(?:(?:만|정도|쯤|이나|나|을|를|은|는|도)\s*){0,2}(?:(?:다|모두|전부|직접|혼자서?|미리|먼저|잘|더|또|같이|함께|내가|제가"
     r"|[가-힣]{1,6}(?:에다?가?|에서|으?로|게))\s+){0,3}"
@@ -3220,6 +3225,36 @@ _COOKING_OVER_RE = re.compile(
     r"(?:[웠었겼쪘았였쳤졌볐쌌깠랐렸놨뒀줬했냈왔](?:어요?|다|음|습니다|지요?|네요?|죠)|구움|끓임|데움|만[듦듬]|빚음|(?:주|드리)고)$")
 # "내가 구운 (교자 10개)": the subject of the cooking. "나는 구운 …" may open the eater's own list.
 _WHO_COOKED_RE = re.compile(r"[내제]가\s+(?:직접\s*)?(?=(?:구운|튀긴|찐|삶은|볶은|끓인|데운|부친|만든|빚은|썬|요리한|준비한|차린)\s)")
+# 미리 between a number and the cooking or buying of it: "in advance" ("핫도그 12 미리 쪄서") or a spoken ml ("우유 200 미리 데워서").
+_PREPARED = (rf"(?:{_COOKED}|(?<![가-힣])(?:사서|사\s?[와왔]|샀|시[켜켰키킨]|주문|포장|배달)(?:(?!먹|마[시셨셔신])[가-힣])*)")
+_PREPARED_COUNT_RE = re.compile(rf"(?<=[가-힣A-Za-z]\s)\d+(?:\.\d+)?(?=\s+{_PREPARED})")
+_IN_ADVANCE_RE = re.compile(
+    rf"(?<![A-Za-z\d.])(?P<n>\d+(?:\.\d+)?)(?P<unit>\s*{MEASURE_OR_SPOON_PATTERN})?(?P<gap>\s*)미리"
+    r"(?=\s+(?:(?:다|모두|전부|직접|혼자서?|같이|함께|잘|[가-힣]{1,6}(?:에다?가?|에서|으?로))\s+){0,2}"
+    rf"{_PREPARED}(?P<drunk>(?:\s+(?:{_PREPARED}|[가-힣]+[히게]|{_ANY_CHATTER}))*\s*마[시셨신심셔])?)")
+
+
+def _read_in_advance(text: str) -> str:
+    """"12 미리 쪄서" -> "12 쪄서", "200 미리 데워서 마셨어" -> "200 ml 데워서 마셨어". It is a volume when that very thing was drunk
+    (after a space only for 10 and more, as in `logged_unit_words`: "커피 2 미리 사서 마셨어"), or when the food is a drink and
+    so many of it would be read as a weight anyway. "핫도그 12미리 구워서" without the space stays as it is written."""
+    def read(m: re.Match) -> str:
+        if m["unit"]:
+            return f"{m['n']}{m['unit']}"  # "200g 미리 구워서"
+        number, spaced = float(m["n"]), bool(m["gap"])
+        if m["drunk"]:
+            measured = number >= 10 or not spaced
+        else:
+            before = _ATE_RE.sub(" ", _QTY_RE.sub(" ", text[max(0, m.start() - 40):m.start()]))
+            food = (_drop_chatter(_strip_particles(before)).split() or [""])[-1]
+            # the drink ends the name: 초코우유, not 우유식빵
+            measured = _portion_grams(food, number, None) == number and any(
+                hit.end() == len(food) for regex in (_DRINK_NAME_RE, _POURED_NAME_RE) for hit in regex.finditer(food))
+        if measured:
+            return f"{m['n']}{m['gap']}ml"
+        return m["n"] if spaced else m.group()
+
+    return _IN_ADVANCE_RE.sub(read, text)
 
 
 def _only_cooked(view: "_TextView", end: int) -> bool:
