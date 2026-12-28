@@ -1,8 +1,11 @@
 """후보 운동 점수화 및 프롬프트 포맷터."""
+import re
+import unicodedata
 from typing import Dict, List, Optional
 
 from .schemas import PainAreaEntry, RecentSetRecord
 from .registry import LARGE_MUSCLE_SLUGS, ACCESSORY_MUSCLE_SLUGS, LOADED_EQUIPMENT_TOKENS
+from .muscle_mapping import expand_korean_pain_areas
 
 
 def _normalize_tokens(raw: Optional[str]) -> set[str]:
@@ -30,12 +33,14 @@ _PAIN_GROUPS = {
     "lower-back": {"lower-back", "lowerback", "허리"},
     "back": {"back", "등", "upper-back", "lower-back"},
     "ankle": {"ankle", "ankles", "발목", "calves"},
+    "neck": {"neck", "목"},
 }
 
 
 def pain_trigger_tokens(pain_areas: List[PainAreaEntry]) -> set[str]:
     tokens = set()
-    for area in pain_areas:
+    # Expanding here keeps wording such as "목 통증" or "knee pain" enforced in every layer.
+    for area in expand_korean_pain_areas(pain_areas):
         part = area.body_part.strip().lower().replace("_", "-").replace(" ", "-")
         if not part:
             continue
@@ -53,9 +58,54 @@ def pain_conflicts(candidate: dict, tokens: set[str]) -> set[str]:
     return triggers & tokens
 
 
+_DASHES = dict.fromkeys(map(ord, "‐‑‒–—―−"), "-")
+# "푸시-업", "풀다운 - 와이드", "T.바", "Farmer's": a mark between two letters is spelling, not a sign or a
+# decimal point. Spaces around it do not matter; next to a digit, a bracket or the end it stays.
+_WORD_JOINER = re.compile(r"(?<=[^\W\d_])\s*['’.\-]\s*(?=[^\W\d_])")
+# Layout only. Anything else ("+", "-", "°", "%", "~") may tell two variants apart, so it stays.
+_LAYOUT = re.compile(r"[\s\u200b\ufeff()\[\]{}「」『』【】〈〉《》,;:/_·•‧・\u119e]+")
+
+
+def _drop_layout(match: re.Match) -> str:
+    text = match.string
+    before, after = text[match.start() - 1:match.start()], text[match.end():match.end() + 1]
+    if before.isdigit() and after.isdigit():  # "1/2" is not "12"
+        return "".join(match[0].split()) or " "
+    return ""
+
+
+def _name_key(name: Optional[str]) -> str:
+    text = unicodedata.normalize("NFKC", str(name or "")).casefold().translate(_DASHES)
+    return _LAYOUT.sub(_drop_layout, _WORD_JOINER.sub("", text))
+
+
 def movement_key(candidate: dict) -> str:
-    name = candidate.get("name_kr") or candidate.get("name_en") or candidate["id"]
-    return "".join(str(name).casefold().split())
+    return (_name_key(candidate.get("name_kr")) or _name_key(candidate.get("name_en"))
+            or "".join(str(candidate["id"]).casefold().split()))
+
+
+def _with_shown_name(candidate: dict) -> dict:
+    """The prompt and the fallback read name_kr directly, so a row without one shows its name_en."""
+    if str(candidate.get("name_kr") or "").strip() or not str(candidate.get("name_en") or "").strip():
+        return candidate
+    return {**candidate, "name_kr": str(candidate["name_en"]).strip()}
+
+
+def _borrow_korean_names(candidates: List[dict]) -> List[dict]:
+    """Name a row without name_kr after the one Korean name its name_en and equipment have elsewhere."""
+    def english_identity(candidate: dict) -> tuple:
+        return _name_key(candidate.get("name_en")), frozenset(_normalize_tokens(candidate.get("equipment_req")))
+
+    korean: Dict[tuple, Dict[str, str]] = {}
+    for candidate in candidates:
+        if _name_key(candidate.get("name_kr")) and _name_key(candidate.get("name_en")):
+            names = korean.setdefault(english_identity(candidate), {})
+            names.setdefault(_name_key(candidate["name_kr"]), candidate["name_kr"])
+    named = []
+    for candidate in candidates:
+        names = {} if _name_key(candidate.get("name_kr")) else korean.get(english_identity(candidate), {})
+        named.append({**candidate, "name_kr": next(iter(names.values()))} if len(names) == 1 else candidate)
+    return named
 
 
 def unique_movements(candidates: List[dict]) -> List[dict]:
@@ -65,7 +115,7 @@ def unique_movements(candidates: List[dict]) -> List[dict]:
     for candidate in candidates:
         key = movement_key(candidate)
         if key not in seen:
-            unique.append(candidate)
+            unique.append(_with_shown_name(candidate))
             seen.add(key)
     return unique
 
@@ -114,6 +164,7 @@ def score_candidate_exercises(
         if record.exercise_name
     }
 
+    candidates = _borrow_korean_names(candidates)
     disliked = {movement_key(c) for c in candidates if _identity_keys(c) & unpreferred_set}
     for candidate in candidates:
         candidate_keys = _identity_keys(candidate)
@@ -258,7 +309,7 @@ def format_candidates_for_prompt(candidates: List[dict]) -> str:
         equipment = str(ex.get("equipment_req") or "unknown").strip()
         reasons = "; ".join(ex.get("score_reasons", [])) or "server ranked"
         lines.append(
-            f"- {ex['name_kr']} (ID: {ex['id']}, score={ex.get('score', 0)}, "
+            f"- {_with_shown_name(ex).get('name_kr') or ex['id']} (ID: {ex['id']}, score={ex.get('score', 0)}, "
             f"movement_type={ex.get('movement_type') or 'UNKNOWN'}, "
             f"primary={ex.get('primary_muscle') or 'unknown'}, secondary={secondary}, "
             f"equipment={equipment}, pain_triggers={pain_triggers}, reason={reasons})"

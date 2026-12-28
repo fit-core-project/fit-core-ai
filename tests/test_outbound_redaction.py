@@ -26,6 +26,8 @@ REDACTED = [
     ("0082 10 1234 5678", MARK),
     ("０１０－１２３４－５６７８ 스쿼트 ５회", f"{MARK} 스쿼트 ５회"),
     ("010–1234–5678", MARK),
+    ("연락 (010)-1234-5678 벤치 60kg", f"연락 ({MARK} 벤치 60kg"),
+    ("2026.12.02 010-1234-5678", f"2026.12.02 {MARK}"),
     # Email and URL credentials
     ("메일 hong＠example.org 확인", f"메일 {MARK} 확인"),
     ("https://app.test/?email=hong%40example.org", f"https://app.test/?email={MARK}"),
@@ -37,8 +39,14 @@ REDACTED = [
     ("면허 11-12-345678-90", f"면허 {MARK}"),
     ("여권번호는 M12345678 입니다", f"여권번호는 {MARK} 입니다"),
     ("계좌번호: 국민 110-234-567890", f"계좌번호: 국민 {MARK}"),
+    ("계좌번호: KB국민 123456-78-901234", f"계좌번호: KB국민 {MARK}"),
+    ("계좌번호는 국민 123456 78 901234 입금", f"계좌번호는 국민 {MARK} 입금"),
     ("카드번호 1234 5678 9012 3456 벤치 60kg", f"카드번호 {MARK} 벤치 60kg"),
     # Secrets
+    ("ID: gildong / PW: synth-1234", f"ID: gildong / PW: {MARK}"),
+    ("비밀번호는synth-1234", f"비밀번호는{MARK}"),
+    ('{"password": 12345678, "sets": 3}', f'{{"password": "{MARK}", "sets": 3}}'),
+    (f"https://app.test/cb?key%3Dsk-{FAKE}", f"https://app.test/cb?key%3D{MARK}"),
     (f"Bearer {FAKE_JWT}", MARK),
     (f"토큰은 {FAKE_JWT} 5회", f"토큰은 {MARK} 5회"),
     ("Authorization: Basic c3ludGhldGlj", f"Authorization: {MARK}"),
@@ -50,6 +58,12 @@ REDACTED = [
     ("성명: 홍길동, 벤치 60kg", f"성명: {MARK}, 벤치 60kg"),
     ("성명：홍길동", f"성명：{MARK}"),
     ("성명: 남궁 민수 스쿼트", f"성명: {MARK} 스쿼트"),
+    ("성명: 홍 길동님", f"성명: {MARK}님"),
+    ("제 이름은 남궁 민수입니다", f"제 이름은 {MARK}입니다"),
+    ("회원 이름은 홍길동입니다", f"회원 이름은 {MARK}입니다"),
+    ("1) 이름: 김하은", f"1) 이름: {MARK}"),
+    ("[회원정보] 이름: 홍길동, 벤치 60kg 5회", f"[회원정보] 이름: {MARK}, 벤치 60kg 5회"),
+    ("이름: 홍길동 80kg", f"이름: {MARK} 80kg"),
     ("회원명=남궁민수", f"회원명={MARK}"),
     ("제 이름은 홍길동이고 스쿼트 100kg 5회", f"제 이름은 {MARK}이고 스쿼트 100kg 5회"),
     ("내 이름은 김하은", f"내 이름은 {MARK}"),
@@ -68,7 +82,16 @@ PRESERVED = [
     "총 666.6666666666666kcal, 단백질 333.3333333333333g",
     "createdAt=1767012345678",
     "스쿼트 100kg@8.5, 5x5@RPE8.5",
+    "스쿼트 100kg@RPE8.다음 세트 90kg",
+    "2026-12-02 1830-1930 벤치 60kg",
+    "2026. 12. 02. 1830-1930 하체",
+    "12/02 1830-1930 하체",
+    "체중 체지방 단백질 열량: 82 18 150 2200",
+    "신라면 8801043014809 500kcal",
+    "신라면 바코드 8801062123456 500kcal",
     "max_token=4096",
+    "토큰: 4096",
+    "운동 인증 키: 175cm, 체중: 70kg",
     "고객센터 1588-1234",
     # Exercise and draft identifiers
     "exercise_id=desk-" "push-up-incline",
@@ -80,12 +103,17 @@ PRESERVED = [
     "이름: 스쿼트",
     "이름: 오트밀, 양: 40g",
     '{"이름": "오트밀", "양": "40g"}',
+    "이름: 전복죽 1그릇",
+    "이름: 이두컬, 3세트 12회",
+    "이름: 이두컬 20kg 10회 3세트",
     "음식 이름은 김치찌개입니다",
+    "사용자 이름은 필수입니다",
     # Words that merely resemble a marker
     "비타민A 결핍은 실명 위험을 높인다",
     "골뱅이 200g, 회원님 화이팅",
     "비밀번호 없이 기록",
     '{"user_name": null, "password": ""}',
+    '{"password": null, "전화번호": "", "sets": 3}',
 ]
 
 
@@ -131,19 +159,20 @@ def test_json_nested_in_a_json_string():
 
 
 def test_ascii_escaped_json_does_not_hide_a_boundary():
-    text = json.dumps({"note": f"번호는010-1234-5678\nsk-{FAKE}"})
-    assert "\\ub294010" in text and "\\nsk-" in text
-    assert json.loads(redact_identifiers(text)) == {"note": f"번호는{MARK}\n{MARK}"}
+    text = json.dumps({"note": f"번호는010-1234-5678\nsk-{FAKE}\nhong@example.org"})
+    assert "\\ub294010" in text and "\\nsk-" in text and "\\nhong@" in text
+    assert json.loads(redact_identifiers(text)) == {"note": f"번호는{MARK}\n{MARK}\n{MARK}"}
 
 
 @pytest.mark.parametrize("text", [
     "x" * 32000,
     "a." * 16000,
+    "eyJ-" * 8000,
     "이름: 홍길동" + " " * 32000,
     "password" + " " * 32000,
     '"user":{' * 4000,
     "연락처 " * 8000,
-], ids=["letters", "periods", "name", "password", "nested-json", "contact"])
+], ids=["letters", "periods", "jwt-prefix", "name", "password", "nested-json", "contact"])
 def test_hostile_input_is_processed_in_bounded_time(text):
     started = time.perf_counter()
     redact_identifiers(text)

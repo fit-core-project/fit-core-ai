@@ -434,7 +434,9 @@ def _identified_candidates(candidates: List[dict], req: RoutineRequest) -> List[
         cid = "" if raw_id is None else str(raw_id).strip()
         if not cid:
             continue
-        first.setdefault(cid, candidate)
+        # Unnamed rows still contribute safety metadata for every alias of the ID.
+        if any(str(candidate.get(k) or "").strip() for k in ("name_kr", "name_en")):
+            first.setdefault(cid, candidate)
         if not _candidate_is_safe(candidate, req.equipment, req.pain_areas):
             blocked.add(cid)
     return [row for cid, row in first.items() if cid not in blocked]

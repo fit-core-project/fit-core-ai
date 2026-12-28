@@ -148,7 +148,7 @@ def test_prompt_still_receives_the_original_wording_only():
     ("팔굽혀펴기 시 손목 통증", ["손목"]),
     ("오른쪽 다리 통증", ["quadriceps", "hamstring", "adductor", "calves"]),
     ("디스크 수술했어요", ["허리"]),
-    ("목 디스크", []),                      # known gap: the pain filter has no neck group
+    ("목 디스크", ["neck"]),
     ("어깨 통증은 없고 무릎만 아파요", ["무릎"]),
     ("lower-back", []),
     ("없음", []),
@@ -211,3 +211,14 @@ def test_conflicting_rows_for_same_id_do_not_reach_fallback(unsafe_first):
     independent = dict(LEG_CURL, id="s5", name_kr="다른 운동")
     _, ids, _ = _generate([*pair, independent], pain=("무릎",))
     assert ids == ["s5"]
+
+
+@pytest.mark.parametrize("name", [None, "", "  "])
+def test_unnamed_rows_are_skipped_without_losing_safety_metadata(name):
+    row = dict(LEG_CURL, name_kr=name, name_en=None)
+    _, ids, _ = _generate([row, SQUAT])
+    assert ids == ["s1"]
+    _, ids, _ = _generate([row, LEG_CURL])
+    assert ids == ["s2"]
+    _, ids, _ = _generate([dict(row, pain_triggers="knees"), LEG_CURL], pain=("무릎",))
+    assert ids == []
