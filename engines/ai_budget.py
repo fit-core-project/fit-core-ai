@@ -24,7 +24,25 @@ _PAID = {
 }
 _FEATURES = {"nlp": "WORKOUT", "diet": "DIET", "routine": "ROUTINE", "supplement": "SUPPLEMENT"}
 _PREFIX = "x-fitcore-"
+# Input bytes and max_completion_tokens bound the price of these fields only. Others (n, tools,
+# service_tier, prediction, audio) can raise it without making the request noticeably larger.
+_BOUNDED_FIELDS = {"model", "messages", "max_completion_tokens", "reasoning_effort", "response_format", "store"}
 _current: ContextVar[Reservation | None] = ContextVar("fitcore_reservation", default=None)
+
+
+def _lock_ledger(conn) -> None:
+    """In MariaDB this is the ledger service's own serialization point, held until the transaction
+    ends. SQLite serializes the INSERT SELECT itself in the offline test harness."""
+    if conn.dialect.name != "sqlite":
+        if conn.execute(text("SELECT lock_id FROM ai_budget_lock WHERE lock_id = 1 FOR UPDATE")).scalar() != 1:
+            raise PermissionError("Ledger not initialized")
+
+
+def _is_bounded(payload: dict) -> bool:
+    return payload.keys() <= _BOUNDED_FIELDS and all(
+        isinstance(message, dict) and message.keys() <= {"role", "content"}
+        and isinstance(message.get("content"), str)
+        for message in payload.get("messages", ()))
 
 
 def claim_dispatch(hold: Reservation) -> None:
@@ -32,18 +50,17 @@ def claim_dispatch(hold: Reservation) -> None:
     from database import engine
     # An internal header is a reference, never authority to spend. The durable unique key
     # serializes competing workers. A closed, stale or underfunded hold cannot be reused.
+    # The join also rules out prior claims when a restored table is missing its unique key.
     with engine.begin() as conn:
-        # In MariaDB this is the ledger service's own serialization point. Do not leave
-        # a window for an UNUSED settlement between checking HELD and inserting the claim.
-        # SQLite serializes the INSERT SELECT itself in the offline test harness.
-        if conn.dialect.name != "sqlite":
-            if conn.execute(text("SELECT lock_id FROM ai_budget_lock WHERE lock_id = 1 FOR UPDATE")).scalar() != 1:
-                raise PermissionError("Ledger not initialized")
+        # Do not leave a window for an UNUSED settlement between checking HELD and
+        # inserting the claim.
+        _lock_ledger(conn)
         now = datetime.now(timezone.utc).replace(tzinfo=None)
         result = conn.execute(text("""
             INSERT INTO ai_dispatch_claims (reservation_id)
             SELECT r.reservation_id FROM ai_budget_reservations r
             JOIN ai_budget_cycles c ON c.cycle_id = r.cycle_id
+            LEFT JOIN ai_dispatch_claims d ON d.reservation_id = r.reservation_id
             WHERE r.reservation_id = :id AND r.status = 'HELD' AND r.pool = 'MEMBER'
               AND r.feature = :feature AND r.model = :model
               AND r.max_input = :pin AND r.max_output = :pout
@@ -52,6 +69,7 @@ def claim_dispatch(hold: Reservation) -> None:
               AND r.input_price_micro > 0 AND r.output_price_micro > 0
               AND r.reserved_micro * 1000000 >=
                   r.max_input * r.input_price_micro + r.max_output * r.output_price_micro
+              AND d.reservation_id IS NULL
         """), {"id": hold.reservation_id, "model": hold.model, "feature": _FEATURES[hold.feature],
                "pin": hold.max_input, "pout": hold.max_output, "now": now,
                "oldest": now - timedelta(seconds=60)})
@@ -60,10 +78,15 @@ def claim_dispatch(hold: Reservation) -> None:
 
 
 def _may_report_unused(reservation_id: str) -> bool:
-    """An empty retry cannot release the hold of a previous or competing dispatch."""
+    """An empty retry cannot release the hold of a dispatch that was claimed before this check.
+
+    The lock waits for a claim that is inserted but not yet committed. A claim made after this
+    check is visible only to the ledger, which must look for one before it settles UNUSED.
+    """
     from database import engine
     try:
         with engine.connect() as conn:
+            _lock_ledger(conn)
             return conn.execute(text("""
                 SELECT 1 FROM ai_budget_reservations r
                 WHERE r.reservation_id = :id AND r.status = 'HELD'
@@ -83,6 +106,7 @@ class Reservation:
     usage: str = "UNUSED"
     counts: tuple[int, int] | None = None
     closed: bool = False
+    claimed: bool = False
     lock: Lock = field(default_factory=Lock, repr=False)
 
     def begin(self, payload: dict, feature: str) -> None:
@@ -93,10 +117,13 @@ class Reservation:
             if self.closed or self.usage != "UNUSED":
                 raise PermissionError("Request already consumed")
             if (self.model != payload["model"] or feature != self.feature or size > self.max_input
-                    or not 0 < payload["max_completion_tokens"] <= self.max_output):
+                    or type(payload["max_completion_tokens"]) is not int
+                    or not 0 < payload["max_completion_tokens"] <= self.max_output
+                    or not _is_bounded(payload)):
                 raise PermissionError("Request exceeds its reservation")
             self.usage = "UNKNOWN"
             claim_dispatch(self)
+            self.claimed = True
 
     def record(self, result: dict) -> None:
         usage = result.get("usage")
@@ -107,10 +134,12 @@ class Reservation:
             return
         pin, pout = usage.get("prompt_tokens"), usage.get("completion_tokens")
         if (type(pin) is not int or type(pout) is not int or not 0 < pin <= self.max_input
-                or not 0 < pout <= self.max_output or usage.get("total_tokens") != pin + pout):
+                or not 0 < pout <= self.max_output or type(usage.get("total_tokens")) is not int
+                or usage["total_tokens"] != pin + pout):
             return
         with self.lock:
-            if not self.closed:
+            # Only a claimed call can settle, and only once. Anything else keeps the full hold.
+            if self.claimed and self.usage == "UNKNOWN" and not self.closed:
                 self.usage = "SETTLED"
                 self.counts = (pin, pout)
 

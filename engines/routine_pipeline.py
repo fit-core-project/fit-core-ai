@@ -32,7 +32,7 @@ from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from .candidate_pool_policy import get_candidate_pool_size
-from .candidate_ranker import format_candidates_for_prompt, score_candidate_exercises
+from .candidate_ranker import _candidate_is_safe, format_candidates_for_prompt, score_candidate_exercises
 from .db_queries import get_candidate_exercises
 from .fallback import (
     _debug_print_draft,
@@ -51,7 +51,7 @@ from .llm_parser import (
     trim_routine_to_time_budget,
 )
 from .log_redaction import sanitize_exception_for_log, summarize_text_for_log
-from .muscle_mapping import get_mapped_targets, split_label_to_muscles
+from .muscle_mapping import expand_korean_pain_areas, get_mapped_targets, split_label_to_muscles
 from .prescription.adjustments import _calculate_max_total_sets, _target_exercise_count
 from .prescription.estimator import estimate_routine_time_min
 from .prescription.targets import apply_deterministic_targets
@@ -425,6 +425,21 @@ def _merge_profile_pain_areas(req: RoutineRequest, profile: Optional[UserProfile
     return req.model_copy(update={"pain_areas": [*req.pain_areas, *extra]})
 
 
+def _identified_candidates(candidates: List[dict], req: RoutineRequest) -> List[dict]:
+    """Retain a catalog id only when none of its rows conflict with the user's restrictions."""
+    first: dict[str, dict] = {}
+    blocked: set[str] = set()
+    for candidate in candidates:
+        raw_id = candidate.get("id")
+        cid = "" if raw_id is None else str(raw_id).strip()
+        if not cid:
+            continue
+        first.setdefault(cid, candidate)
+        if not _candidate_is_safe(candidate, req.equipment, req.pain_areas):
+            blocked.add(cid)
+    return [row for cid, row in first.items() if cid not in blocked]
+
+
 def generate_smart_routine(
     req: RoutineRequest,
     db: Session,
@@ -432,6 +447,9 @@ def generate_smart_routine(
     recent_sets: Optional[List[RecentSetRecord]] = None,
 ) -> RoutineDraftResponse:
     req = _merge_profile_pain_areas(req, profile)
+    # The prompt keeps the user's own wording; filters, repair and fallback also get enforceable names.
+    prompt_pain_areas = req.pain_areas
+    req = req.model_copy(update={"pain_areas": expand_korean_pain_areas(req.pain_areas)})
     split_muscles = split_label_to_muscles(req.target_split_label) if req.target_split_label else []
     if split_muscles:
         db_target_muscles = split_muscles
@@ -449,7 +467,9 @@ def generate_smart_routine(
     pain_areas = req.pain_areas
     logger.info("[매핑] doms count=%d", len(doms_db))
 
-    candidates = get_candidate_exercises(db, db_target_muscles, req.equipment, pain_areas)
+    candidates = _identified_candidates(
+        get_candidate_exercises(db, db_target_muscles, req.equipment, pain_areas), req
+    )
     candidate_pool_size = get_candidate_pool_size()
     from .feedback_aggregation import get_feedback_aware_ranking_enabled
 
@@ -511,7 +531,7 @@ def generate_smart_routine(
         "unavailable_equipment": ", ".join(req.equipment) if req.equipment else "none",
         "target_split_label": req.target_split_label or "none",
         "target_muscles": ", ".join(db_target_muscles) if db_target_muscles else "none",
-        "current_pain_areas": _format_request_pain_areas(pain_areas),
+        "current_pain_areas": _format_request_pain_areas(prompt_pain_areas),
         "candidate_count": len(ranked_candidates),
     }
     _debug_print_prompt(prompt, invoke_kwargs)

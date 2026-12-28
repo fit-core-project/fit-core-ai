@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from typing import List
 
 from .candidate_ranker import _candidate_is_safe, pain_conflicts, pain_trigger_tokens
+from .muscle_mapping import expand_korean_pain_areas
 from .schemas import LLMRoutineOutput, PainAreaEntry
 
 logger = logging.getLogger(__name__)
@@ -56,16 +57,22 @@ def audit_routine_output(
     Audit LLM output against hard constraints. Pure diagnostic — no mutation.
     Returns a GuardReport describing every violation found.
     """
-    candidate_by_id = {str(c["id"]): c for c in candidates}
-    safe_ids = {
-        str(c["id"])
-        for c in candidates
-        if _candidate_is_safe(c, blocked_equipment, pain_areas)
-    }
+    pain_areas = expand_korean_pain_areas(pain_areas)
+    candidate_by_id: dict[str, dict] = {}
+    unsafe_ids: set[str] = set()
+    for c in candidates:
+        cid = "" if c.get("id") is None else str(c["id"]).strip()
+        if not cid:
+            continue
+        if not _candidate_is_safe(c, blocked_equipment, pain_areas):
+            unsafe_ids.add(cid)
+            candidate_by_id[cid] = c  # one unsafe row makes a repeated id unsafe
+        else:
+            candidate_by_id.setdefault(cid, c)
     violations: List[Violation] = []
 
     for exercise in llm_output.exercises:
-        eid = str(exercise.exercise_id)
+        eid = str(exercise.exercise_id).strip()
         candidate = candidate_by_id.get(eid)
 
         if candidate is None:
@@ -77,7 +84,7 @@ def audit_routine_output(
             ))
             continue
 
-        if eid in safe_ids:
+        if eid not in unsafe_ids:
             continue
 
         blocked = {item.strip().upper() for item in blocked_equipment}
