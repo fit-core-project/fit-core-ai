@@ -41,7 +41,7 @@ from engines.food.food_units import (
     serving_grams,
     unit_to_grams as _shared_unit_to_grams,
 )
-from engines.quicklog.diet_personal import confirms_part, keep_meals_apart, restate_people, restate_portions, restate_who_had
+from engines.quicklog.diet_personal import confirms_part, keep_meals_apart, restate_people, restate_portions, restate_who_had, spell_out_shares
 
 try:
     from engines.food.food_engine import get_food_engine
@@ -1454,7 +1454,7 @@ def _deterministic_diet_parse(user_text: str) -> ParsedDietLog:
 
 def _deterministic_corrected_parse(user_text: str) -> tuple[ParsedDietLog, str]:
     """The regex parse of the text after spoken corrections, and that text."""
-    user_text = restate_people(_restate_roles(user_text))
+    user_text = restate_people(_restate_roles(spell_out_shares(user_text)))
     first = restate_who_had(user_text, listed=True)
     parsed = _deterministic_diet_parse(first)
     names = [item.food_name for item in parsed.items]
@@ -4815,7 +4815,7 @@ def parse_diet_log(user_text: str) -> str:
         parsed = _normalize_llm_units(parsed)
         # the LLM's spoons are one word now ("큰술"), so the text is read that way too: one log, one spelling
         names = [item.food_name for item in parsed.items]
-        written = restate_people(_SPACED_SPOON_RE.sub(r"\g<n>\g<size>술", user_text))
+        written = restate_people(spell_out_shares(_SPACED_SPOON_RE.sub(r"\g<n>\g<size>술", user_text)))
         written = restate_people(restate_who_had(written, names), names)  # as without an LLM: "아니 만두 4개는 내 거였어"
         text = _corrected_text(written, names, parsed.items)
         parsed = _drop_negated_items(parsed, text)

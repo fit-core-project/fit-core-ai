@@ -183,6 +183,14 @@ def _parser():
                      rf"\s*(?:만|정도|쯤)?\s*(?:을|를|은|는)?\s*(?P<verb>{dp._LEFT_SOME})(?:\s*(?:{i}\s*)?(?P<rest>{qty})\s*만?\s*{ate})?",
         a_clause_in_it=r"(?:[서고데]|니까|지만|다가)\s",  # "동생이 안 먹어서 만두 (6개)"
         listed_next=rf"(?P<food>{dish})\s*(?P<qty>{qty})[\s,]*",
+        # short spoken forms (`spell_out_shares`): "내 건" but not "내 건포도", "하나 남겼어" but not "하나도 안 남겼어", "반반 나눠" but not "반반 치킨"
+        contracted=rf"(?<![가-힣])(?P<whose>내|제|{_PERSON}들?)\s*[건껀](?![가-힣])",
+        bare_left=rf"(?<![가-힣])(?P<n>하나|둘|셋|넷|다섯|여섯|일곱|여덟|아홉|열)(?=\s*(?:만|정도|쯤)?\s*(?:을|를|은|는)?\s*(?!남김\s*없이){left})",
+        allotted=rf"(?<![가-힣])(?:{my_own}(?:은|는|이|가)?|{i})\s+(?:{dish}\s*)?$",
+        was=dp._COPULA,
+        half_each=r"(?<![가-힣])(?:반반(?:씩|으로)?|반씩\s?반씩|반\s반(?:으로)?)(?=\s*(?!(?:나눠\s?)?먹는(?![가-힣]))"
+                  r"(?:(?P<split>나[눠눴누눈눌]|노나|갈[라랐]|쪼[개갰]|내[고서]|냈|계산|부담)|먹|마[시셨신심셔]|하[고자]|했|해서?(?![가-힣])))",
+        after_a_dish=r"(?<!은)(?<!는)(?<!을)(?<!를)(?<!랑)(?<!하고)$",
     )
     return dp, SimpleNamespace(**{name: re.compile(pattern, re.IGNORECASE) for name, pattern in patterns.items()})
 
@@ -210,6 +218,49 @@ def _number(qty: str) -> float:
 
 def _last(matches) -> re.Match | None:
     return next(reversed(list(matches)), None)
+
+
+# ---------- short spoken forms ----------
+
+def spell_out_shares(text: str) -> str:
+    """"내 건 네 개" -> "내 거는 네 개", "내 몫은 다섯 조각, 하나 남겼어" -> "…, 1조각 남겼어", "반반 나눠" -> "반씩 나눠". Read from the log as it was
+    written, before 하나 becomes "1개"; whose count it is and what is divided stays with the rules for the longer forms."""
+    _dp, p = _parser()
+    text = p.contracted.sub(r"\g<whose> 거는", text or "")
+    text = p.half_each.sub(lambda m: m.group() if _is_a_half_and_half_dish(m) else "반씩", text)
+    return p.bare_left.sub(_in_the_unit_of_the_share, text)
+
+
+def _is_a_half_and_half_dish(half: re.Match) -> bool:
+    """"치킨 반반 먹었어": right behind the bare name of a dish 반반 is a part of its name, unless the dish is divided."""
+    dp, p = _parser()
+    if any(dish.start() < half.end() and half.start() < dish.end() for dish in dp._HALF_HALF_CHICKEN_RE.finditer(half.string)):
+        return True
+    before = half.string[:half.start()].rstrip()
+    word = before.split()[-1] if before else ""
+    return not (half["split"] or not word or dp._names_no_food(word) or p.count_end.search(dp._normalize_number_words(before[-40:]))
+                or p.company.search(f"{word} ") or not p.after_a_dish.search(word))
+
+
+def _in_the_unit_of_the_share(bare: re.Match) -> str:
+    """The leftover counted like the share it comes out of: the count last said of the eater, or the one order that was shared.
+    As written when that is not clear, or when it may be a piece of something counted whole ("1판", "2인분")."""
+    dp, p = _parser()
+    before = bare.string[:bare.start()]
+    before = dp._normalize_number_words(before if len(before) <= 300 else before[-300:].partition(" ")[2])  # whole words only
+    counts = [count for count in p.count.finditer(before) if not dp._LEFT_AFTER_RE.match(before, count.end())]
+    if not counts:
+        return bare.group()
+    share, number = counts[-1], dp._KOREAN_NUMBERS[bare["n"]]
+    unit, mine = dp._unit_of(share.group()), p.allotted.search(before[:share.start()] + " ")
+    of_order = (dp._TOGETHER_RE.search(before) and (len(counts) == 1 or dp._EACH_AFTER_RE.match(before, share.end()))
+                and unit not in dp._TABLE_UNITS)
+    between = p.was.sub(" ", before[share.end():], count=1) if p.was.match(before, share.end()) else before[share.end():]
+    if (not (mine or of_order) or number >= _number(share.group()) or unit in dp.GRAM_LIKE_UNITS or unit in dp._SERVING_COUNT_UNITS
+            or dp._MEAL_TIME_RE.search(between)
+            or not dp._names_no_food(p.me_or_mine.sub(" ", dp._SHARED_OUT_RE.sub(" ", dp._ATE_RE.sub(" ", between))))):
+        return bare.group()
+    return f"{number}{unit}"
 
 
 # ---------- who was at the table ----------
