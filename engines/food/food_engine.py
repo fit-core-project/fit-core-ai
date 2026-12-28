@@ -672,6 +672,44 @@ def _names_the_same_food(meta: dict, key: str) -> bool:
         a.endswith(head) and not _MEAT_WORD_RE.match(a) for a in aliases)
 
 
+# How a product was packed, measured or served, written like a label: 모카빵(소), 호떡(3개입), 홍차(Tall)
+_PACK_WORD_RE = re.compile(
+    r"^(?:소|중|대|특대?|미니|조각|낱개|봉|[a-z]|tall|grande|venti|regular|half|large|medium|small"
+    r"|(?:중량)?[\d./]+(?:kg|g|ml|l|개|개?입|호|인분?|인용|조각|장|p)?)$", re.IGNORECASE)
+
+
+def _labels(name: str | None) -> list[tuple[str, ...]]:
+    """The product labels of a name, one per note in parentheses: 두유(검은콩, 200ml) -> [(검은콩,)]. A state, a
+    package or an origin tells no product apart."""
+    labels = (tuple(_spelling_key(word.casefold()) for word in words if not (
+        _PACK_WORD_RE.match(word) or word in _SAME_FOOD_WORDS or word in _SAME_STATE_WORDS))
+        for state, words in map(_read_note, _notes(name)) if state is None)
+    return [label for label in labels if label]
+
+
+def _unlabelled_key(name: str | None) -> str:
+    """The name without its notes, state and size words."""
+    return _spelling_key(_name_key("".join(_name_words(name or ""))))
+
+
+def _says(name: str, label: tuple[str, ...]) -> bool:
+    """Whether a name has every word of a label; in parentheses only as a whole word: 무가당 is not 가당."""
+    outside, noted = _unlabelled_key(name), {word for other in _labels(name) for word in other}
+    return all(word in noted or word in outside for word in label)
+
+
+def _is_sibling_product(meta: dict, query: str) -> bool:
+    """Whether a dish row and the query are labelled as two products of one family, 두유(아몬드) for 두유(검은콩):
+    neither has a label of the other. A label in the rep_name is another name of the whole family
+    (닭볶음(닭갈비)). Ingredients are told apart by their state and variety instead."""
+    if (meta.get("data_type") or "").startswith("원재료"):
+        return False
+    name, family = meta.get("name") or "", _labels(meta.get("rep_name"))
+    theirs, asked = [label for label in _labels(name) if label not in family], _labels(query)
+    return (bool(theirs and asked) and not any(_says(query, label) for label in theirs)
+            and not any(_says(name, label) for label in asked))
+
+
 class _CsvNameLookup:
     """Whole-name tables over the canonical CSV rows (values keep the CSV order).
 
@@ -1193,6 +1231,31 @@ class FoodSearchEngine:
         return {build_food_candidate_dedupe_key(row) for food, qualifiers in stated
                 for row in lookup.moist_cooked_rows(food, state, qualifiers)}
 
+    def _same_product_candidates(self, queries, pool) -> list[FoodSearchCandidate]:
+        """What may answer for a labelled product when a sibling of it ranked first: the rows that name its label
+        too (두유 검은콩 for 두유(검은콩)), else those of the bare name. Other members of the family are no closer
+        than the sibling was."""
+        lookup = self._csv_lookup()
+        if lookup is not None and any(_spelling_key(_name_key(query)) in lookup.spellings for query in queries):
+            return []  # the table has a row of this very name and refused it: weaker evidence must not decide
+        bare, full = set(), set()
+        for query in queries:
+            food, label = _unlabelled_key(query), "".join(word for words in _labels(query) for word in words)
+            bare.add(food)
+            full.update((food + label, label + food))
+        named, plain = [], []
+        for candidate in pool:
+            meta = candidate.document.metadata or {}
+            if all(_is_sibling_product(meta, query) for query in queries):
+                continue
+            key = _unlabelled_key(meta.get("name"))
+            keys = {key, key.removeprefix(_unlabelled_key(meta.get("rep_name")))}  # 떡볶이 치즈떡볶이
+            if keys & full or (keys & bare and _labels(meta.get("name"))):
+                named.append(candidate)
+            elif keys & bare:
+                plain.append(candidate)
+        return named or plain
+
     def _in_logged_basis(self, meta: dict, unit) -> dict:
         """The row of the same name on the basis the unit asks for, when the one found is on the other: the
         ranking keeps a few hits only and need not have seen both. The row itself when there is no such row,
@@ -1272,6 +1335,16 @@ class FoodSearchEngine:
                 analysis, [c for c in pool if c.dedupe_key in moist
                            or not self._in_another_state(c.document.metadata or {}, state, food_name)],
                 final_k=FOOD_SEARCH_FINAL_K)
+        if candidates and all(_is_sibling_product(candidates[0].document.metadata or {}, query)
+                              for query in search_queries):
+            # A shared family name passes the similarity and lexical guards below, whichever product it is.
+            record = self._match_csv_row(analysis, search_queries, unit)
+            if record is not None:
+                return self._nutrition_result(
+                    dict(record.metadata), 1.0, analysis.normalized_query, food_name, amount, unit, small_portion,
+                    whole_name=True)
+            candidates = rerank_food_candidates(
+                analysis, self._same_product_candidates(search_queries, pool), final_k=FOOD_SEARCH_FINAL_K)
         if not candidates:
             return None
         candidates = self._prefer_basis_unit(candidates, unit)
