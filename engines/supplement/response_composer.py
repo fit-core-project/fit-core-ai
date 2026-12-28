@@ -121,8 +121,9 @@ def compose_supplement_response(
 
 # Policy: no concrete dose numbers in answers (the product label and a professional decide the
 # amount). The LLM sometimes writes "하루 1000mg"; replace the number, keep the sentence.
+# A second number needs a range sign before it: the 3 of "오메가3 1000mg" is part of the name.
 _DOSE_NUMBER_RE = re.compile(
-    r"(?:하루\s*)?\d+(?:[.,]\d+)?\s*(?:~|-|∼)?\s*(?:\d+(?:[.,]\d+)?\s*)?"
+    r"(?:하루\s*)?\d+(?:[.,]\d+)?\s*(?:(?:~|-|∼)\s*(?:\d+(?:[.,]\d+)?\s*)?)?"
     r"(?:mg|㎎|밀리그램|mcg|µg|μg|IU|iu|그램|g)(?![A-Za-z])"
 )
 
@@ -181,7 +182,8 @@ def _strip_dose_numbers(text: str | None) -> str | None:
     if not text:
         return text
     out = _DOSE_NUMBER_RE.sub("제품에 표시된 양", text)
-    return re.sub(r"(제품에 표시된 양)(\s*(?:이상|이하|정도|까지)?\s*,?\s*제품에 표시된 양)+", r"", out)
+    # "300mg, 400mg" / "300mg~400mg": say the phrase once
+    return re.sub(r"(제품에 표시된 양)(?:(?:\s*(?:이상|이하|정도|까지)?\s*[,~∼]?\s*|-)제품에 표시된 양)+", r"\1", out)
 
 
 def _normalize_answer(value: str | dict | None) -> tuple[str, str | None]:
