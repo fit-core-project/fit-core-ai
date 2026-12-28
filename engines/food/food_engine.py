@@ -328,9 +328,22 @@ _MOIST_COOKING = frozenset({"삶은", "찐", "데친"})
 _SPOKEN_STATES = {"날": "생", "군": "구운", "건조": "말린", "건": "말린", "마른": "말린"}  # 건조 before 건
 # Single syllables that also begin other foods' names: 생강, 날치, 군소, 건빵. 찐 is a verb form.
 _WEAK_PREFIXES = ("생", "날", "군", "건")
-_STATE_FIRST_RE = re.compile(rf"^({'|'.join((*_STATES, *_SPOKEN_STATES))})\s*(\S.*)$")
-_STATE_LAST_RE = re.compile(rf"^(\S.*?)\s*({'|'.join(_STATES)})\s*[것거]$")  # 거 is the spoken 것
-_STATE_NOTE_RE = re.compile(rf"^({'|'.join((*_STATES, *_SPOKEN_STATES))})\s*[것거]?$")  # 감자(삶은 것), 표고버섯(건)
+_ANY_STATE = "|".join((*_STATES, *_SPOKEN_STATES))
+# What was weighed in that state: 감자(구운 후 200g), 감자 생것 기준
+_WEIGHED = r"(?:\s*(?:기준|무게|중량|\d+(?:\.\d+)?\s*(?:kg|g|ml|그램|개)))*"
+_STATE_FIRST_RE = re.compile(rf"^({_ANY_STATE})\s*(\S.*)$")
+_STATE_LAST_RE = re.compile(  # 거 is the spoken 것
+    rf"^(\S.*?)\s*({'|'.join(_STATES)})\s*(?:[것거]|[것거]?\s*[후뒤]){_WEIGHED}$", re.IGNORECASE)
+_STATE_NOTE_RE = re.compile(  # 감자(삶은 것), 표고버섯(건)
+    rf"^({_ANY_STATE})\s*[것거]?(?:\s*[후뒤])?{_WEIGHED}$", re.IGNORECASE)
+_BEFORE_COOKING_RE = re.compile(  # raw: 감자(굽기 전 200g)
+    r"(?:^|(?<=\s))(?:조리|요리|익히기|굽기|삶기|찌기|볶기|튀기기|데치기)\s*전(?=\s|$)")
+# A step that another one followed: 삶아서 구운, 말린것을 데친, 삶은 뒤 구운. One syllable is a state only by itself.
+_EARLIER_STEP_RE = re.compile(
+    rf"^((?:삶아|구워|쪄|볶아|튀겨|말려|데쳐)서?|(?:{_ANY_STATE})\s*(?:[것거]을|[것거]?\s*(?:뒤|후|다음)에?))\s+"
+    r"(?=삶|구[운워]|찐|쪄|볶[은아]|튀[긴겨]|말[린려]|데[친쳐]|건조|마른|[생날군건](?:[것거\s]|$))")
+_TAKEN_BACK_RE = re.compile(r"^(\S.*?)(?:\s*말고|(?:[이가]|\s)\s*아니[고라])\s+(\S.*)$")  # 생것 말고 구운 감자
+_STATES_AND = "+"  # joins the states of a query that names several, none of them as the last: 삶은 감자(구운것)
 _SOAKED_STATE_RE = re.compile(r"\s말린것을\s*삶은\s*것$")
 # Seafood rows: "고등어류 고등어 육 구운것 수입 평균" = group, species, flesh or whole, state, origin, period
 _SEAFOOD_CATEGORY = "어패류 및 기타 수산물"
@@ -390,28 +403,63 @@ def _notes(query: str | None) -> list[str]:
     return [note.strip() for part in _PAREN_RE.findall(query or "") for note in re.split(r"[/,·]+", part)]
 
 
-def _split_state(query: str | None, is_food=lambda _key: False) -> tuple[str, str] | None:
-    """The food key and the state a query names: 삶은 감자, 삶은감자, 감자 삶은것, 감자(삶은 것) -> (감자, 삶은).
-    None when it names no state, or two: 삶은 감자(구운것). `is_food` knows the foods that only begin
-    like a state (생강)."""
+def _without_earlier_steps(text: str) -> tuple[tuple[str, ...], str]:
+    """The steps before the last one, and the rest: 말린 것을 데친 토란대 -> (말린것을,), 데친 토란대."""
+    steps = []
+    while match := _EARLIER_STEP_RE.match(text):
+        steps.append("".join(match[1].split()))
+        text = text[match.end():]
+    return tuple(steps), text
+
+
+def _read_note(note: str) -> tuple[str | None, tuple[str, ...]]:
+    """The state a note in parentheses names, and its words that are no state: 삶은 뒤 구운것 -> 구운, (삶은뒤,)."""
+    text = _BEFORE_COOKING_RE.sub("생", note)
+    if back := _TAKEN_BACK_RE.match(text):
+        text = back[2]
+    steps, text = _without_earlier_steps(text)
+    match = _STATE_NOTE_RE.match(text)
+    return (_SPOKEN_STATES.get(match[1], match[1]), steps) if match else (None, tuple(_name_words(note)))
+
+
+def _read_text(query: str | None, is_food=lambda _key: False) -> tuple[str, str | None, tuple[str, ...]]:
+    """The food the words outside the parentheses name, its state (None: not told) and the steps before that."""
     text = _PAREN_RE.sub(" ", query or "").strip()
-    noted = {_SPOKEN_STATES.get(m[1], m[1]) for m in map(_STATE_NOTE_RE.match, _notes(query)) if m}
-    whole_name = text.startswith(_WEAK_PREFIXES) and is_food(_name_key(text))
+    text = _BEFORE_COOKING_RE.sub(lambda m: "생것" if m.start() else "생", text)
+    if back := _TAKEN_BACK_RE.match(text):
+        text = back[2]
+        if match := _STATE_NOTE_RE.match(text):  # 감자 생것 말고 구운것: the food was named before
+            return _read_text(back[1], is_food)[0], _SPOKEN_STATES.get(match[1], match[1]), ()
     if match := _STATE_LAST_RE.match(text):
-        food, state = match[1], match[2]
-    elif not whole_name and (match := _STATE_FIRST_RE.match(text)):
-        food, state = match[2], _SPOKEN_STATES.get(match[1], match[1])
-    elif text and noted:
-        food, state = text, min(noted)
-    else:
-        return None
-    return (_name_key(food), state) if noted <= {state} else None
+        return match[1], match[2], ()
+    steps, text = _without_earlier_steps(text)
+    whole_name = text.startswith(_WEAK_PREFIXES) and is_food(_name_key(text))
+    if not whole_name and (match := _STATE_FIRST_RE.match(text)):
+        return match[2], _SPOKEN_STATES.get(match[1], match[1]), steps
+    return text, None, steps
+
+
+def _read_state(query: str | None, is_food=lambda _key: False) -> tuple[str, str] | None:
+    """The food key and the state a query names: 삶은 감자, 삶은감자, 감자 삶은것, 감자(삶은 것) -> (감자, 삶은). The
+    last step counts (삶은 뒤 구운 감자), a state taken back does not (생것 말고 구운 감자). States that contradict
+    each other are all returned: 삶은 감자(구운것) -> (감자, 구운+삶은). None when no state is named. `is_food`
+    knows the foods that only begin like a state (생강)."""
+    food, state, _ = _read_text(query, is_food)
+    states = {noted for noted, _ in map(_read_note, _notes(query)) if noted} | ({state} if state else set())
+    return (_name_key(food), _STATES_AND.join(sorted(states))) if food and states else None
+
+
+def _split_state(query: str | None, is_food=lambda _key: False) -> tuple[str, str] | None:
+    """`_read_state` for a lookup by food and state: None too when the query names contradicting states."""
+    stated = _read_state(query, is_food)
+    return stated if stated and _STATES_AND not in stated[1] else None
 
 
 def _qualifiers(query: str) -> tuple[str, ...]:
     """The words in parentheses, without a state or an amount. They may name another food than the words
-    outside: a part, cut or variety (삶은 달걀(난백)), a recipe or a brand."""
-    return tuple(word for note in _notes(query) if not _STATE_NOTE_RE.match(note) for word in _name_words(note))
+    outside: a part, cut or variety (삶은 달걀(난백)), a recipe or a brand. The steps before the last one
+    count too: 삶아서 구운 감자 is not the row 감자 구운것."""
+    return (*_read_text(query)[2], *(word for note in _notes(query) for word in _read_note(note)[1]))
 
 
 def _is_named_with(record: FoodCanonicalRecord, words: tuple[str, ...]) -> bool:
@@ -474,16 +522,20 @@ def _fits_state(meta: dict, state: str, food_name: str) -> bool:
     """Whether nothing in the row name contradicts the state the user named. An ingredient whose name cannot be
     taken apart (토란대 줄기 말린것을 데친것, 연어 양식,육 구운것) still tells the state it ended in: that must be
     the user's, unless they named the steps of the row (말린것을 데친 토란대). A dish, or a name without a plain
-    state (얼린것, 훈제), contradicts nothing."""
-    item = _parse_ingredient(meta)
-    if item is not None:
-        return item.state == state
+    state (얼린것, 훈제), contradicts nothing. Of several states the row must have been in each one: 말린
+    토란대(데친것) is that row, 삶은 감자(구운것) is neither the boiled nor the grilled one."""
     if not (meta.get("data_type") or "").startswith("원재료"):
         return True
     told = _ROW_STATE_RE.findall(_PAREN_RE.sub(" ", clean_food_index_key(meta.get("name"))))
+    if _STATES_AND in state:
+        return not told or set(state.split(_STATES_AND)) <= dict(told).keys()
+    item = _parse_ingredient(meta)
+    if item is not None:
+        return item.state == state
     ended_in = {word for word, changed in told if not changed}
+    # 말린 데친 토란대 names both steps in the order of the row; 데친 뒤 말린 토란대 is the reverse
     return (not told or state in ended_in
-            or (state in dict(told) and any(word in food_name for word in ended_in)))
+            or (state in dict(told) and _read_text(food_name)[0].startswith(tuple(ended_in))))
 
 
 def _usable_nutrition(meta: dict) -> bool:
@@ -714,9 +766,14 @@ class _CsvNameLookup:
                     self._put(self.produce, food, record)
 
     def split_state(self, query: str) -> tuple[str, str] | None:
-        """The food and the state a query names; the whole name of a food that only begins like a state
-        is no state (군소 is not grilled 소), even if no row answers for that food."""
-        stated = _split_state(query, lambda key: (
+        """The food and the one state a query names, to look a row up by; see `read_state`."""
+        stated = self.read_state(query)
+        return stated if stated and _STATES_AND not in stated[1] else None
+
+    def read_state(self, query: str) -> tuple[str, str] | None:
+        """The food and the state (or the contradicting ones) a query names; the whole name of a food that only
+        begins like a state is no state (군소 is not grilled 소), even if no row answers for that food."""
+        stated = _read_state(query, lambda key: (
             key in self.reps or key in self._foods or key in self.unparsed_foods
             or _spelling_key(key) in self.spellings))
         if stated is None or stated[0] in self.ingredients:
@@ -1102,14 +1159,15 @@ class FoodSearchEngine:
         return self._match_csv_row(analysis, list(listed), unit, respelled=True) if len(listed) == 1 else None
 
     def _stated_state(self, analysis, queries) -> Optional[str]:
-        """The state the user's own words name. Unless the rest is an ingredient of the table, one
-        syllable written onto it is no state (생선구이 is not a raw 선구이), and the state before a dish
-        is that of its ingredient (말린 새우볶음 is fried)."""
+        """The state the user's own words name, or the ones that contradict each other: not the same as naming
+        none, which any row fits. Unless the rest is an ingredient of the table, one syllable written onto it
+        is no state (생선구이 is not a raw 선구이), and the state before a dish is that of its ingredient
+        (말린 새우볶음 is fried)."""
         lookup, said = self._csv_lookup(), analysis.cleaned_query
-        stated = lookup.split_state(said) if lookup is not None else None
+        stated = lookup.read_state(said) if lookup is not None else None
         if stated is None:
             return None
-        foods = {pair[0] for pair in map(lookup.split_state, queries) if pair is not None}
+        foods = {pair[0] for pair in map(lookup.read_state, queries) if pair is not None}
         glued = said.startswith(_WEAK_PREFIXES) and said.split()[0] not in _WEAK_PREFIXES
         known = not (foods.isdisjoint(lookup.ingredients) and foods.isdisjoint(lookup.unparsed_foods))
         if not known and (glued or stated[0].endswith(_COOKING_SUFFIXES)):
@@ -1148,6 +1206,9 @@ class FoodSearchEngine:
     def search(self, food_name: str, amount=None, unit=None, small_portion: bool = False) -> Optional[dict]:
         if not self.available:
             return None
+        back = _TAKEN_BACK_RE.match(food_name or "")
+        if back and "(" not in back[1] and _read_state(back[1]) and not _read_state(food_name):
+            food_name = back[2]  # 구운 감자 말고 감자: the ranking would still prefer the grilled row
         analysis = analyze_food_query_for_search(food_name)
         search_queries = build_food_search_queries(food_name)
         if not search_queries:
