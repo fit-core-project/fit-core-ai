@@ -1454,7 +1454,7 @@ def _deterministic_diet_parse(user_text: str) -> ParsedDietLog:
 
 def _deterministic_corrected_parse(user_text: str) -> tuple[ParsedDietLog, str]:
     """The regex parse of the text after spoken corrections, and that text."""
-    user_text = restate_people(user_text)
+    user_text = restate_people(_restate_roles(user_text))
     first = restate_who_had(user_text, listed=True)
     parsed = _deterministic_diet_parse(first)
     names = [item.food_name for item in parsed.items]
@@ -1464,7 +1464,8 @@ def _deterministic_corrected_parse(user_text: str) -> tuple[ParsedDietLog, str]:
     if foods != first:
         parsed = _deterministic_diet_parse(foods)
     # Match portions in mention order. Pin only repeated foods that span shared and solo meals.
-    parsed = ParsedDietLog(items=[item.model_copy(update={"meal_type": None}) for item in parsed.items])
+    parsed = ParsedDietLog(items=[item.model_copy(update={"meal_type": None}) for item in parsed.items
+                                  if not _REST_NAME_RE.fullmatch(item.food_name.strip(_NAME_EDGES))])  # "나머지" is no food
     return keep_meals_apart(parsed, foods), text
 
 
@@ -3872,6 +3873,278 @@ def _settle_personal_amounts(parsed: ParsedDietLog, user_text: str) -> ParsedDie
         if index in own and items[index]._settled is None:
             items[index] = _settle(items[index], "own")
     return ParsedDietLog(items=[item for index, item in enumerate(items) if index not in dropped])
+
+
+# ---------- who had the rest, who left some, what was never touched ----------
+# Only for the parse without a model (`_deterministic_corrected_parse`). It is read before the foods are, because "나머지",
+# "언니 약과" and "손 대고" would be logged as foods. Each rule says what the eater had in the words the later rules know
+# ("내가 7개 먹었어") and leaves the text as it is when a count, a person or a dish is not clear.
+
+_TOLD = r"(?:어요?|다|고|는데|지만|습니다|네요?|음|거든요?|지요?|죠)"  # no question, wish or guess
+_HAD = rf"(?:(?:먹었|마셨|드셨){_TOLD}|(?:먹|마시|드시)고(?!\s*(?:싶|나서))|먹음|마심|드심)(?![가-힣])"
+_LEFT_SOME = rf"(?:(?:남겼|버렸){_TOLD}|(?:남기|버리)고|남김|버림)(?![가-힣])"
+_GAVE_SOME = rf"(?:(?:줬|드렸){_TOLD}|(?:주|드리)고|줌|드림)(?![가-힣])(?!\s*싶)"
+_I = r"(?<![가-힣])(?:나는|난|내가|저는|제가|나|저)(?![가-힣])"
+_NAME_WORD = r"[가-힣A-Za-z]+"
+_ALL_OR_WHEN = rf"(?:(?:다|모두|전부|몽땅|싹|마저|혼자서?|오늘|이따가?|나중에|{_MEAL_WORD_RE.pattern})\s*)*"
+_REST = (rf"(?<![가-힣])(?:나머진|(?:나머지|남은)(?:\s*(?:거|건|것|걸|게)(?![가-힣])|\s+(?P<again>{_NAME_WORD}?))??(?:는|은|를|을|도)?"
+         rf"(?:\s*(?P<count>{_QTY_PLAIN})(?:은|는|을|를|도)?)?)(?![가-힣])")
+_HAD_OR_LEFT = (rf"(?P<had>(?:먹다가?|마시다가?|{_HAD})\s*(?:{_I}\s*)?(?P<left>{_QTY_PLAIN})\s*(?:만|정도|쯤)?\s*(?:을|를|은|는)?\s*{_LEFT_SOME}"
+                rf"|{_HAD})")
+_MY_REST_RES = (  # "나머지는 내가 먹었어", "내가 나머지를 먹었어"; without a subject only behind what the eater gave away
+    re.compile(rf"{_REST}\s*{_ALL_OR_WHEN}{_I}\s*(?P<when>{_ALL_OR_WHEN}){_HAD_OR_LEFT}", re.IGNORECASE),
+    re.compile(rf"{_I}\s*{_ALL_OR_WHEN}{_REST}\s*(?P<when>{_ALL_OR_WHEN}){_HAD_OR_LEFT}", re.IGNORECASE),
+    re.compile(rf"{_REST}\s*(?P<when>{_ALL_OR_WHEN}){_HAD_OR_LEFT}", re.IGNORECASE),
+)
+_KNOWN_SUBJECT = rf"{_PERSON}(?:은|는|이|가|께서|도)"
+_NAMED_SUBJECT = r"(?!내가|제가|우리가|저희가|모두가|각자가|다같이|똑같이|[가-힣]*(?:명|끼리)이)[가-힣]{2,4}(?<![있없하되먹에로때])(?:이|가)"
+_SOMEONE = rf"(?<![가-힣])(?:{_KNOWN_SUBJECT}|{_NAMED_SUBJECT})\s+(?:(?:혼자서?|먼저|벌써|이미|딱|겨우|무려)\s+)*"
+_THEIR_PART = rf"(?:(?P<qty>{_QTY_PLAIN})|(?P<part>{_PART_WORD}))\s*(?:만|정도|쯤)?\s*(?:은|는|을|를)?\s*"
+_TOOK_RES = (
+    re.compile(  # "(약과는) 언니가 (약과) 5개 먹고", "언니가 약과 12개 중 5개 먹고", "언니가 5개, (나머지는)"
+        rf"(?:(?<![가-힣A-Za-z])(?P<topic>{_NAME_WORD})(?:은|는)\s+)?{_SOMEONE}"
+        rf"(?:(?P<food>{_NAME_WORD}(?:\s{_NAME_WORD})?)\s*(?:(?P<of>{_QTY_PLAIN})\s*중(?:에서?)?\s*)?)??"
+        rf"{_THEIR_PART}(?:{_HAD}|(?=,|{_KNOWN_SUBJECT}\s|나머지))", re.IGNORECASE),
+    re.compile(rf"(?:(?<![가-힣A-Za-z])(?P<food>{_NAME_WORD})\s*)?{_THEIR_PART}{_SOMEONE}(?:(?:다|모두|전부)\s*)?{_HAD}", re.IGNORECASE),
+    re.compile(rf"(?:(?<![가-힣A-Za-z])(?P<food>{_NAME_WORD})\s*)?{_THEIR_PART}(?:{_PERSON}(?:한테|에게)?|[가-힣]{{2,4}}(?:한테|에게))\s*"
+               rf"(?:(?:다|모두|전부)\s*)?(?P<gave>{_GAVE_SOME})", re.IGNORECASE),
+    re.compile(rf"(?<![가-힣])(?:{_PERSON}|[가-힣]{{2,4}}?)(?:한테|에게)\s*(?:(?P<food>{_NAME_WORD})\s*)??{_THEIR_PART}(?P<gave>{_GAVE_SOME})", re.IGNORECASE),
+)
+_NOTHING_BETWEEN_RE = re.compile(r"[\s,.]*(?:(?:그리고|근데|그래서)\s*)?")
+_THEIR_REST_RES = (
+    re.compile(rf"{_REST}\s*{_SOMEONE}{_ALL_OR_WHEN}{_HAD}", re.IGNORECASE), re.compile(rf"{_SOMEONE}{_REST}\s*{_ALL_OR_WHEN}{_HAD}", re.IGNORECASE))
+_REST_NAME_RE = re.compile(r"나머지|나머진|남은\s*(?:거|건|것|걸|게)")
+
+_MINE = r"(?<![가-힣])(?:나는|난|내가|저는|제가|나만|저만|(?:내|제)\s*(?:거|것|꺼|몫)(?:은|는|이|에서)?)(?![가-힣])\s*(?:(?:[가-힣]+서|결국|그\s?중(?:에서?)?|중(?:에서?)?)\s+){0,2}"
+_LEFT_COUNT = rf"(?P<left>{_QTY_PLAIN})\s*(?:만|정도|쯤)?\s*(?:을|를|은|는)?\s*(?P<verb>{_LEFT_SOME})"
+_LEFT_OF_MY_PART_RE = re.compile(  # "나는 6개 받아서 2개 남겼어", "내 몫 6개 중 2개 남겼어"
+    rf"{_MINE}(?:(?P<food>{_NAME_WORD})\s*)??(?P<got>{_QTY_PLAIN})(?:\s*(?:을|를|은|는|만)?\s*(?:(?:받|가져|챙|덜|담|집|얻)[가-힣]*(?:서|는데|고|지만)"
+    rf"|중(?:에서?)?)|(?:이었|였)는데)\s*{_LEFT_COUNT}", re.IGNORECASE)
+_I_LEFT_RE = re.compile(rf"{_MINE}(?:(?P<food>{_NAME_WORD})\s*)??{_LEFT_COUNT}", re.IGNORECASE)
+
+_COUNTED_DISH = rf"(?!{_I}|{_KNOWN_SUBJECT}\s)(?:{_NAME_WORD}\s+)??{_NAME_WORD}\s*{_QTY_PLAIN}"
+_THEIR_DISH_RE = re.compile(  # "언니는 약과 7개(랑 콜라 1캔) 먹고", "언니는 약과 7개, (나는 …)"
+    rf"(?<![가-힣])(?:(?P<known>{_KNOWN_SUBJECT})|(?P<name>(?!(?:나|저|우리|저희|사실|원래|보통|이번|처음|마지막)(?:은|는|이|가))"
+    rf"[가-힣]{{2,4}}(?<![있없하되먹에로때])(?<!에서)(?:은|는|이|가)))\s+(?P<list>{_COUNTED_DISH}(?:\s*(?:이?랑|하고|과|와|,)\s*{_COUNTED_DISH})*)"
+    rf"\s*(?:만|정도|쯤|을|를)?\s*(?:(?:다|모두|전부)\s*)?(?:{_HAD}|[,\s]\s*(?={_I}|{_KNOWN_SUBJECT}\s))", re.IGNORECASE)
+_LISTED_DISH_RE = re.compile(rf"(?P<food>{_NAME_WORD}(?:\s+{_NAME_WORD})?)\s*(?P<qty>{_QTY_PLAIN})", re.IGNORECASE)
+_MY_UNNAMED_COUNT_RE = re.compile(rf"\s*(?:나는|난|내가|저는|제가|나도|저도)\s+(?={_QTY_PLAIN})", re.IGNORECASE)
+
+# "내일 먹으려고", "손도 안 대고", "뜯지도 않고", "그대로" and then put away. Without such words nothing tells whether it was eaten.
+_UNTOUCHED_RE = re.compile(
+    r"(?:(?<![가-힣])(?:먹으|마시)려고|(?<![가-힣])그대로|(?<![가-힣])(?:손|입|뚜껑|포장|봉지)도\s*안\s*(?:대고|댄\s*채로?|열고|뜯고|따고|까고)"
+    r"|(?<![가-힣])(?:뜯|따|까|열|건드리|손대|개봉하)지도?\s*(?:않고|않은\s*채로?)|(?<![가-힣])안\s*(?:뜯고|따고|까고|열고|건드리고))\s+"
+    rf"(?:{_IN_CLAUSE}){{0,4}}?(?P<verb>{_STOWED})")
+_BEFORE_UNTOUCHED_RE = re.compile(  # between the dish and those words: "(콜라) 1캔은 (내일 아침에)", "(약과) 12개 사서 "
+    rf"\s*(?P<qty>{_QTY_PLAIN})?\s*(?:은|는|을|를|도)?\s+(?:(?:사서|사와서|사왔는데|샀는데|시켜서|시켰는데)\s+)?(?:{_IN_CLAUSE}){{0,3}}", re.IGNORECASE)
+_COUNT_UNTOUCHED_RE = re.compile(rf"(?P<qty>{_QTY_PLAIN})(?:은|는)\s+(?:{_IN_CLAUSE}){{0,3}}$", re.IGNORECASE)
+_WITH_GAP_RE = re.compile(rf"\s*(?:{_QTY_PLAIN})?(?:이?랑|과|와)\s+", re.IGNORECASE)
+
+
+def _count_of(quantity: str) -> float:
+    return float(re.match(r"[\d.]+", quantity.strip())[0])
+
+
+def _part_value(part: str) -> float:
+    """"1/4", "4분의 1", "절반"."""
+    numbers = [int(number) for number in re.findall(r"\d+", part)] or [1, 2]
+    a, b = reversed(numbers) if "분" in part else numbers
+    return a / b if b else 0.0
+
+
+def _i_ate(food: str, amount: float, unit: str, verb: str, when: str = "") -> str:
+    return " ".join(filter(None, ["내가", when.strip(), food, f"{_fmt_number(amount)}{unit}", "먹고" if verb.endswith("고") else "먹었어"]))
+
+
+def _restate_roles(user_text: str) -> str:
+    """The log with the eater's own part in place of the parts of the others, the leftovers and what was put away untouched.
+    A log with a spoken correction is left to the rules for those, which need its own words."""
+    said = _normalize_number_words(user_text or "")
+    if _RETRACTION_RE.search(said) or _CORRECTION_RE.search(said):
+        return user_text
+    now = said
+    for restate in (_restate_rest, _restate_leftover, _without_others_dishes, _without_untouched):
+        now = restate(now)
+    return user_text if now == said else now
+
+
+def _dish_names(text: str) -> list[str]:
+    """The foods of `text` without somebody in front ("언니가 약과") and without words for the rest."""
+    names = [re.sub(rf"^{_SOMEONE}", "", item.food_name) for item in _deterministic_diet_parse(text).items]
+    return [name for name in names if name and not _REST_NAME_RE.search(name) and not _OTHER_PERSON_RE.search(name)]
+
+
+def _restate_rest(text: str) -> str:
+    """"약과 12개 시켜서 언니가 5개 먹고 내가 나머지 먹었어" -> "약과 12개 시켜서 내가 7개 먹었어"; what somebody else had of the rest goes."""
+    if not _REST_NAME_RE.search(text) and "남은" not in text:
+        return text
+    names = _dish_names(text)
+    for regex in _MY_REST_RES:
+        for rest in regex.finditer(text):
+            if (now := _my_rest(text, rest, names, only_given=regex is _MY_REST_RES[-1])) is not None:
+                return now
+    for regex in _THEIR_REST_RES:
+        for rest in regex.finditer(text):
+            before = text[:rest.start()]
+            if re.search(rf"{_I}\s*(?:{_NAME_WORD}\s*)?{_QTY_PLAIN}", before) or (
+                    not _OTHER_PERSON_RE.search(before) and any(_ATE_AFTER_RE.match(before, qty.end()) for qty in _QTY_RE.finditer(before))):
+                return before + text[rest.end():]
+    return text
+
+
+def _my_rest(text: str, rest: re.Match, names: list[str], only_given: bool) -> str | None:
+    """`text` with the count that the others left to the eater. None unless every count between the one order and the rest is
+    somebody else's, all in the unit of the order."""
+    bodies, stop, run = _food_bodies(names), rest.start(), []
+    took = {}
+    for regex in _TOOK_RES:
+        for m in regex.finditer(text, 0, rest.start()):
+            took.setdefault(m.start("qty") if m["qty"] else m.start("part"), m)
+    for _at, m in sorted(took.items(), reverse=True):
+        said = m.groupdict()
+        food, start = _compact_name(said.get("food") or ""), m.start()
+        if food and food not in bodies:
+            if said["food"] and m.start("food") == m.start():
+                food, start = "", m.start("qty") if m["qty"] else m.start("part")  # "시켜서 5개는 언니가 …"
+            else:
+                return None
+        topic = _compact_name(said.get("topic") or "")
+        if topic and topic not in bodies:
+            return None
+        if m.end() > stop or not _NOTHING_BETWEEN_RE.fullmatch(text, m.end(), stop):
+            break
+        run.append((m, food or topic))
+        stop = start
+    if not run or only_given and not all(m.groupdict().get("gave") for m, _food in run):
+        return None
+    dishes = {food for _m, food in run if food} | ({_compact_name(rest["again"])} if rest["again"] else set())
+    units = {_unit_of(m["qty"]) for m, _food in run if m["qty"]}
+    counted = [(qty.group(), key) for qty, key in _counted_foods(text, bodies) if qty.end() <= stop]
+    counted += [(m["of"], food) for m, food in run if m.groupdict().get("of")]
+    orders = [(qty, key) for qty, key in counted if key and dishes <= {key} and units <= {_unit_of(qty)}]
+    if len(orders) != 1:
+        return None
+    (order, key), whole = orders[0], _count_of(orders[0][0])
+    left = whole - sum(_count_of(m["qty"]) if m["qty"] else _part_value(m["part"]) * whole for m, _food in run)
+    if rest["count"] and (_unit_of(rest["count"]) != _unit_of(order) or abs(_count_of(rest["count"]) - left) > 0.01):
+        return None
+    if rest["left"]:
+        if _unit_of(rest["left"]) != _unit_of(order):
+            return None
+        left -= _count_of(rest["left"])
+    if left < 0.001:
+        return None
+    unit = re.sub(r"^[\d.\s]+", "", order)
+    name = next(name for name in names if _compact_name(name) == key)
+    named = name if len({food for _qty, food in counted}) > 1 or any(m.groupdict().get("of") for m, _food in run) else ""
+    when = " ".join(_MEAL_WORD_RE.findall(rest["when"]))
+    return f"{text[:stop]} {_i_ate(named, left, unit, rest['had'], when)}{text[rest.end():]}"
+
+
+def _restate_leftover(text: str) -> str:
+    """"셋이서 약과 12개 나눴고 나는 1개 남겼어" -> "… 나는 3개 먹었어": the eater left it of their own part. "2개 남겼어" without an
+    eater stays what the whole table left."""
+    if part := _LEFT_OF_MY_PART_RE.search(text):
+        got, left = part["got"], part["left"]
+        if _unit_of(got) == _unit_of(left) and _count_of(got) > _count_of(left):
+            eaten = _i_ate(part["food"] or "", _count_of(got) - _count_of(left), re.sub(r"^[\d.\s]+", "", got), part["verb"])
+            return f"{text[:part.start()]}{eaten}{text[part.end():]}"
+        return text
+    mine = _I_LEFT_RE.search(text)
+    people = _share_divisor(text)
+    if mine is None or people == 1.0 and not _EACH_WORD_RE.search(text) and not _TOGETHER_RE.search(text):
+        return text
+    counted = [(qty, key) for qty, key in _counted_foods(text, _food_bodies(_dish_names(text)))
+               if qty.end() <= mine.start() and _unit_of(qty.group()) == _unit_of(mine["left"])]
+    if mine["food"]:
+        counted = [(qty, key) for qty, key in counted if key == _compact_name(mine["food"])]
+    each = [qty for qty, _key in counted if _EACH_AFTER_RE.match(text, qty.end())]
+    orders = [qty for qty, _key in counted if qty not in each]
+    if len(each) > 1 or len(orders) > 1 or not counted:
+        return text
+    if each:
+        part = _count_of(each[0].group())
+    else:
+        shares = list(_SHARE_RE.finditer(text, 0, mine.start()))
+        if (people == 1.0 or not shares or len({_share_divisor(share.group()) for share in shares}) > 1
+                or _ATE_RE.search(text, shares[0].end(), max(shares[0].end(), orders[0].start()))):
+            return text  # "둘이서 피자 먹고 약과 6개 사서 나는 2개 남겼어"
+        part = _count_of(orders[0].group()) / people
+    left = _count_of(mine["left"])
+    if part - left < 0.001:
+        return text
+    before = text[:mine.start()]
+    if each and orders:  # "약과 12개 6개씩 나눴는데": the order is enough, its parts are said now
+        before = before[:each[0].start()] + before[_EACH_AFTER_RE.match(text, each[0].end()).end():]
+    unit = re.sub(r"^[\d.\s]+", "", mine["left"])
+    return f"{before}{_i_ate(mine['food'] or '', part - left, unit, mine['verb'])}{text[mine.end():]}"
+
+
+def _without_others_dishes(text: str) -> str:
+    """"언니는 약과 7개 먹고 나는 약과 5개 먹었어" -> "나는 약과 5개 먹었어". Any name that is no word for a person counts only next to
+    the eater's own count of that dish. A log that is only about somebody else stays as it is."""
+    out, end = [], 0
+    for theirs in _THEIR_DISH_RE.finditer(text):
+        before, after = "".join([*out, text[end:theirs.start()]]), text[theirs.end():]
+        dishes = [(dish["food"], dish["qty"]) for dish in _LISTED_DISH_RE.finditer(theirs["list"])]
+        first, name = [food.split()[0] for food, _qty in dishes if " " in food], theirs["name"]
+        if (_MEAL_WORD_RE.search(theirs["list"]) or re.match(r"\s*(?:남[긴은]|나머지|\?)", after) or not _ATE_RE.search(before + after)
+                # "친구가 사준 만두 5개 먹었어": the eater had those
+                or any((ord(word[-1]) - 0xAC00) % 28 in (4, 8) and word not in _PARTICLE_PROTECTED_WORDS for word in first)):
+            continue
+        food, qty = dishes[0]
+        body = r"\s*".join(map(re.escape, _compact_name(food)))
+        mine = any(_unit_of(m["qty"]) == _unit_of(qty) for m in re.finditer(
+            rf"(?<![가-힣])(?:나는|난|내가|저는|제가|나도|저도)\s+(?:{body}\s*)?(?P<qty>{_QTY_PLAIN})", f"{before} {after}", re.IGNORECASE))
+        if name and (not mine or len(dishes) > 1 or _MEAL_TIME_RE.search(name) or _is_known_food(name[:-1]) or _names_no_food(name)):
+            continue
+        ordered = re.search(body, before, re.IGNORECASE) and _ORDER_CONTEXT_RE.search(before)
+        if ordered and not mine:
+            continue  # a part of the order: what is left is not said to be the eater's
+        unnamed, count = _MY_UNNAMED_COUNT_RE.match(after), _QTY_RE.search(after)
+        if count and _names_no_food(after[:count.start()]) and not re.search(body, before, re.IGNORECASE):
+            # "언니는 약과 7개 먹고 나는 5개 먹었어": the dish is only named with the count that goes, so it has to go on
+            unit, behind = _unit_of(count.group()), after[count.end():].split()[:1]
+            if (unnamed is None or len(dishes) > 1 or unit != _unit_of(qty) and unit not in food_unit_overrides(food)
+                    or behind and not _ATE_RE.match(behind[0]) and not _names_no_food(behind[0])):
+                continue  # whose count, or a count of what ("나는 2조각 피자")
+        else:
+            unnamed = None
+        out += [text[end:theirs.start()], f"{unnamed.group()}{food} " if unnamed else ""]
+        end = theirs.end() + (unnamed.end() if unnamed else 0)
+    return "".join([*out, text[end:]])
+
+
+def _without_untouched(text: str) -> str:
+    """"콜라 1캔은 내일 마시려고 냉장고에 넣었어" is no intake. It stays when the log may tell that it was eaten after all."""
+    for kept in reversed(list(_UNTOUCHED_RE.finditer(text))):
+        view = _TextView(_deterministic_diet_parse(text).items, text)
+        if view.text != text:  # the places below are places in `text`
+            return text
+        n = max((n for n, mention in enumerate(view.mentions) if mention[1] <= kept.start()), default=None)
+        gap = _BEFORE_UNTOUCHED_RE.fullmatch(text, view.mentions[n][1], kept.start()) if n is not None else None
+        if gap:
+            start = view.mentions[n][0]
+            again = [k for k, mention in enumerate(view.mentions) if k != n and mention[2] == view.mentions[n][2]]
+            if again and not gap["qty"]:
+                continue  # "콜라 2캔 사서 … 콜라는 그대로 뒀어": how many
+            while n > 0 and _WITH_GAP_RE.fullmatch(text, view.mentions[n - 1][1], start):
+                n -= 1
+                start = view.mentions[n][0]
+        elif count := _COUNT_UNTOUCHED_RE.search(text, max(0, kept.start() - 60), kept.start()):
+            start = count.start()
+        else:
+            continue
+        end, last = kept.end(), kept.end()
+        eaten = kept["verb"].endswith("다가")
+        for ate in _ATE_RE.finditer(text, end):
+            between = text[last:ate.start()]
+            if _names_no_food(between) and not (_QTY_RE.search(between) and _QTY_RE.search(text, 0, start)):
+                eaten = True  # "… 넣었는데 저녁에 마셨어"
+            last = ate.end()
+        if not eaten:
+            text = f"{text[:start]} {text[end:]}"
+    return text
 
 
 # ---------- the meal each food was eaten at ----------
