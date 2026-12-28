@@ -87,7 +87,7 @@ def document_answer(question: str, parsed_query: ParsedSupplementQuery, docs: li
     shared = _shared_sentences(docs, profiles) if several else set()
     for doc in docs:
         if id(doc) in profiles:
-            name = _field(doc.page_content or "", "Name")
+            name = _profile_name(doc) if several else _field(doc.page_content or "", "Name")
             lines.extend(_attributed_lines(profiles[id(doc)], name, several=several, shared=shared))
         elif _doc_source(doc) not in _RULE_FIELDS:
             quoted = _quoted_lines(doc)
@@ -140,8 +140,19 @@ def _profile_lines(text: str, timing_question: str | None, *, with_uses: bool) -
 _GENERAL_CONSULT_KEY_RE = re.compile(r"복용중인약이있으면(?:의사또는약사|의료진|전문가)[와과]상담하세요")
 
 
+def _profile_name(doc: Any) -> str | None:
+    """The name in the profile or, when its record has none, the label of the ingredient it is registered under.
+
+    Without one its lines would read as those of the ingredient named before them.
+    """
+    canonical = str((getattr(doc, "metadata", {}) or {}).get("canonical") or "").strip()
+    labels = (_entity_label(form) for form in sorted(_expand_canonical(canonical)))
+    return (_field(doc.page_content or "", "Name")
+            or next((label for label in labels if not label.islower()), canonical) or None)
+
+
 def _profile_names(docs: list[Any]) -> set[str]:
-    names = {_field(doc.page_content or "", "Name") for doc in docs if _doc_source(doc) == "ingredient_profile"}
+    names = {_profile_name(doc) for doc in docs if _doc_source(doc) == "ingredient_profile"}
     return {name for name in names if name}
 
 
@@ -154,7 +165,7 @@ def _shared_sentences(docs: list[Any], profiles: dict[int, list[str]]) -> set[st
     """Keys of the profile sentences that another ingredient, a rule or a note words in the same way."""
     owners: dict[str, set[str]] = {}
     for doc in docs:
-        name = (_field(doc.page_content or "", "Name") or "") if id(doc) in profiles else ""
+        name = (_profile_name(doc) or "") if id(doc) in profiles else ""
         for line in profiles.get(id(doc)) or _quoted_lines(doc):
             for sentence in _split_answer_sentences(line):
                 owners.setdefault(_printed_key(sentence), set()).add(name)
@@ -189,7 +200,7 @@ def _attributed_warning_keys(docs: list[Any]) -> set[str]:
         if _doc_source(doc) != "ingredient_profile":
             continue
         text = doc.page_content or ""
-        name = _field(text, "Name") or ""
+        name = _profile_name(doc) or ""
         for line in [*_list_items(text, "Spacing"), *_list_items(text, "Cautions")]:
             for sentence in _split_answer_sentences(_soften_recommendation_phrasing(line)):
                 key = _normalized_sentence_key(sentence)
@@ -225,7 +236,7 @@ def compose_supplement_response(
         answer = _soften_unsafe_answer(answer)
 
     used_kb_fallback = False
-    if _is_weak_answer(answer):
+    if _is_weak_answer(answer, selected_docs):
         answer = _fallback_answer_from_docs(selected_docs, parsed_query, question)
         # KB text phrases recommendations as "...것이 안전합니다"; keep the advice, drop the safety claim.
         answer = _soften_recommendation_phrasing(answer)
@@ -1290,13 +1301,16 @@ def _soften_unsafe_caution(caution: str) -> str:
     return _truncate_by_sentence(" ".join(_dedupe_caution_sentences(softened_sentences)).strip(), _MAX_CAUTION_CHARS)
 
 
-def _is_weak_answer(answer: str | None) -> bool:
+def _is_weak_answer(answer: str | None, docs: list[Any] | None = None) -> bool:
+    """Whether the answer says nothing. A selected document may word its own warning like a refusal ("안전성 정보가
+    부족하므로 상담하세요"): quoted from there it is evidence, and dropping the answer would drop every other warning."""
     if not isinstance(answer, str):
         return True
     normalized = answer.strip()
     if normalized.lower() in _UNUSABLE_ANSWERS:
         return True
-    return any(needle in normalized for needle in _WEAK_ANSWER_NEEDLES)
+    documented = "\n".join(getattr(doc, "page_content", "") or "" for doc in docs or [])
+    return any(needle in normalized and needle not in documented for needle in _WEAK_ANSWER_NEEDLES)
 
 
 def _field(text: str, label: str) -> str | None:
