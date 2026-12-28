@@ -326,11 +326,11 @@ _REST_BREAK = re.compile(
     r"|(?<!\d)(?<!\d )(?:세트|종목|동작) ?(?:사이|간|중간)\S{0,6} ?(?:휴식|쉬(?!지|는 날)|쉼)\S*|쉬(?:었)?다가(?= )")
 # "5세트 아니 4세트", "5세트 하려다 3세트", "5세트 중 3세트": only the last value happened.
 _REVISED = re.compile(
-    r"\d+(?:\.\d+)?\s*(kg|키로|킬로|회|번|세트|셋트)(?:이|가)?\s*,?\s*"
+    r"(?:(?<![가-힣])총\s*)?\d+(?:\.\d+)?\s*(kg|키로|킬로|회|번|세트|셋트)(?:이|가)?\s*,?\s*"
     r"(?:중(?:에서?)?|아니(?:고|라|야|다|었(?:고|는데|지만))?|아닌"
     r"|아니었어[,.]?(?=\s*(?:(?:사실은?|실제로는?)\s+)?\d\S*(?:였|이었|만|밖|로|\s*(?:했|$)))"
     r"|[은는을를]?\s*할 수 없(?:어서|었(?:고|는데|지만))"
-    r"|말고|하려(?:고|다가?|던)(?:\s*(?:걸|것|했는데|했지만|했으나))?),?\s*(?:(?:사실은?|실제로는?)\s+)?"
+    r"|말고|하려(?:고|다가?|던)(?:\s*(?:걸|것|했는데|했지만|했으나))?),?\s*(?:(?:사실은?|실제로는?|겨우|고작|딱|간신히)\s+)?"
     r"(?=\d+(?:\.\d+)?\s*\1)", re.I)
 _SWAPPED = re.compile(
     r"(세트|셋트|회|번|kg|키로)\s*,?\s*아니,?\s+(?!근데|진짜|너무|왜|그)(?=[^\d,.\n]+\d)", re.I)
@@ -601,6 +601,27 @@ _PLAIN_RECORD = re.compile(
     r"(?:\s*[,/;+.!\n]\s*|\s+|$)", re.I)
 _PLAIN_OPENING = re.compile(rf"(?:오늘은? )?(?:(?:{_SUPERSET.pattern}) ?:? ?)?", re.I)
 _NUMBERS = ("weight_kg", "sets", "reps")
+# "5세트 중 3세트만 했어", "5세트 하려다 힘들어서 3세트만 했어": the sets reached out of a target. The verb has to follow
+# the count, since "3세트만 60kg으로 했어" and "3세트만 남았어" do not say how many were done.
+_FELL_SHORT = re.compile(
+    r"(?<![\d.])(?:총 ?)?(?P<target>\d{1,3}) ?[세셋]트[을를은는이가]? ?"
+    r"(?:중(?:에서?)?|하려(?:고|다가?|던)(?: ?(?:걸|거|것을?|했는데|했지만|했으나))?"
+    r"|(?:목표|계획|예정)(?:였|이었|했)(?:는데|지만|으나)|(?:목표|예정)인데),? "
+    r"(?:(?:(?:시간|체력|컨디션|힘|몸|허리|무릎|어깨|손목)[이가은]? )?(?!\S*(?:이서|혼자서|에서) )[가-힣]+(?:서|으로|때문에) )?"
+    r"(?:(?:사실은?|실제로는?|결국|겨우|고작|딱|간신히) )?(?P<reached>\d{1,3}) ?[세셋]트"
+    r"(?:(?:에서|까지만?) (?:하다가? )?(?:멈췄|그만뒀|중단했)[가-힣]*|밖에 ?(?:안|못) ?(?:했|함|하고|끝냈|채웠)[가-힣]*"
+    r"|(?P<only>만|까지만?)? ?(?:(?P<going>하고(?! ?싶)|하다가?)(?![가-힣])|함(?![가-힣])"
+    r"|(?:했|끝냈|마쳤|채웠|해냈)(?!으면|어야|더라|다면|다고|다는|을|나|는지|냐)[가-힣]*"
+    r"|(?:완료|성공)(?:했(?!으면|어야|더라|다면|다고|다는|을|나|는지|냐)[가-힣]*|하고|함)?(?![가-힣]| ?(?:못|안|실패))))", re.I)
+# "나머지는 내일 하기로 했어" leaves the rest undone as well.
+_LEFT_UNDONE = re.compile(rf"(?:{_REFUSED.pattern}|실패|남겼|남았|기로 ?했)[가-힣]*", re.I)
+_CARRIED_ON = re.compile(r"다시|이어서|마저|나머지|남은|추가|(?<![가-힣])[또더](?![가-힣])")
+_GOT_DONE = re.compile(
+    r"(?:(?<![가-힣])|(?<=[다두부트회번에서를은는도]))했|(?<![가-힣])함(?![가-힣])|끝냈|마쳤|채웠|해냈|성공|완료")
+# Ending the workout or doing something else is not going on with the sets.
+_OTHER_ACTIVITY = re.compile(
+    r"(?:운동[은을]? ?(?:끝냈|마쳤|마무리)[가-힣]*|(?:스트레칭|유산소|러닝|사이클)[은는을를도]?(?: \d+ ?분)?)(?: ?(?:했|완료)[가-힣]*)?")
+_SPEAKER = re.compile(rf"(?<![가-힣])(?:(?P<self>{_SELF})|{_PERSON}(?:[은는이가도의]|께서는?)?)(?![가-힣])")
 
 
 @dataclass
@@ -934,6 +955,7 @@ def _verified_workouts(items: list[WorkoutItem], text: str) -> list[WorkoutItem]
                 _compact(_strip_equipment(own_names[0])) == key):
             name = own_names[0]
         out.append(item if name == item.exercise_name else item.model_copy(update={"exercise_name": name}))
+    out = _with_sets_reached(out, clauses, text)
     return out if _TALLIED.search(text) else _realigned(_own_sets(_without_targets(out, clauses), clauses, text), text)
 
 
@@ -960,6 +982,68 @@ def _without_targets(items: list[WorkoutItem], clauses: list[_Clause]) -> list[W
         fixed = item.model_copy(update=update) if update else item
         if not update or (fixed not in items and fixed not in out):
             out.append(fixed)
+    return out
+
+
+def _is_final(match: re.Match, name: str) -> bool:
+    """Tell whether the sets reached are those of the user, with nothing in the log that may have added to them."""
+    before, after = match.string[:match.start()], match.string[match.end():]
+    speakers = list(_SPEAKER.finditer(before))
+    if speakers and not speakers[-1]["self"]:
+        return False
+    # "민수는 5세트 중 3세트만 했고 나는 5세트 했어": set apart from the user, so said of somebody else.
+    if not speakers and any(speaker["self"] for speaker in _SPEAKER.finditer(after)):
+        return False
+    if _CARRIED_ON.search(before) or _TALLIED.search(after) or re.search(r"잘못|착각|헷갈|거짓", after):
+        return False
+    parts = [part.strip() for sentence in _SENTENCE_SPLIT.split(after) for part in _WORKOUT_SPLIT.split(sentence)
+             if part and part.strip()]
+    # "5세트 중 3세트 하고" alone may be said halfway through.
+    if match["going"] and not match["only"] and not (parts and _LEFT_UNDONE.search(parts[0])):
+        return False
+    for part in parts:
+        other = re.search(_LIFT, part, re.I)
+        if other and not _mentions(name, [_Clause(part, _movement(part)[0], True, True, 0)]):
+            # In "저녁에 2세트 벤치 3세트 했어" the count before the other lift may still be of this one.
+            opening = part[:other.start()]
+            if not (_SETS.search(opening) or _CARRIED_ON.search(opening)):
+                continue
+        # "친구는 5세트 다 했어" is about the friend, but "친구가 도와줘서 다 했어" is not.
+        if re.search(rf"(?<![가-힣]){_PERSON}[은는] ", part) and not re.search(rf"{_SELF}|줘서|덕분|같이|함께", part):
+            continue
+        rest = _LEFT_UNDONE.sub(" ", part)
+        if _GOT_DONE.search(_OTHER_ACTIVITY.sub(" ", rest)):
+            return False
+        if rest == part and not _PLANNED.search(part) and (_SETS.search(part) or _CARRIED_ON.search(part)):
+            return False
+    return True
+
+
+def _with_sets_reached(items: list[WorkoutItem], clauses: list[_Clause], text: str) -> list[WorkoutItem]:
+    """Give a lift the sets that were reached where a model reports the target of "5세트 중 3세트만 했어".
+
+    Only a record that holds exactly the target is changed, and only if a single part of the log can be meant by it.
+    """
+    out = list(items)
+    for match in _FELL_SHORT.finditer(re.sub(r"[^\S\n]+", " ", text)):
+        target, reached = int(match["target"]), int(match["reached"])
+        # Read up to the count alone, the log tells which lift it belongs to.
+        owner = next(iter(_clauses(match.string[:match.end()])[-1:]), None)
+        if not (0 < reached < target and owner and owner.performed and owner.name and _is_final(match, owner.name)):
+            continue
+        changed: list[WorkoutItem] = []
+        for item in out:
+            meant = [values for clause in _mentions(item.exercise_name, clauses)
+                     if clause.performed and "sets" in (values := _movement(clause.text)[1])
+                     and all(getattr(item, field) in (None, values.get(field, getattr(item, field)))
+                             for field in ("weight_kg", "reps"))]
+            if (item.sets == target and _mentions(item.exercise_name, [owner])
+                    and len(meant) == 1 and meant[0]["sets"] == reached):
+                item = item.model_copy(update={"sets": reached})
+                if item in out or item in changed:
+                    continue
+            changed.append(item)
+        out = changed
     return out
 
 
