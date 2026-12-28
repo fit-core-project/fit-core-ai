@@ -3930,7 +3930,7 @@ _THEIR_DISH_RE = re.compile(  # "언니는 약과 7개(랑 콜라 1캔) 먹고",
 _LISTED_DISH_RE = re.compile(rf"(?P<food>{_NAME_WORD}(?:\s+{_NAME_WORD})?)\s*(?P<qty>{_QTY_PLAIN})", re.IGNORECASE)
 _MY_UNNAMED_COUNT_RE = re.compile(rf"\s*(?:나는|난|내가|저는|제가|나도|저도)\s+(?={_QTY_PLAIN})", re.IGNORECASE)
 
-# "내일 먹으려고", "손도 안 대고", "뜯지도 않고", "그대로" and then put away. Without such words nothing tells whether it was eaten.
+# "내일 먹으려고", "손도 안 대고", "뜯지도 않고", "그대로" and then put away. Plain storing without such words: `_without_stored`.
 _UNTOUCHED_RE = re.compile(
     r"(?:(?<![가-힣])(?:먹으|마시)려고|(?<![가-힣])그대로|(?<![가-힣])(?:손|입|뚜껑|포장|봉지)도\s*안\s*(?:대고|댄\s*채로?|열고|뜯고|따고|까고)"
     r"|(?<![가-힣])(?:뜯|따|까|열|건드리|손대|개봉하)지도?\s*(?:않고|않은\s*채로?)|(?<![가-힣])안\s*(?:뜯고|따고|까고|열고|건드리고))\s+"
@@ -3963,7 +3963,7 @@ def _restate_roles(user_text: str) -> str:
     if _RETRACTION_RE.search(said) or _CORRECTION_RE.search(said):
         return user_text
     now = said
-    for restate in (_restate_rest, _restate_leftover, _without_others_dishes, _without_untouched):
+    for restate in (_restate_rest, _restate_leftover, _without_others_dishes, _without_untouched, _without_stored):
         now = restate(now)
     return user_text if now == said else now
 
@@ -4145,6 +4145,305 @@ def _without_untouched(text: str) -> str:
         if not eaten:
             text = f"{text[:start]} {text[end:]}"
     return text
+
+
+# "콜라 1캔은 냉장고에 넣었어", "교자 12개 사서 얼렸어": where the food is, not that it was eaten. Read word by word from the storing verb to
+# the dish it is about, on either side of the place. Any word on the way that may tell of eating or of a part of the dish ("마시고",
+# "따서", "절반은", "먹다 남은") leaves the log as it is.
+_STORE_PLACE_RE = re.compile(
+    r"(?:[가-힣]{0,4}(?:냉장고|냉동고|냉장실|냉동실|냉장칸|냉동칸)|찬장|팬트리|반찬통|밀폐용기|보관용기|상온|실온)(?:안|속)?(?P<to>에(?:다가?)?|으?로)?")
+_INSIDE_RE = re.compile(r"(?:안|속|위|칸|구석|한쪽)(?:쪽)?(?:에(?:다가?)?|으?로)")
+_STORED_RE = re.compile(rf"(?<![가-힣A-Za-z])(?:집어|밀어|쑤셔)?(?!챙|싸|쌌){_STOWED}")
+_STORED_ANYWHERE_RE = re.compile(r"얼|냉동|냉장|보관|상온|실온")  # verbs that need no place
+_STORING_LEADS_ON_RE = re.compile(r"(?:(?<![었았였렸겼웠했놨뒀])어|[아려겨워해]|서|다가)$")  # "얼려서 (먹었어)", not "얼렸어"
+_NOT_STORED_YET_RE = re.compile(r"(?:면|야|야지|야겠[가-힣]*|(?<!니)까)$")
+_LOG_WORD_RE = re.compile(rf"(?:{_QTY_PLAIN}{_UNIT_END}|\d+\.\d+|[^\s,.!?~;()])+", re.IGNORECASE)
+_WORD_COUNT_RE = re.compile(rf"{_QTY_PLAIN}|(?<![\d.])\d+(?:\.\d+)?$", re.IGNORECASE)
+_EATING_WORD_RE = re.compile(  # the whole word: not 나눠먹는치즈, 마시멜로
+    r"(?:[가-힣]{1,3}[어아여려워와]|다|잘|또|더)?(?:먹(?:[었엇][가-힣]{0,5}|[음고어은는던다자지]|어서|어요|고서|고는|는데|다가|자마자|으며|으면서|습니다)"
+    r"|마(?:셨[가-힣]{0,5}|[신심셔]|셔서|셔요|시(?:[고며는던다자지]|고는|는데|다가|면서|자마자)))|드(?:셨[가-힣]{0,4}|심)|섭취[가-힣]{0,4}")
+_EATEN_BEFORE_NOUN_RE = re.compile(r".*(?:먹[은는던다]|먹다가|마(?:신|시는|시던|시다|시다가))")  # "먹다 (남은 피자)", "마시던 (콜라)"
+_FOR_LATER_RE = re.compile(r"(?:먹으|마시)려고?|(?:먹을|마실)(?:려고?)?|먹게|마시게|(?:내일|모레|이따가?|나중에?|다음날)[가-힣]{0,2}"
+                           r"|(?:아침|점심|저녁|간식|야식|비상)용(?:으로)?")
+_PART_OF_IT_RE = re.compile(r"(?:절반|반|반쯤|일부|조금|약간|나머지|나머진|몇|중|중에|중에서|빼고|말고|[거건것걸])(?:은|는|을|를|만|도)?")
+_ACTED = r"(?:하고|해서?|했[가-힣]*|함)"
+_GOT_WORD_RE = re.compile(  # bought, brought, cooked: the dish stands before it
+    rf"사|사서|사고|사다가?|사와서?|사왔[가-힣]*|샀[가-힣]*|와서|왔[가-힣]*|시켜서?|시켰[가-힣]*|시키고|(?:주문|구매|구입|포장|배달|소분|손질|해동){_ACTED}"
+    rf"|받(?:아서?|고|았[가-힣]*)|얻(?:어서?|었[가-힣]*)|가져(?:와서?|왔[가-힣]*)|씻(?:어서?|고|었[가-힣]*)|나눠서?|{_COOKED}")
+_WENT_RE = re.compile(r"가서|들러서|들렀다가|갔다가|갔는데|다녀와서")  # "마트 가서"
+_JOINING_RE = re.compile(
+    r"(?:이?랑|(?<!운동)(?<!주문)(?<!포장)(?<!요리)(?<!조리)(?<!준비)(?<!정리)(?<!샤워)(?<!청소)(?<!퇴근)(?<!공부)하고|(?<![약한유사모다정강])과|(?<!사)와)$")
+_HOLDS_THE_FRIDGE = frozenset({"회사", "집", "우리집", "사무실", "학교", "기숙사", "탕비실", "공용", "본가", "숙소", "김치"})  # "김치 냉장고에"
+_STORING_ASIDE_RE = re.compile(
+    rf"{_MEAL_WORD_RE.pattern}|\d{{1,2}}시[가-힣]{{0,3}}|\d+\s*(?:시간|분|일)[가-힣]{{0,3}}|(?:집|회사|학교|사무실|숙소|본가)에|[가-힣]+에서"
+    r"|전부|모두|몽땅|싹|통째로|그대로|바로|곧바로|곧장|일단|우선|얼른|잠깐|잠시|따로|잔뜩|가득|아직|저[는도]|나[는도]|[그이]거|[그이]건|[그이]걸|그것"
+    r"|(?:오전|오후|밤|새벽|주말|다음날)에?|[가-힣]*(?:하게|럽게|갑게|겁게|있게|르게|늦게)")
+# "꺼내 (마셨어)", "시원하게 (마셨어)": no food, but the parser would log them as one
+_TAKEN_OUT_RE = re.compile(r"(?:꺼[내냈낸]|녹[여였])[가-힣]*|[가-힣]*(?:하게|럽게|갑게|겁게|있게|르게)")
+
+
+class _LogWord:
+    """A word of the log for `_without_stored`: its span, what it is, and the sentence end or comma behind it."""
+
+    def __init__(self, text: str, word: re.Match, following: int):
+        self.start, self.end, self.text = word.start(), word.end(), word.group()
+        behind = text[self.end:following]
+        self.stop, self.comma = bool(re.search(r"[.!?~;\n()]", behind)), "," in behind
+        self.count = _WORD_COUNT_RE.search(self.text)
+        self.kind = self._kind()
+
+    def _kind(self) -> str:
+        said = self.text
+        if self.count:
+            return "name" if self.count.start() else "count"  # "교자12개"
+        if said in ("안", "못"):
+            return "not"
+        if place := _STORE_PLACE_RE.fullmatch(said):
+            return "place" if place["to"] else "name"  # "냉장고 모양 쿠키"
+        for kind, regex in (("ate", _EATING_WORD_RE), ("later", _FOR_LATER_RE), ("part", _PART_OF_IT_RE), ("got", _GOT_WORD_RE),
+                            ("went", _WENT_RE), ("aside", _STORING_ASIDE_RE)):
+            if regex.fullmatch(said):
+                return kind
+        if said in _CHATTER_WORDS:
+            return "aside"
+        if said in ("그리고", "및", "랑", "이랑", "하고"):
+            return "and"
+        if re.search(rf"{_DEED}$", said) and not said.endswith("표고") and not _JOINING_RE.search(said):
+            return "deed"
+        return "name"
+
+    @property
+    def joins(self) -> bool:
+        return bool(_JOINING_RE.search(self.text))
+
+    @property
+    def topic(self) -> bool:
+        return self.text.endswith(("은", "는")) and self.text not in _PARTICLE_PROTECTED_WORDS
+
+    @property
+    def name(self) -> str:
+        said = _JOINING_RE.sub("", self.text[:self.count.start()] if self.count else self.text)
+        return re.sub(r"(?<=[가-힣]{2})만$", "", _strip_particles(said))
+
+
+def _log_words(text: str) -> list[_LogWord]:
+    words = list(_LOG_WORD_RE.finditer(text))
+    return [_LogWord(text, word, following.start() if following else len(text)) for word, following in zip(words, [*words[1:], None])]
+
+
+def _without_stored(text: str) -> str:
+    """"약과 5개 먹고 콜라 1캔은 냉장고에 넣었어" -> "약과 5개 먹고". What was eaten after all stays, without the words for taking it out."""
+    limit = len(text)
+    while _STORED_RE.search(text, 0, limit):
+        words, verbs = _log_words(text), []
+        for n, word in enumerate(words):
+            if word.start < limit and (not verbs or word.start >= verbs[-1][1].end()) and (verb := _STORED_RE.match(text, word.start)):
+                verbs.append((n, verb))
+        if not verbs:
+            break
+        n, verb = verbs[-1]
+        limit = verb.start()
+        stored = _stored_dishes(text, words, n, verb)
+        if stored is None:
+            continue
+        first, named_from, last, dishes = stored
+        fate, until, taken_out = _fate_of_the_stored(text, words, verb)
+        if fate == "counted" and (len(dishes) > 1 or any(word.kind == "name" for word in words[:first])):
+            unit = next(_unit_of(word.count.group()) for word in words if word.count and word.start >= verb.end())
+            units = {_unit_of(count) for _dish, count in dishes if count}
+            if unit not in units and any(word.count and _unit_of(word.count.group()) == unit for word in words[:first]):
+                fate = "stored"  # "교자 12개 시켜서 콜라 1캔은 냉장고에 넣고 5개 먹었어": of the 교자
+            elif len(dishes) > 1 or units != {unit} or dishes[0][0] in _compact_name(text[:words[first].start]):
+                continue  # a count of which dish
+        if fate in ("eaten", "counted"):
+            for word in reversed(taken_out):
+                text = f"{text[:word.start]}{text[word.end:].lstrip()}"
+            dish = text[words[named_from].start:words[last].end]
+            if fate == "counted":  # "콜라 2캔 냉장고에 넣고 1캔 마셨어" -> "콜라 1캔 마셨어"
+                dish = " ".join(word.name for word in words[named_from:last + 1] if word.kind == "name")
+            text, limit = f"{text[:words[first].start]}{dish} {text[verb.end():].lstrip()}", words[first].start
+        elif fate == "stored":
+            begin = _storing_begins(words, first)
+            before = text[:words[begin].start]
+            for start, end in reversed(_ordered_and_stored(words, begin, dishes)):
+                before = f"{before[:start]} {before[end:]}"
+            text, limit = f"{before} {text[until:]}", len(before)
+    return text
+
+
+def _stored_dishes(text: str, words: list[_LogWord], n: int, verb: re.Match) -> tuple[int, int, int, list[tuple[str, str]]] | None:
+    """What the storing verb at word `n` is about: the word where its clause begins, the first and the last word of the dishes, and the
+    dishes with their counts. None when the text names no dish there or when it may have been eaten, or only a part of it stored."""
+    if _NOT_STORED_YET_RE.search(verb.group()) or n and words[n - 1].kind == "not":
+        return None  # "냉장고에 안 넣었어"
+    place = inside = None
+    for k in range(n - 1, max(-1, n - 14), -1):
+        word = words[k]
+        if word.stop or word.kind in ("ate", "got", "went", "deed", "part", "not"):
+            break
+        found = _STORE_PLACE_RE.fullmatch(word.text)
+        if found and (found["to"] or k == n - 1 or inside == k + 1):
+            place = k
+            break
+        inside = k if _INSIDE_RE.fullmatch(word.text) else None
+    if place is None and not _STORED_ANYWHERE_RE.match(verb.group()):
+        return None
+    begin = n if place is None else (inside if inside == place + 1 else place) + 1
+    frame = words[begin:n]
+    if any(word.kind == "name" for word in frame):  # "냉장고에 콜라 1캔 넣었어"
+        if re.fullmatch("있[는던]|남아있[는던]", frame[0].text) or frame[0].text == "남은" and _COOKED_RE.search(text, verb.end()):
+            return None  # "냉장고에 있던 두부 넣고 찌개 끓여 먹었어": put into the stew
+        first, dishes = place, _dishes_of(frame)
+        while first and words[first - 1].text in _HOLDS_THE_FRIDGE and not words[first - 1].stop:
+            first -= 1
+        return (first, begin, n - 1, dishes) if dishes else None
+    counted = any(word.kind == "count" for word in frame)
+
+    k = (n if place is None else place) - 1
+    while k >= 0:  # "(교자 12개) 사서 내일 먹으려고 회사 (냉장고에)"
+        word = words[k]
+        if word.kind == "got" and not counted:
+            k -= 1
+        elif word.stop:
+            return None
+        elif word.kind in ("aside", "later", "place") or word.text in _HOLDS_THE_FRIDGE or re.fullmatch("(?:담아|넣어)서?", word.text):
+            k -= 1
+        else:
+            break
+    if k < 0 or words[k].kind not in ("name", "count"):
+        return None
+    last, topic, named, has_count = k, words[k].topic, False, False
+    first = None  # the first word of the dishes that are complete
+    while k >= 0:
+        word = words[k]
+        if k < last and word.stop:
+            break
+        if word.kind == "part" or word.kind == "not":
+            return None  # "콜라 2캔 중 1캔은"
+        if word.kind == "and" and named:
+            first, named, has_count = k + 1, False, False
+        elif word.kind in ("name", "count"):
+            apart = k < last and named and (word.joins or word.comma or word.kind == "count" and k > 0 and words[k - 1].kind == "name"
+                                            and not words[k - 1].joins and not words[k - 1].comma)
+            if apart:
+                if topic and not word.joins:
+                    break  # "김밥 1줄, 콜라는 냉장고에 넣었어"
+                named = has_count = False
+            if word.kind == "count" and has_count and named:
+                break  # but "(콜라) 1.5L 1병"
+            named, has_count = named or word.kind == "name", has_count or bool(word.count)
+            first = k if named else first
+        elif word.kind != "aside" or named:
+            break
+        k -= 1
+    if first is None or first and not words[first - 1].stop and _EATEN_BEFORE_NOUN_RE.fullmatch(words[first - 1].text):
+        return None  # "먹다 남은 피자"
+    dishes = _dishes_of(words[first:last + 1])
+    if not dishes or counted and (len(dishes) > 1 or dishes[0][1]):
+        return None  # "교자 12개는 냉장고에 7개 넣었어"
+    return first, first, last, dishes
+
+
+def _dishes_of(words: list[_LogWord]) -> list[tuple[str, str]]:
+    """The compact names in `words`, each with its count ("" for none)."""
+    dishes, name, count = [], "", ""
+    for k, word in enumerate(words):
+        if word.kind in ("name", "count"):
+            if word.kind == "name" and name and count:
+                dishes, name, count = [*dishes, (name, count)], "", ""
+            name += _compact_name(word.name) if word.kind == "name" and word.text != "남은" else ""
+            count = _compact_name(word.count.group()) if word.count else count
+        if word.kind == "and" or word.joins or word.comma or k == len(words) - 1:
+            dishes, name, count = [*dishes, (name, count)] if name else dishes, "", ""
+    return dishes
+
+
+def _fate_of_the_stored(text: str, words: list[_LogWord], verb: re.Match) -> tuple[str, int, list[_LogWord]]:
+    """What the text behind the storing tells of the dish: "eaten", "counted" (a count of it was eaten), "stored", or "open" when other
+    food stands in between and the log is best left as it is; where the storing ends, with a "안 마셨어" or "동생이 마셨어" about the
+    same dish; the words for taking it out."""
+    refusals = [m for m in _UNEATEN_RE.finditer(text, verb.end()) if not m["keep"] and not m["skip"]]
+    until, clause, other = verb.end(), [], ""
+    leads_on = bool(_STORING_LEADS_ON_RE.search(verb.group()))
+    for word in words:
+        if word.start < verb.end():
+            continue
+        refusal = next((m for m in refusals if m.start() <= word.start < m.end()), None)
+        foods = [w for w in clause if w.kind == "name" and not _TAKEN_OUT_RE.fullmatch(w.text)]
+        if refusal:
+            if not foods and not other:
+                until = max(until, refusal.end())
+            clause = []
+        elif word.kind == "ate" and not _EATEN_BEFORE_NOUN_RE.fullmatch(word.text):
+            verb_of = "drink" if "마" in word.text else "eat"
+            taken_out = [w for w in clause if _TAKEN_OUT_RE.fullmatch(w.text)]
+            others = [w for w in foods if _OTHER_PERSON_RE.search(w.text) and w.text.endswith(("이", "가", "은", "는", "께서"))]
+            if others and len(foods) == len(others):
+                until = until if other else word.end
+            elif leads_on and foods:
+                return "open", until, []  # "얼려서 우유랑 갈아 먹었어"
+            elif foods:
+                other = verb_of
+            elif not other:
+                return ("counted" if any(w.count for w in clause) else "eaten"), until, taken_out
+            elif not any(w.count for w in clause) and (
+                    verb_of != other or taken_out or any(w.text == "결국" or _MEAL_WORD_RE.fullmatch(w.text) for w in clause)):
+                return "open", until, []  # "콜라 냉장고에 넣고 약과 먹고 저녁에 마셨어", not "약과 먹었어. 잘 먹었다"
+            clause = []
+        elif word.kind == "deed":  # "티비 보면서": the noun is of that verb
+            clause = [w for w in clause if w.kind != "name" or w.count or _is_known_food(w.name)]
+            clause += [word] if _TAKEN_OUT_RE.fullmatch(word.text) else []
+        else:
+            clause.append(word)
+        leads_on = leads_on and not word.stop
+    return "stored", until, []
+
+
+def _storing_begins(words: list[_LogWord], first: int) -> int:
+    """The word where the clause of the stored dish begins: with "내일 아침에 먹을", "편의점에서" and "마트 가서", which would be read as a
+    meal or a food without it. "저녁에" stays for what was eaten."""
+    k = first
+    while k and words[k - 1].kind in ("aside", "later") and not words[k - 1].stop:
+        k -= 1
+    if any(word.kind == "later" for word in words[k:first]):
+        first = k
+    while first and not words[first - 1].stop and (
+            words[first - 1].text.endswith("에서") or words[first - 1].kind == "place"):  # "냉장고에 있던 (콜라는 냉동실로 옮겼어)"
+        first -= 1
+    if first > 1 and words[first - 1].kind == "went" and not words[first - 1].stop and words[first - 2].kind in ("name", "aside"):
+        first -= 2
+    return first
+
+
+def _ordered_and_stored(words: list[_LogWord], end: int, dishes: list[tuple[str, str]]) -> list[tuple[int, int]]:
+    """Where the stored dishes were ordered before: "(치킨이랑) 콜라 1캔 (시켜서 치킨 먹고 콜라는 냉장고에 넣었어)". Not when only a part
+    was stored or something without a name was eaten in between."""
+    spans = []
+    for dish, count in dishes:
+        for n in range(end):
+            name, last = "", n
+            while last < min(end, n + 4) and words[last].kind == "name" and dish.startswith(name + _compact_name(words[last].name)):
+                name += _compact_name(words[last].name)
+                last += 1
+                if name == dish:
+                    break
+            if name != dish:
+                continue
+            counts = [word for word in words[last - 1:last + 1] if word.count and word.start < words[end].start]
+            if counts and count and _compact_name(counts[0].count.group()) != count:
+                continue
+            verb = next((k for k in range(last, end) if words[k].kind not in ("name", "count", "and", "aside")), None)
+            if verb is None or words[verb].kind != "got":
+                continue
+            clause, eaten = [], False
+            for word in words[verb + 1:end]:
+                if word.kind == "ate":
+                    names = _compact_name("".join(w.name for w in clause if w.kind == "name"))
+                    eaten = eaten or not names or dish in names
+                clause = [] if word.kind in ("ate", "got", "deed") else [*clause, word]
+            if not eaten:
+                spans.append((words[n].start, counts[0].end if counts else words[last - 1].end))
+    return sorted(set(spans))
 
 
 # ---------- the meal each food was eaten at ----------

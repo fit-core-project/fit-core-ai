@@ -184,7 +184,16 @@ def test_other_logs_with_food_kept_for_later(parse, text, eaten):
 
 
 @_cases({
-    "only-put-away": ("약과 5개 먹고 콜라 1캔은 냉장고에 넣었어", FIVE, COLA),  # some of it may have been drunk
+    "only-put-away": ("약과 5개 먹고 콜라 1캔은 냉장고에 넣었어", FIVE, COLA),
+})
+def test_food_that_was_only_put_away_is_named_but_not_eaten(parse, text, eaten):
+    """The extraction still reads both dishes with their counts; the public parse logs the one that was eaten."""
+    named = diet_parser._deterministic_diet_parse(text).items
+    assert [(item.food_name, item.amount, item.unit) for item in named] == eaten, text
+    _check(parse, text, FIVE)
+
+
+@_cases({
     "drunk-after-all": ("콜라 1캔은 저녁에 마시려고 냉장고에 넣었는데 결국 마셨어", COLA),
     "taken-out-again": ("콜라 1캔은 이따가 마시려고 냉장고에 넣었다가 마셨어", COLA),
 })

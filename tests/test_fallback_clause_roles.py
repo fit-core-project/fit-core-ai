@@ -125,13 +125,15 @@ def test_a_real_second_dish_is_kept(parse, text, eaten):
 
 
 @_cases({
-    # another dish that was put away: only the place is taken out, whether it was eaten is not decided here
+    # another dish that was put away: the extraction only takes the place out; that it was not eaten is decided by the public parse
     "another-dish-put-away": ("교자 5개 먹고 콜라 1캔은 냉장고에 넣었어", ("교자", 5, "개"), ("콜라", 1, "캔")),
     "unknown-dish-put-away": ("교자 5개 먹고 흑당퐁당은 냉장고에 넣었어", ("교자", 5, "개"), ("흑당퐁당", None, None)),
     "unknown-dish-in-the-frame": ("교자 5개 먹고 냉장고에 흑당퐁당 2개 넣었어", ("교자", 5, "개"), ("흑당퐁당", 2, "개")),
 })
 def test_a_dish_that_was_put_away_keeps_its_own_name(parse, text, eaten):
-    _check(parse, text, *eaten)
+    named = diet_parser._deterministic_diet_parse(text).items
+    assert [(item.food_name, item.amount, item.unit) for item in named] == eaten, text
+    _check(parse, text, ("교자", 5, "개"))  # only the dish that was eaten
 
 
 def test_a_count_without_an_eater_leaves_the_next_name_whole(parse):
