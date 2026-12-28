@@ -926,6 +926,187 @@ def _without_workout(segment: str) -> str:
     return segment if food else ""
 
 
+# ---------- body and blood readings ----------
+# "체중 72kg 체지방률 18%, 공복 혈당 98 나왔어": a metric and its value are no food, whatever the value's unit. Without
+# its digits "체지방률 18%" would be left as a food without an amount.
+_METRIC_PARTICLE = r"(?:은|는|이|가|도|을|를|의|만|에|이랑|랑|과|와|하고)"
+_METRIC_NOUN = (r"(?:(?<!전)체중|몸무게|체지방|제지방|지방량|골격근|근육|체수분|(?:내장|복부|피하|중성)지방|대사량|혈당|혈압|혈색소"
+                r"|콜레스테롤|간수치|수축기|이완기|심박|맥박|체온|포화도|체질량|둘레|나이|인바디)"
+                r"(?:률|율|량|수|지수|수치|레벨|점수|비율)?")
+_METRIC_LATIN = (r"(?:body\s?(?:fat|weight|water)|muscle\s?mass|blood\s?(?:sugar|glucose|pressure)|heart\s?rate"
+                 r"|bmi|bmr|hdl|ldl|hba1c|cholesterol)")
+# the whole word: "공복혈당은", but not "혈압약" or "근육맨"
+_METRIC = (rf"(?<![가-힣A-Za-z0-9])(?:[가-힣]*{_METRIC_NOUN}{_METRIC_PARTICLE}?(?![가-힣A-Za-z])"
+           rf"|{_METRIC_LATIN}(?:{_METRIC_PARTICLE}(?![가-힣]))?(?![A-Za-z])"
+           r"|키(?:은|는|이|가)?(?=[\s:=]*1\d\d(?:\.\d+)?(?!\d|\s*(?:g|그))))")  # "키 175cm"
+_METRIC_RE = re.compile(_METRIC, re.IGNORECASE)
+_METRIC_SUBJECT_RE = re.compile(rf"{_METRIC}(?<=[은는이가])", re.IGNORECASE)  # "근육량은 그대로", not "혈당 관리 도시락"
+_WEIGHT_METRIC_RE = re.compile(r"체중|몸무게|인바디|나이|^키|body\s?weight", re.IGNORECASE)
+
+_READ_NUMBER = r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
+_CONCENTRATION = r"(?:[munpkμµ]?(?:g|mol|eq|iu|u)\s?/\s?[dmuμµ]?[lℓ]|mmhg|bpm)(?![A-Za-z])"  # no portion has such a unit
+_READ_SIGN = rf"(?:%|％|{_CONCENTRATION}|(?:kg|mg|g|cm|kcal|cal|l)(?![A-Za-z/])|㎏|㎝)"
+_READ_WORD = (r"(?:퍼센트|프로(?!틴)|[킬키]로(?:그[램람]|칼로리)?|그[램람]|칼로리|리터|센[치티](?:미터)?|점|도|레벨|단계"
+              r"|(?<=\d)[회세살])")  # only glued: "110 회 먹었어" is raw fish
+_READ_SHARE = r"(?:%|％|퍼센트|프로(?!틴)|kg(?![A-Za-z])|㎏|[킬키]로(?:그[램람])?)"  # of the body: percent or kilograms
+# what may be glued to a value: "18%로", "72kg에서", "110이었는데"
+_READ_ENDING = (r"(?:대|당|정도|쯤|이?나|까지|밖에|보다|짜리)?(?:에서|으로|로|에|은|는|이|가|을|를|도|만)?"
+                r"(?:이?(?:였|었)[가-힣]*|이?(?:야|에요|요|고|며|라서?|라고|네요?|니까?|지만|던데)|예요|인데[가-힣]*|입니다|임)?"
+                r"(?![가-힣])")
+# "118/76" is one value; the slash of "체지방 18 / 200g 닭가슴살" stands between two things
+_READ_VALUE = (rf"{_READ_NUMBER}(?:[/~\-]{_READ_NUMBER}){{0,2}}(?:\s*{_READ_SIGN}(?:{_READ_ENDING})?"
+               rf"|\s*{_READ_WORD}{_READ_ENDING}"
+               # a bare number, unless it counts something: "콜레스테롤 약 1알"
+               rf"|(?![.,]?\d|/\d)(?!\s*(?:{_UNIT_WORDS}){_UNIT_END}){_READ_ENDING})")
+_READ_VALUE_RE = re.compile(_READ_VALUE, re.IGNORECASE)
+# "75kg에서 73kg로", "20% → 18%", "혈압 120에 80"
+_READ_NEXT = (rf"(?:(?:(?<=에서)\s+|\s*(?:→|->|=>|~|>)\s*){_READ_VALUE}"
+              rf"|(?<=에)\s+{_READ_NUMBER}(?!\s*[가-힣A-Za-z%/]|[.,]?\d)){{0,3}}")
+_ANY_CHATTER = "|".join(sorted(_CHATTER_WORDS, key=lambda word: (-len(word), word)))
+_READ_BETWEEN = (r"(?:\s*\([^()\d\n]{0,20}\))?[\s:=~≒\-]*(?:(?:약|총|대략|거의|현재|평균|최고|최저|수치|지수|레벨|점수|비율"
+                 rf"|측정값?|결과|공복|식[전후]|{_ANY_CHATTER})(?:은|는|이|가|에|도)?[\s:=]+){{0,3}}-?")
+
+# What is said about a reading. Any past tense (a syllable closed by ㅆ) is a verdict, except of cooking, buying, eating.
+_PAST_SYLLABLES = "".join(c for c in map(chr, range(0xAC00 + 20, 0xD7A4, 28)) if c not in "있겠")  # 맛있는, 먹겠다
+_REPORT_NOUN = (r"(?:공복|식[전후]|측정|검사|검진|확인|결과|수치|기준|정상|표준|평균|목표|범위|상태|감소|증가|상승|하락|감량|증량"
+                r"|유지|변화|변동|기록|달성|돌파|갱신|최고|최저|초과|미만|이상|이하|대비|비만|과체중|저체중)")
+_REPORT_PREDICATE = (
+    r"(?!먹|마[셨시심]|드[셨심]|섭취|시[켰켜]|사[왔서]|샀|주문|배달|구[웠워]|만들|볶|삶|끓)"
+    rf"(?:[가-힣]*[{_PAST_SYLLABLES}][가-힣]*|나[오온옴와올][가-힣]*|(?:재[고니서보봄봐]|잰)[가-힣]*"
+    r"|[높낮늘줄][아어고음지네다][가-힣]*|(?:오르|올라|떨어|빠[져지진짐]|찍[혀히힘고음])[가-힣]*"
+    rf"|{_REPORT_NOUN}[하해되돼][가-힣]*)(?![가-힣A-Za-z])")
+_REPORT_WORD = rf"(?:{_REPORT_PREDICATE}|{_REPORT_NOUN}[치중형권함됨]?{_READ_ENDING}|[가-힣]+보다(?![가-힣]))"  # "어제보다"
+_REPORT_WORD_RE = re.compile(_REPORT_WORD)
+
+_READING_RE = re.compile(
+    rf"{_METRIC}{_READ_BETWEEN}{_READ_VALUE}{_READ_NEXT}"
+    rf"|{_METRIC}\s+(?:(?:{_ANY_CHATTER}|[둘셋넷]다?|\d개|모두|전부)\s+){{0,3}}{_REPORT_PREDICATE}"  # "근육량 둘 다 늘었고"
+    rf"|(?P<behind>(?<![\d.,/가-힣A-Za-z]){_READ_NUMBER}\s*{_READ_SHARE}\s*{_METRIC}(?!{_READ_BETWEEN}\d))"  # "18% 체지방"
+    r"|(?<![가-힣A-Za-z0-9])(?P<analyte>[가-힣A-Za-z][가-힣A-Za-z0-9\-]*)[\s:=]*"                 # "페리틴 81 ng/mL"
+    rf"{_READ_NUMBER}(?:\s*[/~\-]\s*{_READ_NUMBER})?\s*{_CONCENTRATION}(?:{_READ_ENDING})?",
+    re.IGNORECASE)
+_READING = "\x02"  # stands for a reading that was cut
+# Food has these as well ("단백질 80% 크래커"): a part of the body only next to a reading, with no food behind the value.
+_BODY_PART = r"(?<![가-힣A-Za-z0-9])(?:단백질|무기질|미네랄|수분|지방|[가-힣]*[률율])(?:은|는|이|가|도)?(?![가-힣])"
+_BODY_PART_RE = re.compile(
+    rf"{_BODY_PART}{_READ_BETWEEN}{_READ_NUMBER}\s*{_READ_SHARE}(?:{_READ_ENDING})?"
+    rf"(?=\s*(?:$|[,;!?/()\n{_READING}]|\.(?!\d)|{_REPORT_WORD}|{_BODY_PART}[\s:=]*\d))", re.IGNORECASE)
+# "AST 22", "TSH 2.1": a Latin code with a bare number, only next to a reading that is more than the weight
+_BLOOD_CODE_RE = re.compile(rf"(?<![가-힣A-Za-z0-9])(?P<code>[A-Za-z][A-Za-z\-]{{1,5}})[\s:=]*{_READ_NUMBER}"
+                            rf"(?=\s*(?:$|[,;!?()\n{_READING}]|\.(?!\d)))")
+_ALL_READINGS_RE = re.compile(r"(?<!\S)(?:(?:[둘셋넷]|\d개)\s*다|모두|전부)(?!\S)")  # "체지방률 18% 근육량 34kg 둘 다 좋음"
+_JUST_BEFORE_IT_RE = re.compile(r"(?:직[후전]|자마자|(?<![가-힣])[후뒤전때])에?\s*$")  # "샤워 후 (체중 71kg)"
+_ELEMENT_END_RE = re.compile(r"([,;!?\n]|\.(?!\d))")
+_BARE_VALUE_RE = re.compile(rf"{_READ_NUMBER}\s*{_READ_SIGN}?", re.IGNORECASE)
+_NAME_EDGES = " \t\n:;.,!?~/()[]+-=→>·…%％"
+
+
+def _names_beside_readings(text: str) -> list[str]:
+    """What could be a food in `text`: no metric, value, chatter or word about a reading."""
+    text = _normalize_number_words(_ALL_READINGS_RE.sub(" ", _METRIC_RE.sub(" ", text)))
+    text = _BARE_VALUE_RE.sub(" ", _QTY_RE.sub(" ", text))
+    names = (_drop_chatter(_strip_context_words(part)).strip(_NAME_EDGES) for part in _CONNECTOR_RE.split(text))
+    return [name for name in names if name and not all(
+        _REPORT_WORD_RE.match(word) for word in (w.strip(_NAME_EDGES) for w in name.split()) if word)]
+
+
+def _is_known_food(name: str) -> bool:
+    return bool(_curated_table_key(name) or serving_grams(name) or food_unit_overrides(name))
+
+
+def _cut_reading(m: re.Match) -> str:
+    if m["analyte"] and _is_known_food(m["analyte"]):
+        return m.group()
+    if m["behind"]:  # "닭가슴살 1kg 체중 …": the value is the food's
+        clause = _FILLER_RE.split(_ELEMENT_END_RE.split(m.string[:m.start()])[-1])[-1]
+        if _names_beside_readings(clause):
+            return m.group()
+    return _READING
+
+
+def _after_the_verdict(piece: str) -> str:
+    """`piece` without the words about the reading before it: "로 조금 줄어서 닭가슴살", "측정 후 닭가슴살"."""
+    all_readings, cut = _ALL_READINGS_RE.search(piece), 0
+    if all_readings and not piece[:all_readings.start()].strip():
+        piece = piece[all_readings.end():]
+    for word in re.finditer(r"\S+", piece):
+        bare = word.group().strip(_NAME_EDGES)
+        if bare and _REPORT_WORD_RE.fullmatch(bare):
+            cut = word.end()
+        elif bare and bare not in _CHATTER_WORDS and bare not in _NON_FOOD_WORDS and not _READ_VALUE_RE.fullmatch(bare):
+            break
+    return re.sub(r"^\s*[/~·→>=:\-]+(?=\s)", "", piece[cut:])  # the slash of "18% / 200g 닭가슴살"
+
+
+def _food_beside_reading(piece: str, *, after: bool, before: bool, listed: bool, weight_only: bool) -> str:
+    """The part of `piece` (the text up to the next reading) that is about food. Next to a reading a name needs a sign
+    that it is food: it was eaten, has an amount, is named for a meal, or is a known dish. A body weight alone
+    is often written before the food ("몸무게 70kg 마라샹궈"), so there any name will do."""
+    if after:
+        piece = _after_the_verdict(piece)
+    ate = next(reversed(list(_FILLER_RE.finditer(piece))), None)
+    rest = piece[ate.end():] if ate else piece
+    names = _names_beside_readings(rest)
+    eaten = listed if ate is None else not before or _BEFORE_NOUN_RE.search(ate.group())
+    any_name = weight_only and not (before and _JUST_BEFORE_IT_RE.search(rest))
+    counted = _QTY_RE.search(_normalize_number_words(_ALL_READINGS_RE.sub(" ", rest)))
+    if names and (eaten or any_name or counted or (not before and _MEAL_WORD_RE.search(rest))
+                  or any(map(_is_known_food, names))):
+        return piece
+    if ate and not before and counted:
+        return piece  # "피자 먹었어 2조각"
+    return piece[:ate.end()] if ate else ""
+
+
+def _without_measurements(text: str) -> str:
+    """`text` without body and blood readings and what is said about them. A log without a metric stays as it is."""
+    readings: list[str] = []
+
+    def cut(m: re.Match) -> str:
+        out = _cut_reading(m)
+        if out == _READING:
+            readings.append(m.group())
+        return out
+
+    marked = _READING_RE.sub(cut, text)
+    if readings:
+        marked, body_parts = _BODY_PART_RE.subn(_READING, marked)
+        weight_only = not body_parts and all(map(_WEIGHT_METRIC_RE.search, readings))
+        if not weight_only:
+            marked = _BLOOD_CODE_RE.sub(lambda m: m.group() if _is_known_food(m["code"]) else _READING, marked)
+    elif not _METRIC_RE.search(text):
+        return text
+    parts = _ELEMENT_END_RE.split(marked)  # element, separator, element, ...
+    for i in range(0, len(parts), 2):
+        element = parts[i]
+        if _READING in element:
+            pieces = element.split(_READING)
+            last = len(pieces) - 1
+            parts[i] = ", ".join(_food_beside_reading(
+                piece, after=n > 0, before=n < last, listed=n == last and _list_was_eaten(parts, i),
+                weight_only=weight_only) for n, piece in enumerate(pieces))
+        elif _FILLER_RE.search(element):
+            continue
+        elif _METRIC_SUBJECT_RE.search(element) or (readings and _METRIC_RE.search(element)):
+            parts[i] = _food_beside_reading(element, after=False, before=False, listed=_list_was_eaten(parts, i),
+                                            weight_only=False)  # "근육량은 그대로"
+        elif (readings or _METRIC_RE.search(element)) and not _names_beside_readings(element):
+            parts[i] = ""  # "체지방률", or the "정상" after a reading
+    return "".join(parts)
+
+
+def _list_was_eaten(parts: list[str], i: int) -> bool:
+    """"체지방률 18% 두유, 바나나 먹었어": the list that begins in element `i` goes on to its verb."""
+    for j in range(i + 2, len(parts), 2):
+        if parts[j - 1] != ",":
+            return False
+        if _FILLER_RE.search(parts[j].split(_READING)[0]):
+            return True
+        if _READING in parts[j]:
+            return False
+    return False
+
+
 _CLAUSE_END_RE = re.compile(rf"{_VERB_END}|[.!?\n](?!\d)")
 _BEFORE_NOUN_RE = re.compile(r"^(?:먹(?:은|을|기|으려)|마(?:신|실|시려))|[던한]$")  # "먹은 피자", "먹었던 피자"
 _NOT_A_NAME_RE = re.compile(r"(?:더|추가로?|남은|정도|넘게|이상)(?![가-힣])")
@@ -981,6 +1162,7 @@ def _deterministic_diet_parse(user_text: str) -> ParsedDietLog:
     clean = _UNEATEN_RE.sub(", ", text)
     clean = _EXCLUDING_WORD_RE.sub(", ", _LONE_NEGATION_MARK_RE.sub(", ", clean))
     clean = _PER_HEAD_RE.sub(" ", _HALF_WORD_RE.sub(" ", clean))
+    clean = _without_measurements(clean)  # before "118/76 모" could be read as a fraction of a 모
     clean = _COPULA_AFTER_QTY_RE.sub(r"\g<qty> ", _normalize_number_words(clean))
     clean = _strip_context_words(_MEAL_WORD_RE.sub(f" {_MEAL_START} ", clean))
     text_for_food = _FILLER_RE.sub(lambda m: " " if _BEFORE_NOUN_RE.search(m.group()) else _VERB_END, clean)
@@ -1023,7 +1205,7 @@ def _deterministic_diet_parse(user_text: str) -> ParsedDietLog:
         food_name = _drop_chatter(" ".join([*rest, segment[end:]]).strip(" :;.!?~"))
         # leftover tokens with digits are unparsed quantities, not foods
         food_name = " ".join(t for t in food_name.split() if not re.search(r"\d", t))
-        if food_name:
+        if food_name.strip(_NAME_EDGES):  # the "%" of "18 %" is no name either
             macros = _macros_from_table(food_name, None, None)
             items.append(DietParseItem(
                 food_name=food_name,
@@ -1120,6 +1302,7 @@ _MIN_LLM_KCAL = 5.0
 _MIN_LLM_DENSITY = 15.0           # kcal per 100 g: below this only water-like foods
 _MAX_DRINK_DENSITY = 150.0        # kcal per 100 ml for a non-alcoholic drink (shakes ~120)
 _DRINK_UNITS = frozenset({"잔", "캔", "병", "ml", "밀리리터", "l", "리터", "cc"})  # 컵 also measures 닭강정 / 밥
+_MILK_DRINK_RE = re.compile(r"우유|두유|요구르트|식혜|드링크|milk|drink", re.IGNORECASE)  # drinks _DRINK_NAME_RE leaves out
 _ALCOHOL_RE = re.compile(r"소주|위스키|양주|보드카|데킬라|럼$|진$|리큐르|고량주|사케|청주|와인|하이볼|칵테일|whisk|vodka|liquor|wine")
 _CONCENTRATE_RATIO = 10.0
 _PACKAGE_COUNT_UNITS = frozenset({"개", "팩", "봉지", "봉", "통", "갑", "알", "piece"})
@@ -1160,7 +1343,10 @@ def _llm_macros_implausible(item: DietParseItem) -> bool:
         return False
     if kcal < _MIN_LLM_KCAL or (density is not None and density < _MIN_LLM_DENSITY):
         return True
-    return (density is not None and density > _MAX_DRINK_DENSITY and _is_drink_item(item)
+    # a volume does not make a food a drink: oil, dressing and syrup are measured in ml too
+    only_poured = (portion_confidence(name, item.amount, item.unit) == "explicit"
+                   and not _DRINK_NAME_RE.search(name) and not _MILK_DRINK_RE.search(name))
+    return (density is not None and density > _MAX_DRINK_DENSITY and _is_drink_item(item) and not only_poured
             and not _ALCOHOL_RE.search(name))
 
 
@@ -1499,6 +1685,64 @@ def _engine_search(engine, item: DietParseItem):
     return engine.search(item.food_name, item.amount, item.unit)
 
 
+_MACRO_FIELDS = ("protein_g", "carbs_g", "fat_g")
+# The state a raw-ingredient row was measured in ("… 말린것을 삶은 것" -> 삶은), and one written before a food.
+_ROW_STATE_RE = re.compile(r"(생|삶은|구운|찐|데친|볶은|튀긴|말린)\s*것(?=[\s(]|$)")
+_STATE_FIRST_RE = re.compile(r"^(?:(삶은|구운|데친|볶은|튀긴|말린|마른)\s*|([생날군건찐])(\s*))(\S.*)$")
+# Heat and water only: these weights are close. Raw, dried and oil-cooked ones are not interchangeable.
+_STATE_KINDS = {**dict.fromkeys(("삶은", "구운", "군", "찐", "데친"), "cooked"), "날": "생", "건": "말린", "마른": "말린"}
+
+
+def _has_estimate(item: DietParseItem) -> bool:
+    """The model's own macros say something. All 0 is its answer for "no data" (see the prompt), except
+    for a food that really has none."""
+    if any(getattr(item, key) for key in (*_MACRO_FIELDS, "kcal")):
+        return True
+    return _has_nutrition(item) and not _llm_macros_implausible(item)
+
+
+def _in_other_basis(item: DietParseItem, unit: str | None, basis_unit: str | None) -> bool:
+    """The user logged a weight and the row is per 100 ml, or the reverse, however the unit is spelled."""
+    return (bool(basis_unit) and portion_confidence(item.food_name, item.amount, unit) == "explicit"
+            and preferred_basis_unit(unit) != basis_unit)
+
+
+def _in_other_state(food_name: str, matched_name: str) -> bool:
+    """The user named a state (raw, dried, cooked …) and the row was measured in another one."""
+    measured = _ROW_STATE_RE.findall(matched_name)
+    text = re.sub(r"\([^()]*\)", " ", food_name).strip()
+    named = _ROW_STATE_RE.findall(text)
+    first = _STATE_FIRST_RE.match(text)
+    if not measured or not (named or first):
+        return False
+    if named:
+        state = named[-1]
+    else:
+        word, syllable, space, food = first.groups()
+        row, food = _compact_name(matched_name), _compact_name(food)
+        # one syllable may begin the food's own name: 생강, 군소, 건강…
+        if syllable and not space and (len(food) < 2 or food not in row or _compact_name(text) in row):
+            return False
+        state = word or syllable
+    return _STATE_KINDS.get(state, state) != _STATE_KINDS.get(measured[-1], measured[-1])
+
+
+def _estimate_fits_better(item: DietParseItem, db_hit: dict, unit: str | None) -> bool:
+    """The matched row cannot stand for this portion while the model's estimate can. The estimate is then
+    kept whole: a mix of both sources describes neither food."""
+    if not _has_estimate(item):
+        return False
+    if (any(db_hit.get(key) is None for key in _MACRO_FIELDS)
+            and all(getattr(item, key) is not None for key in _MACRO_FIELDS)):
+        return True
+    matched = db_hit.get("matched_name")
+    if not matched:
+        return False
+    # A differently named recipe measured by volume cannot establish the weight of this serving.
+    return _in_other_state(item.food_name, matched) or (
+        _in_other_basis(item, unit, db_hit.get("basis_unit")) and not _same_food_name(matched, item.food_name))
+
+
 def _enrich_macros(parsed: ParsedDietLog) -> ParsedDietLog:
     shown = [item.food_name for item in parsed.items]
     looked_up = [item.model_copy(update={"food_name": _lookup_name(item.food_name)}) for item in parsed.items]
@@ -1525,7 +1769,8 @@ def _enrich_macros_by_name(parsed: ParsedDietLog) -> ParsedDietLog:
         if table_key is not None:
             macros = _macros_from_table(table_key, item.amount, item.unit)
             if macros["protein_g"] is not None:
-                update = {**macros, "source": "db"}
+                # a row without its own kcal must not keep the estimate's: it belongs to other macros
+                update = {"kcal": None, **macros, "source": "db"}
                 if item.amount is None:
                     update.update({"amount": 1.0, "unit": "인분"})
                 enriched.append(item.model_copy(update=update))
@@ -1537,10 +1782,7 @@ def _enrich_macros_by_name(parsed: ParsedDietLog) -> ParsedDietLog:
                 db_hit = _engine_search(engine, item.model_copy(update={"unit": lookup_unit}))
             except Exception:
                 db_hit = None
-        # A differently named recipe measured by volume cannot establish the weight of this serving.
-        if (db_hit and lookup_unit in {"g", "ml"} and db_hit.get("basis_unit")
-                and db_hit["basis_unit"] != lookup_unit and db_hit.get("matched_name")
-                and not _same_food_name(db_hit["matched_name"], item.food_name) and _has_nutrition(item)):
+        if db_hit and _estimate_fits_better(item, db_hit, lookup_unit):
             db_hit = None
         if db_hit is not None:
             update = {
@@ -1563,6 +1805,8 @@ def _enrich_macros_by_name(parsed: ParsedDietLog) -> ParsedDietLog:
         category = category_nutrition(item.food_name, item.amount, lookup_unit) if engine is not None else None
         if category is not None and _category_density_implausible(item, category):
             category = None  # "쏘굿 아몬드 언스위트" -> a 277 kcal/100 g "스위트" dessert median
+        if category is not None and _has_estimate(item) and _in_other_basis(item, lookup_unit, category.get("basis")):
+            category = None  # other dishes per 100 ml say even less about a weight
         if category is not None:
             update = {k: category[k] for k in ("protein_g", "carbs_g", "fat_g", "kcal")}
             update["source"] = "db"
