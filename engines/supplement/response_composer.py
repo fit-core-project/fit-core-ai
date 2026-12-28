@@ -78,10 +78,17 @@ def document_answer(question: str, parsed_query: ParsedSupplementQuery, docs: li
     with_timing = IntentType.TIMING in intents or not (rules or _has_risk_context(parsed_query))
     lines = [line for doc in rules for line in _quoted_lines(doc)]
     too_long: list[str] = []
+    profiles = {
+        id(doc): _profile_lines(doc.page_content or "", question if with_timing else None,
+                                with_uses=IntentType.GOAL_BASED_RECOMMENDATION in intents)
+        for doc in docs if _doc_source(doc) == "ingredient_profile"
+    }
+    several = len(_profile_names(docs)) > 1
+    shared = _shared_sentences(docs, profiles) if several else set()
     for doc in docs:
-        if _doc_source(doc) == "ingredient_profile":
-            lines.extend(_profile_lines(doc.page_content or "", question if with_timing else None,
-                                        with_uses=IntentType.GOAL_BASED_RECOMMENDATION in intents))
+        if id(doc) in profiles:
+            name = _field(doc.page_content or "", "Name")
+            lines.extend(_attributed_lines(profiles[id(doc)], name, several=several, shared=shared))
         elif _doc_source(doc) not in _RULE_FIELDS:
             quoted = _quoted_lines(doc)
             lines.extend(quoted)
@@ -126,10 +133,70 @@ def _profile_lines(text: str, timing_question: str | None, *, with_uses: bool) -
     if timing_question is not None:
         lines.extend(_select_timing_lines(timing_question, _profile_timing(text)))
     lines.extend([*_list_items(text, "Spacing"), *_list_items(text, "Cautions")])
-    name = _field(text, "Name")
-    if lines and name and name not in lines[0]:
-        lines[0] = f"{name}: {lines[0]}"
     return lines
+
+
+# Says nothing about its own document: one of them speaks for every profile that has it.
+_GENERAL_CONSULT_KEY_RE = re.compile(r"복용중인약이있으면(?:의사또는약사|의료진|전문가)[와과]상담하세요")
+
+
+def _profile_names(docs: list[Any]) -> set[str]:
+    names = {_field(doc.page_content or "", "Name") for doc in docs if _doc_source(doc) == "ingredient_profile"}
+    return {name for name in names if name}
+
+
+def _printed_key(sentence: str) -> str:
+    """Equal for two sentences that read the same once the composer has printed them."""
+    return _normalized_sentence_key(_strip_dose_numbers(_soften_recommendation_phrasing(sentence)) or "")
+
+
+def _shared_sentences(docs: list[Any], profiles: dict[int, list[str]]) -> set[str]:
+    """Keys of the profile sentences that another ingredient, a rule or a note words in the same way."""
+    owners: dict[str, set[str]] = {}
+    for doc in docs:
+        name = (_field(doc.page_content or "", "Name") or "") if id(doc) in profiles else ""
+        for line in profiles.get(id(doc)) or _quoted_lines(doc):
+            for sentence in _split_answer_sentences(line):
+                owners.setdefault(_printed_key(sentence), set()).add(name)
+    return {key for key, names in owners.items() if len(names) > 1 and not _GENERAL_CONSULT_KEY_RE.fullmatch(key)}
+
+
+def _attributed_lines(lines: list[str], name: str | None, *, several: bool, shared: set[str]) -> list[str]:
+    """The lines of one profile, so that a reader can tell whose they are.
+
+    Next to another ingredient a line that only mentions the name does not open a new section, and a shared sentence
+    names its ingredient each time: a repeated one is printed once, under whichever ingredient came first. Which
+    sentences are labelled does not depend on the order of the documents, so a proposed order finds them all again.
+    """
+    if not lines or not name:
+        return lines
+    if not several:
+        return lines if name in lines[0] else [f"{name}: {lines[0]}", *lines[1:]]
+    sentences = [sentence for line in lines for sentence in _split_answer_sentences(line)]
+    return [
+        f"{name}: {sentence}" if _printed_key(sentence) in shared or (index == 0 and not sentence.startswith(name))
+        else sentence
+        for index, sentence in enumerate(sentences)
+    ]
+
+
+def _attributed_warning_keys(docs: list[Any]) -> set[str]:
+    """What several profiles warn of: the caution does not name the ingredient, so the answer has to keep it too."""
+    if len(_profile_names(docs)) < 2:
+        return set()
+    keys: set[str] = set()
+    for doc in docs:
+        if _doc_source(doc) != "ingredient_profile":
+            continue
+        text = doc.page_content or ""
+        name = _field(text, "Name") or ""
+        for line in [*_list_items(text, "Spacing"), *_list_items(text, "Cautions")]:
+            for sentence in _split_answer_sentences(_soften_recommendation_phrasing(line)):
+                key = _normalized_sentence_key(sentence)
+                keys.add(_normalized_sentence_key(f"{name}: {sentence}"))
+                if not _GENERAL_CONSULT_KEY_RE.fullmatch(key):
+                    keys.add(key)
+    return keys
 
 
 def compose_supplement_response(
@@ -185,7 +252,7 @@ def compose_supplement_response(
     answer, caution = _dedupe_answer_and_caution(
         answer, caution, parsed_query, risk_query=risk_query,
         keep={_normalized_sentence_key(sentence) for doc in selected_docs for line in _quoted_lines(doc)
-              for sentence in _split_answer_sentences(line)},
+              for sentence in _split_answer_sentences(line)} | _attributed_warning_keys(selected_docs),
     )
     if llm_refused and answer and not any(m in answer for m in _HONEST_LEAD_MARKERS):
         # the LLM judged the documents insufficient (WEB_SEARCH_REQUIRED); the fallback answer is
@@ -1153,7 +1220,8 @@ def _dedupe_answer_and_caution(
     keep: set[str] = frozenset(),
 ) -> tuple[str, str | None]:
     """Keep at most one generic consult sentence across answer + caution and drop caution
-    sentences that merely repeat the answer. What a matched rule or note says (`keep`) is never generic."""
+    sentences that merely repeat the answer. What a matched rule or note says, and what one of several profiles
+    warns of (`keep`), is never generic."""
     answer_sentences = _split_answer_sentences(answer)
     caution_sentences = _split_answer_sentences(caution or "")
     caution_has_consult = any(_is_consult_sentence(sentence) for sentence in caution_sentences)
