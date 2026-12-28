@@ -1,11 +1,23 @@
 from __future__ import annotations
 
+import unicodedata
 from enum import Enum
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from engines.supplement.query_understanding import EntityType
+
+# Hangul fillers and the blank braille cell: Unicode files them as letters / symbols, but they show nothing.
+_BLANK_FILLERS = frozenset("\u115f\u1160\u3164\uffa0\u2800")
+
+
+def _is_blank(value: str) -> bool:
+    """True when a reader would see nothing. str.strip() alone keeps zero-width and filler characters."""
+    return all(
+        ch.isspace() or ch in _BLANK_FILLERS or unicodedata.category(ch) in {"Cc", "Cf"}
+        for ch in value
+    )
 
 
 class InteractionType(str, Enum):
@@ -30,7 +42,7 @@ class _StrictModel(BaseModel):
     @field_validator("id", mode="after", check_fields=False)
     @classmethod
     def _id_must_not_be_blank(cls, value: str) -> str:
-        if not value.strip():
+        if _is_blank(value):
             raise ValueError("id must not be blank")
         return value
 
@@ -54,7 +66,7 @@ class KnowledgeEntityRef(BaseModel):
     @field_validator("canonical", "label", mode="after")
     @classmethod
     def _text_must_not_be_blank(cls, value: str) -> str:
-        if not value.strip():
+        if _is_blank(value):
             raise ValueError("entity fields must not be blank")
         return value
 
@@ -75,7 +87,7 @@ class IngredientProfile(_StrictModel):
     @field_validator("name", "category", mode="after")
     @classmethod
     def _required_text_must_not_be_blank(cls, value: str) -> str:
-        if not value.strip():
+        if _is_blank(value):
             raise ValueError("required text fields must not be blank")
         return value
 
@@ -84,7 +96,7 @@ class IngredientProfile(_StrictModel):
     def _aliases_must_not_be_empty(cls, value: list[str]) -> list[str]:
         if not value:
             raise ValueError("aliases must not be empty")
-        if any(not alias.strip() for alias in value):
+        if any(_is_blank(alias) for alias in value):
             raise ValueError("aliases must not contain blank values")
         return value
 
@@ -119,13 +131,13 @@ class SafetyRule(_StrictModel):
     def _lists_must_not_be_empty(cls, value: list[str]) -> list[str]:
         if not value:
             raise ValueError("rule lists must not be empty")
-        if any(not item.strip() for item in value):
+        if any(_is_blank(item) for item in value):
             raise ValueError("rule lists must not contain blank values")
         return value
 
     @field_validator("risk", "recommendation", mode="after")
     @classmethod
     def _required_rule_text_must_not_be_blank(cls, value: str) -> str:
-        if not value.strip():
+        if _is_blank(value):
             raise ValueError("required rule text must not be blank")
         return value
