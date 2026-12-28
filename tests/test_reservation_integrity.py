@@ -157,7 +157,9 @@ def test_lost_commit_acknowledgement_never_dispatches_twice(ledger, durable):
 
 @pytest.mark.parametrize("changes", [
     {"reserved_micro": 8473}, {"reserved_micro": None}, {"input_price_micro": None}, {"output_price_micro": 0},
-    {"max_output": MAX_OUTPUT + 1}, {"max_input": MAX_INPUT - 1}, {"model": "gpt-5.4"}, {"model": MODEL + "-2026-03-17"},
+    # Lower caps still fit within the reservation. Only the exact-cap checks can reject them.
+    {"max_output": MAX_OUTPUT - 1}, {"max_input": MAX_INPUT - 1}, {"max_output": MAX_OUTPUT + 1},
+    {"model": "gpt-5.4"}, {"model": MODEL + "-2026-03-17"},
     {"status": None}, {"status": "RELEASED"}, {"pool": None}, {"cycle_id": "lost"}, {"age": 61}, {"age": -30},
 ], ids=str)
 def test_unverified_hold_is_refused_and_stays_charged(ledger, changes):

@@ -106,11 +106,17 @@ class OpenAIChat(Runnable):
 
         from engines.ai_budget import begin_call
         reservation = begin_call(body, self.feature)
-        response = httpx.post(
-            "https://api.openai.com/v1/chat/completions", json=body,
-            headers={"Authorization": f"Bearer {key}"},
-            timeout=httpx.Timeout(self.settings.timeout, connect=min(4, self.settings.timeout)),
-        )
+        response = None
+        try:
+            response = httpx.post(
+                "https://api.openai.com/v1/chat/completions", json=body,
+                headers={"Authorization": f"Bearer {key}"},
+                timeout=httpx.Timeout(self.settings.timeout, connect=min(4, self.settings.timeout)),
+            )
+        except (httpx.LocalProtocolError, UnicodeEncodeError):
+            pass  # These quote the whole Authorization value when the key is malformed.
+        if response is None:  # Raised outside the handler so no __context__ carries the key.
+            raise RuntimeError("OpenAI unavailable")
         response.raise_for_status()
         try:
             result = response.json()
