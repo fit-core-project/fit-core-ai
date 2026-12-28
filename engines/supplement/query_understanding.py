@@ -139,6 +139,30 @@ _LONG_TERM_NEEDLES = ("장기복용", "장기 복용", "오래 먹", "계속 먹
 _GOAL_NEEDLES = ("추천", "뭐 먹", "무엇을 먹", "좋은 거", "먹을 만한", "도움")
 _SYMPTOM_AFTER_INTAKE_NEEDLES = ("먹고 속", "복용 후", "섭취 후", "먹었는데", "먹고 나서", "먹으면 속")
 
+# The needles above in the other spacings and endings users write. These only add to the needles, and each one is
+# bounded so that a longer word is not taken for a cue: "취침약", "운동전문가", "운동후기", "헤모글로빈 속", "몇시간".
+_LEAD_TIME = r"(?:(?:\d+|한|두|세)\s*(?:시간|분)\s*)?"
+_BEFORE_AFTER_END = r"(?=[^가-힣]|$|[에이가은는도과와나랑]|엔|으로|부터|마다|먹|복용|섭취)"
+_TIMING_VARIANT_RE = re.compile(
+    rf"(?:(?<!갑)자기|잠들기|취침|수면)\s*{_LEAD_TIME}직?전{_BEFORE_AFTER_END}"
+    rf"|운동\s*{_LEAD_TIME}(?:전후|직?[전후]){_BEFORE_AFTER_END}"
+    rf"|(?<![가-힣])식\s+[전후]{_BEFORE_AFTER_END}"
+    r"|(?<![가-힣])빈\s*속"
+    r"|(?:(?<![가-힣])|(?<=[침심녁]))밥\s*먹(?:고|기\s*전|은\s*[뒤후])"
+    r"|(?:먹는|복용)시간|몇시(?!간)"
+)
+_SIDE_EFFECT_VARIANT_RE = re.compile(
+    # "빈 속 안 좋나요" is about timing, "흡수 속도 안 좋나요" about speed
+    r"(?<![가-힣])(?<!빈\s)속이?\s*(?:안\s*(?:좋|편)|쓰[리려린림립릴렸라])"
+    r"|메스껍|어지[럽럼]|가렵"  # before a consonant ending: "메스껍습니다", next to "메스꺼워요" above
+    r"|(?<![가-힣])배가?\s*아[프파픈픕팠플]"
+    # 붓다 before a vowel: "부었어요". Pouring is spelled the same, so the swollen part has to be the subject.
+    r"|(?:얼굴|눈|입술|혀|목|손|발|다리|몸)[이가]\s*(?:퉁퉁\s*)?부(?:었|어|은|으)"
+)
+_AFTER_INTAKE_VARIANT_RE = re.compile(r"(?:복용|섭취)후(?!기)|먹고나서|먹고속|먹으면속")
+# "한 번에 먹나요", not an amount: "한 번에 몇 알", "한 번에 두 알씩"
+_AT_ONCE_VARIANT_RE = re.compile(r"한\s+번에(?!\s*(?:몇|얼마|\d|[한두세네]\s))")
+
 
 def parse_supplement_query(raw_query: str | None) -> ParsedSupplementQuery:
     query = (raw_query or "").strip()
@@ -203,6 +227,12 @@ def _extract_entities(query: str) -> list[ParsedEntity]:
         m = _GENERIC_DRUG_RE.search(query)
         if m:
             found.append(ParsedEntity(type=EntityType.DRUG_OR_DRUG_CLASS, canonical="medication", text=m.group(0).strip()))
+    # "갑상선 약" is 갑상선약: as an unlisted medicine it would miss the rule written about it
+    for entry, spaced in _SPACED_DRUGS:
+        m = spaced.search(query)
+        if m and not any(e.type == entry.entity_type and e.canonical == entry.canonical for e in found):
+            found = [e for e in found if not (e.canonical == "medication" and e.text.endswith(m.group(0)))]
+            found.append(ParsedEntity(type=entry.entity_type, canonical=entry.canonical, text=m.group(0)))
     # "비타민D 먹다가 칼슘 수치 높대요": a lab value, not a second supplement being taken
     lab_only = [e for e in found if re.search(re.escape(e.text) + r"\s*수치", query)
                 and query.count(e.text) == len(re.findall(re.escape(e.text) + r"\s*수치", query))]
@@ -213,9 +243,16 @@ def _extract_entities(query: str) -> list[ParsedEntity]:
     return found
 
 
+_DRUG_NAME_END = r"(?=\s|을|를|이|가|은|는|도|만|이랑|랑|하고|과|와|,|$|먹|복용|처방|드시|넣)"
 _GENERIC_DRUG_RE = re.compile(
-    r"[가-힣A-Za-z]{1,10}\s?(?:약|안약|약물|호르몬제|억제제|치료제|진통제|소염제)(?=\s|을|를|이|가|은|는|도|만|이랑|랑|하고|과|와|,|$|먹|복용|처방|드시|넣)"
+    rf"[가-힣A-Za-z]{{1,10}}\s?(?:약|안약|약물|호르몬제|억제제|치료제|진통제|소염제){_DRUG_NAME_END}"
     r"|스타틴|아토르바스타틴|로수바스타틴|이소트레티노인|메트포르민|처방\s?받"
+)
+# The listed names that end in 약, with a space before it. Not "혈압 약간 높은데" or "혈압 약 130" (about 130).
+_SPACED_DRUGS = tuple(
+    (entry, re.compile(rf"{re.escape(alias[:-1])}\s+약{_DRUG_NAME_END}(?!\s*\d)"))
+    for entry in ALIAS_REGISTRY if entry.entity_type == EntityType.DRUG_OR_DRUG_CLASS
+    for alias in entry.aliases if alias.endswith("약") and " " not in alias
 )
 _UNKNOWN_PRODUCT_RE = re.compile(r"콘드로이친|홍국|글루코사민|홍삼|세인트존스워트|은행잎|쏘팔메토|프로폴리스|빌베리|여주|추출물|즙")
 # "마그네슘 밤?", "글루타민 타이밍?": a one-line timing question
@@ -304,19 +341,19 @@ def _infer_intents(query: str, entities: list[ParsedEntity]) -> list[IntentType]
     ):
         intents.append(IntentType.MEDICATION_SAFETY)
 
-    if supplement_entities and (any(needle in query for needle in _TIMING_NEEDLES) or _SHORT_TIMING_RE.search(query)):
+    if supplement_entities and (any(needle in query for needle in _TIMING_NEEDLES) or _SHORT_TIMING_RE.search(query)
+                                or _TIMING_VARIANT_RE.search(query)):
         intents.append(IntentType.TIMING)
 
-    if any(needle in query for needle in _SYMPTOM_AFTER_INTAKE_NEEDLES) and (
-        any(needle in query for needle in _SIDE_EFFECT_NEEDLES)
+    has_symptom = any(needle in query.lower() for needle in _SIDE_EFFECT_NEEDLES) or bool(_SIDE_EFFECT_VARIANT_RE.search(query))
+    if (any(needle in query for needle in _SYMPTOM_AFTER_INTAKE_NEEDLES) and (
+        has_symptom
         or supplement_entities
         or any(e.canonical == "digestive symptom" for e in risk_entities)
-    ):
+    )) or (has_symptom and _AFTER_INTAKE_VARIANT_RE.search(query)):
         intents.append(IntentType.SYMPTOM_AFTER_INTAKE)
-        if supplement_entities and any(needle in query for needle in _SIDE_EFFECT_NEEDLES):
-            intents.append(IntentType.SIDE_EFFECT)
 
-    if any(needle in query.lower() for needle in _SIDE_EFFECT_NEEDLES):
+    if has_symptom:
         intents.append(IntentType.SIDE_EFFECT)
 
     if any(needle in query for needle in _LONG_TERM_NEEDLES) or "long-term use" in canonical_set:
@@ -335,7 +372,8 @@ def _infer_intents(query: str, entities: list[ParsedEntity]) -> list[IntentType]
     if supplement_entities and food_entities:
         intents.append(IntentType.FOOD_COMPOUND_INTERACTION)
 
-    if len(supplement_entities) >= 2 and any(needle in query for needle in _INTERACTION_NEEDLES):
+    if len(supplement_entities) >= 2 and (any(needle in query for needle in _INTERACTION_NEEDLES)
+                                          or _AT_ONCE_VARIANT_RE.search(query)):
         intents.append(IntentType.SUPPLEMENT_INTERACTION)
 
     if supplement_entities and condition_entities:
