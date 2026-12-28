@@ -187,10 +187,43 @@ def test_equal_calories_made_of_other_macros_are_another_recipe(make_engine, nam
     ({"kcal": 100, "protein": 5, "carb": 16, "fat": 1.8}, {"kcal": 135, "protein": 6.8, "carb": 21.6, "fat": 2.4}),
     # hardly any energy: its composition means nothing
     ({"kcal": 3, "protein": 0.1, "carb": 0.6, "fat": 0}, {"kcal": 8, "protein": 1.5, "carb": 0.5, "fat": 0}),
+    ({"kcal": 2, "protein": 0, "carb": 2, "fat": 0}, {"kcal": 6, "protein": 0, "carb": 2.2, "fat": 0}),
 ])
 def test_one_recipe_measured_twice_still_matches(make_engine, one, other):
     hit = make_engine([_row("두부조림", **one), _row("두부조림", **other)]).search("두부조림", 100, "g")
     assert hit["protein_g"] in (one["protein"], other["protein"])
+
+
+@pytest.mark.parametrize("recipes", [
+    # the lean recipe is also the wetter one: at equal energy 28 % of it comes from another macro
+    [(100, 9.5, 7.8, 3.4), (160, 4, 18, 8)],
+    # each row is near the median of every macro, yet no two rows agree
+    [(150, 7, 12.5, 7.8), (150, 18, 7, 5.5), (150, 12.5, 18, 3.2)],
+    # a light soup: 10 g or 3 g of protein in one bowl
+    [(25, 3.4, 1, 0.8), (25, 1, 3.4, 0.8)],
+    # a row that does not state its protein cannot decide between 20 g and 9 g
+    [(150, 20, 8, 4.2), (150, 9, 13.5, 6.6), (150, "", 10, "")],
+])
+def test_no_recipe_is_chosen_when_the_measured_rows_disagree(make_engine, recipes):
+    rows = [_row("두부조림", kcal=kcal, protein=protein, carb=carb, fat=fat) for kcal, protein, carb, fat in recipes]
+    assert make_engine(rows).search("두부조림", 100, "g") is None
+
+
+def test_rows_that_state_different_macros_do_not_contradict_each_other(make_engine):
+    blank = {"kcal": "", "protein": "", "carb": "", "fat": ""}
+    engine = make_engine([_row("두부조림", **{**blank, "protein": 5}), _row("두부조림", **{**blank, "carb": 10}),
+                          _row("두부조림", kcal=80, protein=5, carb=10, fat=2.2)])
+    assert _macros(engine.search("두부조림", 100, "g")) == (80.0, 5.0, 10.0, 2.2)
+
+
+def test_outlier_is_not_replaced_by_one_of_two_conflicting_duplicates(make_engine):
+    engine = make_engine([
+        _row("샐러드", kcal=15, protein=1, carb=2, fat=0.2),
+        _row("샐러드 콥", "샐러드", kcal=130, protein=8, carb=6, fat=8),
+        _row("샐러드 콥", "샐러드", kcal=130, protein=2, carb=26, fat=2),
+        _row("샐러드 리코타", "샐러드", kcal=141, protein=6, carb=8, fat=9),
+    ])
+    assert engine.search("샐러드", 100, "g") is None
 
 
 # ---------- the same rule with a vector index ----------

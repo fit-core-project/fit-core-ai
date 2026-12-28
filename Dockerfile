@@ -2,12 +2,12 @@
 # fit-core-ai  —  Python AI Server (slim / OpenAI + curated supplement KB)
 # =============================================================
 # Runtime environment variables (values must be set externally):
-#   DATABASE_URL            — SQLAlchemy connection string (MySQL/Postgres)
+#   DATABASE_URL            — SQLAlchemy connection string (only the PyMySQL driver is installed)
 #   OPENAI_API_KEY          — inject externally, never during build
 #   LLM_PROVIDER=openai     — LLM backend selector
 #   APP_ENV=production      — disables /api/dev/logs endpoint
 #   AI_CORS_ALLOWED_ORIGINS — comma-separated allowed origins (default: localhost:3000,3001)
-#   WHISPER_PRELOAD         — set to "true" to preload Whisper at boot (default: false)
+#   WHISPER_PRELOAD         — keep false: faster-whisper is not installed, "true" aborts startup
 # =============================================================
 
 FROM python:3.11-slim
@@ -41,6 +41,8 @@ COPY --chown=appuser:appgroup . .
 
 USER appuser
 RUN python -m engines.food.catalog
+# Without the supplement documents the server can still start and report ai=up, so stop the build here.
+RUN python -m engines.supplement.kb_documents
 
 EXPOSE 8000
 

@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Optional, Union
 
 logger = logging.getLogger(__name__)
 
+DOCUMENTS_DIR = Path(__file__).resolve().parents[2] / "data" / "documents"
 CURATED_KB_FILES = {
     "ingredient_profile": "supplement_ingredient_profiles.json",
     "interaction_rule": "supplement_interaction_rules.json",
@@ -215,3 +216,33 @@ def merge_curated_kb_documents(index_docs: List[Any], documents_dir: Path, docum
         len(curated), len(index_docs) - len(kept),
     )
     return [*kept, *curated]
+
+
+def verify_curated_kb(documents_dir: Path = DOCUMENTS_DIR) -> Dict[str, int]:
+    """Return the record count per source, or raise unless every required file loads completely.
+
+    The loader skips missing files and records without an id, so a release needs this stricter check.
+    """
+    expected: Dict[str, int] = {}
+    for source, filename in CURATED_KB_FILES.items():
+        try:
+            records = json.loads((Path(documents_dir) / filename).read_text(encoding="utf-8"))
+        except ValueError as exc:
+            raise ValueError(f"{filename} is not valid UTF-8 JSON") from exc
+        if isinstance(records, dict):  # The loader also accepts a list wrapped in an object.
+            records = next((v for v in records.values() if isinstance(v, list)), [])
+        if not isinstance(records, list) or not records:
+            raise ValueError(f"{filename} has no records")
+        expected[source] = len(records)
+
+    loaded = load_curated_kb_records(documents_dir)
+    for source, count in expected.items():
+        # The schema lets a record omit its type. Any other type means the file holds the wrong records.
+        usable = sum(1 for _text, meta, origin in loaded if origin == source and meta["type"] in (None, source))
+        if usable != count:
+            raise ValueError(f"{CURATED_KB_FILES[source]}: only {usable} of {count} records are usable")
+    return expected
+
+
+if __name__ == "__main__":
+    print(f"Verified curated supplement records: {verify_curated_kb()}")

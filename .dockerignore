@@ -1,12 +1,14 @@
-# Secrets — NEVER include
-.env
-*.env
-.env.*
+# Patterns match from the context root only. **/ covers the root and every subdirectory.
+
+# Secrets — NEVER include (load_dotenv also reads a .env next to the calling module)
+**/.env
+**/*.env
+**/.env.*
 
 # Python cache
-__pycache__/
-*.pyc
-*.pyo
+**/__pycache__/
+**/*.pyc
+**/*.pyo
 *.pyd
 .Python
 
@@ -36,9 +38,7 @@ torch_cache/
 Thumbs.db
 
 # Logs
-*.log
-*.out.log
-*.err.log
+**/*.log
 
 # Tests / docs (not needed at runtime)
 tests/

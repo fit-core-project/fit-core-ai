@@ -331,6 +331,7 @@ _NEAR_ZERO_KCAL = 10.0  # per 100: black coffee at 3 and at 8 kcal is the same d
 # Part of the energy that may come from another macro in one recipe: 15 g of protein instead of 3 g in
 # a 150 kcal dish moves a third of it.
 _RECIPE_MAX_MACRO_SHIFT = 0.15
+_SMALL_MACRO_KCAL = 5.0  # per 100: about 1 g of protein or carbs, normal variation in a light soup
 
 
 def _name_key(value: str | None) -> str:
@@ -359,7 +360,7 @@ def _energy_profile(meta: dict) -> list[float | None]:
 
 
 def _profile_gap(a: list[float | None], b: list[float | None]) -> float:
-    return max(abs(x - y) for x, y in zip(a, b) if x is not None and y is not None)
+    return max((abs(x - y) for x, y in zip(a, b) if x is not None and y is not None), default=0.0)
 
 
 def _rows_for_unit(records: list[FoodCanonicalRecord], unit) -> list[FoodCanonicalRecord]:
@@ -390,32 +391,40 @@ def _conflicting_recipes(rows: list[FoodCanonicalRecord]) -> bool:
     return False
 
 
-def _same_recipe(profile: list[float | None], center: list[float | None]) -> bool:
-    """Similar energy, made of the same macros. The macros are compared at equal energy: a dish with
+def _same_macros(a: list[float | None], b: list[float | None]) -> bool:
+    """Whether two rows get their energy from the same macros, compared at equal energy: a dish with
     more water is still that dish, one with its protein swapped for carbs is not."""
-    energy = center[0] or 0.0
-    if _profile_gap(profile, center) > max(_NEAR_ZERO_KCAL, energy * _MEDIAN_MAX_DEVIATION):
-        return False
-    scale = energy / profile[0] if energy and profile[0] else 1.0
-    parts = [None if part is None else part * scale for part in profile[1:]]
-    return _profile_gap(parts, center[1:]) <= max(_NEAR_ZERO_KCAL, energy * _RECIPE_MAX_MACRO_SHIFT)
+    energy = max(a[0] or 0.0, b[0] or 0.0)
+    if energy <= _NEAR_ZERO_KCAL:
+        return True
+    a_parts, b_parts = ([None if part is None else part * energy / (p[0] or energy) for part in p[1:]] for p in (a, b))
+    return _profile_gap(a_parts, b_parts) <= max(_SMALL_MACRO_KCAL, energy * _RECIPE_MAX_MACRO_SHIFT)
 
 
 def _agreeing_rows(records: list[FoodCanonicalRecord]) -> list[tuple[list[float | None], FoodCanonicalRecord]]:
-    """The rows (with their profiles) close to the median energy and the median energy from each macro.
-    Empty unless they are most of the rows (국수 생것 / 국수 삶은것, or a lean and a starchy recipe of
-    equal kcal): the name does not say which was eaten."""
+    """The rows (with their profiles) that more rows confirm than contradict; none when the name does
+    not say which recipe was eaten (국수 생것 / 국수 삶은것, a lean and a starchy one of equal kcal).
+
+    A row contradicts when it is far from the medians or made of other macros. The medians alone
+    would not do: taken per macro, they can describe a mix of two recipes that no row has. A row
+    that is silent on a macro the other one states neither confirms nor contradicts it."""
     profiles = [_energy_profile(r.metadata) for r in records]
     columns = [sorted(v for v in column if v is not None) for column in zip(*profiles)]
     center = [column[len(column) // 2] if column else None for column in columns]
-    agreeing = [(p, r) for p, r in zip(profiles, records) if _same_recipe(p, center)]
-    return agreeing if len(agreeing) * 2 > len(records) else []
+    tolerance = max(_NEAR_ZERO_KCAL, (center[0] or 0.0) * _MEDIAN_MAX_DEVIATION)
+    near = [(p, r) for p, r in zip(profiles, records) if _profile_gap(p, center) <= tolerance]
+
+    def confirmed(profile):
+        same = [other for other, _ in near if _same_macros(profile, other)]
+        confirming = [other for other in same if all(o is not None for p, o in zip(profile, other) if p is not None)]
+        return len(confirming) > len(records) - len(same)
+    return [(p, r) for p, r in near if confirmed(p)]
 
 
 def _consensus_row(records: list[FoodCanonicalRecord]) -> FoodCanonicalRecord | None:
     """One measured row for several that share a name: the raw row, else the one closest to the
-    others. None when they conflict. A row with a blank macro has a vote but is never the answer: the
-    caller would log the blank over its own estimate."""
+    others. None when they conflict. A row with a blank macro can contradict the others but is never
+    the answer: the caller would log the blank over its own estimate."""
     agreeing = _agreeing_rows(records)
     complete = [(p, r) for p, r in agreeing if _has_all_macros(r)]
     if not complete:
@@ -781,8 +790,8 @@ class FoodSearchEngine:
         return None
 
     def _settle_duplicates(self, meta: dict) -> Optional[dict]:
-        """A vector hit, unless other CSV rows of its name and basis contradict it: then the row most of
-        them share, or None. The index order says nothing about which of them was eaten."""
+        """The row itself, unless other CSV rows of its name and basis contradict it: then the row most of
+        them share, or None. The order they were found in does not say which was eaten."""
         lookup = self._csv_lookup()
         rows = lookup.exact.get(_name_key(meta.get("name")), []) if lookup is not None else []
         rows = [r for r in rows if r.metadata.get("basis_unit") == (meta.get("basis_unit") or "g")]
@@ -873,6 +882,10 @@ class FoodSearchEngine:
         if key == _name_key(meta.get("rep_name")) or not (whole_name or key == _name_key(meta.get("name"))):
             meta = _median_density_row(meta_top, normalized_query) or meta_top
         meta = self._cooked_sibling(meta, food_name) or meta
+        if meta is not meta_top:
+            meta = self._settle_duplicates(meta)  # the replacement may have conflicting duplicates too
+            if meta is None:
+                return None
         protein = meta.get("protein_g")
         carbs = meta.get("carb_g")   # CSV 컬럼명은 carb_g (출력은 carbs_g)
         fat = meta.get("fat_g")
