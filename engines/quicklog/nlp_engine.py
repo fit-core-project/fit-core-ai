@@ -254,6 +254,17 @@ _SETS = re.compile(r"(?<!\d)(\d{1,3})\s*(?:세트|셋트|sets?\b)", re.I)
 _SET_REP = re.compile(r"(?<![\d.])(\d{1,3})\s*[x×*]\s*(\d{1,4})(?!\d)", re.I)
 _QUANTITY = re.compile("|".join(p.pattern for p in (_SET_REP, _LOAD, _REPS, _SETS)), re.I)
 
+_COUNTED = r"\d ?(?:세트|셋트|회|번|kg|키로|킬로)"
+# Common lift endings, used to tell "하려던 걸 벤치 60kg" from "하려던 걸 무릎 때문에 60kg".
+# A sentence that moves on to an unlisted lift is left unsplit, which may keep the earlier lift.
+_LIFT = (r"(?:프레스|벤치|스쿼트|데드리프트|데드|런지|풀업|친업|턱걸이|푸[시쉬]업|팔굽혀펴기|딥스|로우|컬|레이즈|레터럴"
+         r"|플라이|익스텐션|풀다운|풀오버|플랭크|버피|크런치|싯업|윗몸일으키기|스내치|클린|저크|스윙|[쓰스]러스트|킥백|슈러그"
+         r"|크로스오버|스텝업|브[릿리]지|rdl|ohp)")
+# Another lift directly before a number, with nothing in between saying the earlier one was finished.
+_TO_LIFT = (rf"(?:(?!완료|성공|달성|끝[냈내났]|마[쳤치]|했|하고|다가?\s)[^\d,.\n])*"
+            rf"{_LIFT}(?: ?머신)?(?:으?로|[은는을를만도])? ?\d")
+_WAS_NOT = r"아니(?:다|에요|예요|었(?:고|다|어요?|는데|지만|습니다))"
+
 _SENTENCE_SPLIT = re.compile(r"[.!?](?=\s|$)|\n")
 # Connectives stay on the left clause so that "안 하고" keeps its negation.
 _WORKOUT_SPLIT = re.compile(
@@ -261,10 +272,9 @@ _WORKOUT_SPLIT = re.compile(
     r"|(?:(?<=[하했않빼쉬말뛰니이었았였렀뤘갔먹치내나루]고)|(?<=[는인은든던]데)"
     r"|(?<=고요|데요|지만|으나|다가|려다|대신|했다|했어|했음|못함|안함)"
     r"|(?<=대신에|말고도|아니라|못해서|안해서|않아서|했어요|못 함|안 함)|(?<=못 해서|안 해서|했습니다)"
-    r"|(?<=운동 없이|연습 없이)|(?<=[^가-힣]할 수 없어서)|(?<=[^가-힣]할 수 없고))\s+(?!싶|있)"
-    # "스쿼트 하려던 걸 벤치 60kg" moves on to another lift; "하려던 걸 힘들어서 3세트만" does not.
-    r"|(?:(?<=려던 걸|려던 거)|(?<=려던 것을))\s+(?!완료|성공|달성|끝|마[쳤치]|(?:다|모두|전부|그대로|계획대로) )"
-    r"(?!(?:[^\d,.\n]*(?:[서게히]|결국|그냥|겨우) )?\d)(?=[^\d,.\n]+\d)"
+    r"|(?<=운동 없이|연습 없이))\s+(?!싶|있)"
+    rf"|(?:(?<=[^가-힣]할 수 없어서)|(?<=[^가-힣]할 수 없고))\s+(?=\d|{_TO_LIFT})"
+    rf"|(?:(?<=려던걸|려던거)|(?<=려던 걸|려던 거)|(?<=려던 것을))\s+(?={_TO_LIFT})"
     r"|(?:(?<=취소|생략|스킵|보류|포기)|(?<=패스)(?<!체스트패스)(?<!체스트 패스))\s+(?!없이|로프|안 |못 )"
     r"|\s+(?=다음\s?(?:엔|에는|번엔|번에는) (?:\d|\S*(?:증량|무게|올려)))", re.I)
 # A pause between sets is not a skipped workout.
@@ -278,43 +288,45 @@ _REVISED = re.compile(
     r"\d+(?:\.\d+)?\s*(kg|키로|킬로|회|번|세트|셋트)(?:이|가)?\s*,?\s*"
     r"(?:중(?:에서?)?|아니(?:고|라|야|다|었(?:고|는데|지만))?|아닌"
     r"|아니었어[,.]?(?=\s*(?:(?:사실은?|실제로는?)\s+)?\d\S*(?:였|이었|만|밖|로|\s*(?:했|$)))"
+    r"|[은는을를]?\s*할 수 없(?:어서|었(?:고|는데|지만))"
     r"|말고|하려(?:고|다가?|던)(?:\s*(?:걸|것|했는데|했지만|했으나))?),?\s*(?:(?:사실은?|실제로는?)\s+)?"
     r"(?=\d+(?:\.\d+)?\s*\1)", re.I)
 _SWAPPED = re.compile(
     r"(세트|셋트|회|번|kg|키로)\s*,?\s*아니,?\s+(?!근데|진짜|너무|왜|그)(?=[^\d,.\n]+\d)", re.I)
-_COUNTED = r"\d ?(?:세트|셋트|회|번|kg|키로|킬로)"
-# A quantity or a single opening word names the lift; "푸시업 장난이 아니었어" is only a remark.
-_SUBJECT = rf"{_COUNTED}|(?:^|(?<=[,.])) ?(?:(?:오늘은?|어제는?) )?[^\s\d,.]+?"
-_CORRECTED = re.compile(
-    rf"((?:{_SUBJECT})[이가]?)\s*,?\s*(?:아닌|아니다|아니었(?:고|어|는데|지만)),?\s+"
-    r"(?!근데|진짜|너무|왜|그)(?=[^\d,.\n]+\d)", re.I | re.M)
+# "벤치가 아닌 스쿼트 80kg", "벤치 3세트 아니다 스쿼트 80kg"
+_CORRECTED = re.compile(rf"({_COUNTED}|{_LIFT})[이가]?\s*,?\s*(?:아닌|{_WAS_NOT}),?\s+(?={_TO_LIFT})", re.I)
 # "스쿼트 5세트를 벤치 60kg 3세트로 바꿨어" names two lifts; "무게 80kg으로" only adjusts one.
 _TRADED = re.compile(
-    rf"({_SUBJECT})[을를] (?!(?:\S*[로게히서에]|무게\S?|중량\S?|총|각|매|다시|살짝|조금|좀|더|오늘\S?|결국|그냥) )"
-    r"(?=[^\d,.\n]+\d(?:[^,.\n]|\.\d)*?로\s*(?:바꿨|바꿈|바꿔서|(?:대체|변경|교체)[했함]))", re.I | re.M)
+    rf"({_COUNTED}|{_LIFT})[을를]\s+(?={_TO_LIFT}(?:[^,.\n]|\.\d){{0,40}}?로\s*"
+    r"(?:바꿨|바꾸었|바꿈|바꿔서|(?:대체|변경|교체)(?:[했함]|하였)))", re.I)
 _CANNOT = re.compile(r"(?<![가-힣])할\s?수[가는도]?\s?없")
+# A denial counts only when attached to a lift or its count: "3세트 많이 할 수 없었어" was still done.
+# Each group starts where the denial does, so the text before it still names the lift.
+_UNDONE = re.compile(
+    rf"(?:{_COUNTED}|^\S+?|^\D*{_LIFT})([이가]?\s*(?:{_WAS_NOT}|아님)[\Wㄱ-ㅣ]*$)"
+    rf"|(?:{_COUNTED}(?:[은는을를도]|[은는] \D*서)? ?|^\D*)"
+    r"(?<!게 |로 |잘 |히 |더 |상 )(?<!많이 |오래 |깊이 |게는 |로는 |더는 |상은 |밖에 )"
+    r"((?<![가-힣])할 수 없(?:었\S{0,3}|어서|어요?|다|음|고|습니다)[\Wㄱ-ㅣ]*$)"
+    rf"|(?:{_COUNTED}|^\S+|^\D*{_LIFT})(?<![다자라냐])[은는]\s*(생각만\s*(?:했|하고))", re.I)
 _NOT_REFUSAL = re.compile(
     r"(?:쉬|멈추|포기하|무리하|과하|심하|피곤하|빼먹|거르|미루|건너뛰|스킵하|생략하|취소하)지도?\s*(?:않|못)\S*"
     r"|(?<!동)안\s*쉬\S*|쉼\s*없이|쉬었(?:으니|더니)\S*|장난\s*아니\S*|뿐만?\s*아니라|말고도|못\s*해도(?=\s*\d)"
     r"|(?:계획|예정|목표)(?:한|된|했던)?\s*대로|(?:포기|스킵|취소|생략)\s*없이"
     r"|(?:워밍업|웜업)\s*(?:세트\s*)?[은는]?\s*(?:제외|빼고|생략|스킵)\S*"
     r"|(?<![가-힣])(?:빈\s?)?(?:봉|바|바벨)\s*(?:무게\s*)?[은는을를]?\s*(?:제외|빼고)\S*|밖에\s*(?:안|못)\s*\S*"
-    r"|(?:밖에|(?:더 ?)?이상[은의]?|더는?)\s*할 수 없(?!을)\S*"
     # "어제 못한 스쿼트 5세트 완료" made up for an earlier refusal.
     r"|(?:어제|그제|지난\S*|저번\S*)\s*(?:(?:안|못)\s*(?:한|했던)|미(?:룬|뤘던)|건너뛴|빼먹은)(?=\s.*(?:완료|성공|했))")
 _REFUSED = re.compile(
-    r"대신|말고|아니[고라]|빼고|빼먹|[은는]\s*뺐|제외|건너[뛰뛴뜀]|걸렀|거르|쉬었|쉬기로|쉼(?![가-힣])|(?:^\D*|[은는]\s*)쉬고"
+    r"대신|말고|[이가]?\s*아니[고라]|빼고|빼먹|[은는]\s*뺐|제외|건너[뛰뛴뜀]|걸렀|거르|쉬었|쉬기로|쉼(?![가-힣])|(?:^\D*|[은는]\s*)쉬고"
     r"|생략|취소|미실시|미완료|(?<![가-힣])미[룸루룬뤘뤄]|스킵(?!\s*로프)|(?<!체스트)(?<!체스트 )패스(?!트)|보류|포기"
     r"|(?<![동편불미제보집])안\s*[했함한하해]|(?<!잘)못\s*[했함한하해]"
     r"|(?:하|가|뛰|되|채우|마치|끝내)지[는도를]?\s*(?:않|못)(?!게|도록)|세트\S?\s*남[음았]"
     r"|(?:운동|연습)\s*없이|예시|예를\s*들|했으면|했어야|잘못\s*(?:적|입력|썼|기록)"
-    rf"|(?:{_COUNTED}[이가]?|^\S+[이가])\s*(?:아니(?:었\S{{1,3}}|다|에요|예요)|아님)[\Wㄱ-ㅣ]*$"
-    r"|(?<![가-힣])(?<!게 )(?<!로 )(?<!잘 )할 수 없(?:었\S{0,3}|어서|어요?|다|음|고|습니다)[\Wㄱ-ㅣ]*$"
     r"|(?<![a-z])skip(?:p?ed)?(?![a-z]| ?rope)|\bcancell?ed\b|\b(?:did|could|do)(?:\s*not|n['’]?t)\b", re.I)
 _PLANNED = re.compile(
     r"내일|모레|다음\s*주(?:에|부터)|예정|계획|추천\s*(?:받|했|해|할|목록)|제안\s*(?:받|했|해)|목표(?:\s*:|[는였임]|이[었다]|$)|하려|하겠|기로\s*[했함하한]"
     r"|고\s*싶(?!어서|어 )|할\s*(?:거|것|건|걸|까|지|게|래|듯|생각)|해야|쉬는\s*날|휴식일"
-    r"|(?<=\s)\S{1,2}려던 (?:걸|거|것을)$|(?<=[은는])\s*생각만\s*(?:했|하고)"
+    r"|(?<=\s)\S{1,2}려던 ?(?:걸|거|것을)$"
     r"|다음\s?(?:엔|에는|번엔|번에는) \d|\b(?:tomorrow|planned|will|going\s+to|rest\s+day)\b", re.I)
 _FUTURE = re.compile(r"내일|모레|다음\s*주(?:에|부터)|tomorrow|(?:계획|목표|예정)\s*:", re.I)
 _TODAY = re.compile(r"오늘|어제|today|yesterday", re.I)
@@ -415,7 +427,8 @@ def _clauses(text: str) -> list[_Clause]:
             if not part:
                 continue
             done, today = bool(_DONE.search(part)), bool(_TODAY.search(part))
-            refused = bool(_REFUSED.search(part))
+            undone = _UNDONE.search(part)
+            refused = bool(undone or _REFUSED.search(part))
             planned = not done and bool(_PLANNED.search(part) or (future and not today))
             performed = not (refused or planned)
             last = next((clause for clause in reversed(clauses) if clause.name), None)
@@ -429,7 +442,8 @@ def _clauses(text: str) -> list[_Clause]:
                     if whole or not _QUANTITY.search(clause.text):
                         clause.performed = clause.performed and clause.settled
 
-            name, values = _movement(part if performed else _PLANNED.sub("|", _REFUSED.sub("|", part)))
+            stated = part[:undone.start(undone.lastindex)] if undone else part
+            name, values = _movement(part if performed else _PLANNED.sub("|", _REFUSED.sub("|", stated)))
             known = _movement(last.text)[1] if last else {}
             equipment = re.sub(r"으?로$", "", name) if _is_equipment(name) else ""
             # "바벨 대신 덤벨로 20kg" or "런지 20회, 덤벨 10kg" adds equipment to the movement before it.
@@ -452,7 +466,7 @@ def _clauses(text: str) -> list[_Clause]:
                         continue
                     if last.performed and (len(values) < 2 or values.items() <= known.items()):
                         continue
-                    replaced = re.search(r"(?:대신에?|말고|포기하고|아니었\S{1,3}|아니다|아니[에예]요|아님)$", last.text)
+                    replaced = re.search(rf"(?:대신에?|말고|포기하고|{_WAS_NOT}|아님|할 수 없\S*)$", last.text)
                     if last.performed or done or "만" in part or replaced:
                         base = _clean_name(_strip_equipment(last.name)) if equipment else last.name
                         part, name = f"{base} {part}", f"{equipment} {base}".strip()

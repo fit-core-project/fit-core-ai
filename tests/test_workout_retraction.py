@@ -109,6 +109,8 @@ def test_similar_wording_about_a_finished_lift_is_not_a_refusal(model, offline, 
     ("스쿼트 80kg 5세트를 60kg 3세트로 바꿨어", "스쿼트"),
     ("스쿼트 5세트를 무게 80kg 3세트로 바꿨어", "스쿼트"),
     ("스쿼트를 무게 80kg 3세트로 바꿨어", "스쿼트"),
+    ("스쿼트를 하다가 무거워서 80kg 5회 3세트로 바꿨어", "스쿼트"),
+    ("벤치 60kg 많이 할 수 없어서 가볍게 10회 3세트 했어", "벤치"),
     ("벤치 3세트는 자극 생각만 하면서 했어", "벤치"),
     ("푸시업 장난이 아니었어, 20회 3세트", "푸시업"),
 ])
@@ -116,11 +118,71 @@ def test_adjusting_or_describing_a_lift_does_not_remove_it(model, text, name):
     assert model(text, name) == [name]
 
 
+@pytest.mark.parametrize("text, name", [
+    ("스쿼트 100kg 하려던 걸 무릎 통증 때문에 80kg 5회 3세트 했어", "스쿼트"),
+    ("벤치 60kg 5세트 하려던 걸 시간 부족으로 3세트만 했어", "벤치"),
+    ("스쿼트 80kg 5세트를 무릎이 아파서 60kg 3세트로 바꿨어", "스쿼트"),
+    ("스쿼트 80kg 5회 5세트 하면서 힘들다는 생각만 했어", "스쿼트"),
+    ("스쿼트 80kg 5회 5세트 하면서 집에 가는 생각만 했어", "스쿼트"),
+    ("스쿼트 100kg는 할 수 없어서 80kg 5회 5세트", "스쿼트"),
+    ("스쿼트 100kg는 할 수 없었지만 80kg 5회 5세트", "스쿼트"),
+    ("스쿼트 80kg 5세트 후 무릎이 아파서 런지는 할 수 없었어", "스쿼트"),
+    ("벤치 60kg 10회 3세트 시간이 없어서 많이 할 수 없었어", "벤치"),
+    ("벤치 60kg 10회 3세트 무겁게는 할 수 없었어", "벤치"),
+    ("벤치 60kg 3세트가 아니었고 실제로는 65kg 3세트였어", "벤치"),
+])
+def test_a_reason_or_a_smaller_load_does_not_drop_the_lift(model, offline, text, name):
+    assert model(text, name) == [name]
+    assert [record[0] for record in offline(text)] == [name]
+
+
+@pytest.mark.parametrize("text, reported, kept", [
+    ("벤치가 아니라 스쿼트 80kg 5세트 했어", ["벤치프레스", "스쿼트"], "스쿼트"),
+    ("벤치가 아니었어. 스쿼트 80kg 5세트였어", ["벤치프레스", "스쿼트"], "스쿼트"),
+    ("인클라인 벤치가 아니었고 스쿼트 80kg 5세트 했어", ["인클라인 벤치프레스", "스쿼트"], "스쿼트"),
+    ("벤치 60kg 3세트 아니에요 스쿼트 80kg 5세트 했어요", ["벤치", "스쿼트"], "스쿼트"),
+    ("스쿼트 5세트 하려던걸 벤치 60kg 3세트로 했습니다", ["스쿼트", "벤치"], "벤치"),
+    ("레그 프레스는 생각만 하고 스쿼트 80kg 5세트 했어", ["레그프레스", "스쿼트"], "스쿼트"),
+    ("오늘 스쿼트를 런지 20회 3세트로 대체하였습니다", ["스쿼트", "런지"], "런지"),
+])
+def test_short_two_word_and_polite_forms(model, offline, text, reported, kept):
+    assert model(text, *reported) == [kept]
+    assert [record[0] for record in offline(text)] == [kept]
+
+
+def test_an_exchange_after_a_finished_lift_keeps_the_finished_one(model):
+    text = "벤치 60kg 3세트 하고 스쿼트를 런지 20회 3세트로 바꿨어"
+    assert model(text, "벤치", "스쿼트", "런지") == ["벤치", "런지"]
+
+
+def test_a_planned_attempt_that_succeeded_stays(model):
+    text = "데드리프트 140kg 1회 하려던 거 드디어 성공했고 벤치 60kg 5회 3세트 했어"
+    assert model(text, "데드리프트", "벤치") == ["데드리프트", "벤치"]
+
+
 @pytest.mark.parametrize("text", [
     "벤치 60kg 10회 3세트 하려던 거 완료하고 스쿼트 80kg 5세트 했어",
     "벤치 60kg 3세트, 실패가 한두 번이 아니었지만 스쿼트 80kg 5세트 했어",
     "벤치 60kg 3세트 더 할 수 없어서 마무리, 스쿼트 80kg 5세트",
     "벤치 60kg 3세트, 최고 기록이 아니었지만 스쿼트 80kg 5세트도 했어",
+    "벤치 5세트를 하다가 스쿼트 80kg 3세트로 바꿨어",
 ])
 def test_two_finished_lifts_both_stay(model, text):
     assert model(text, "벤치", "스쿼트") == ["벤치", "스쿼트"]
+
+
+@pytest.mark.parametrize("text, reported, expected", [
+    ("스쿼트 80kg 5세트는 했지만 런지는 할 수 없었어", ["스쿼트", "런지"], ["스쿼트"]),
+    ("벤치 60kg 5세트 했고 런지 3세트는 무릎이 아파서 할 수 없었어", ["벤치", "런지"], ["벤치"]),
+    ("턱걸이가 아닌 푸시업 10회 3세트", ["턱걸이", "푸시업"], ["푸시업"]),
+    ("벤치 60kg 10회 3세트. 별거 아니었어. 스쿼트 80kg 5회 5세트", ["벤치", "스쿼트"], ["벤치", "스쿼트"]),
+    ("벤치 60kg 10회 3세트, 5kg 원판이 없어서 더 무겁게 할 수 없었어", ["벤치"], ["벤치"]),
+    ("벤치 60kg 10회 3세트, 1세트는 제대로 할 수 없었어", ["벤치"], ["벤치"]),
+    ("벤치 60kg 10회 4세트, 5세트는 할 수 없었어", ["벤치"], ["벤치"]),
+    ("벤치 60kg 10회 4세트 하고 5세트는 할 수 없었어", ["벤치"], ["벤치"]),
+    ("벤치 100kg 5회는 할 수 없었고 3회 3세트 했어", ["벤치"], ["벤치"]),
+    ("벤치 60kg 10회 3세트 했는데 5세트가 아니었어", ["벤치"], ["벤치"]),
+    ("벤치 60kg 10회 3세트, 힘들어서 5회 1세트는 할 수 없었어", ["벤치"], ["벤치"]),
+])
+def test_a_denial_covers_only_what_it_is_attached_to(model, text, reported, expected):
+    assert model(text, *reported) == expected
