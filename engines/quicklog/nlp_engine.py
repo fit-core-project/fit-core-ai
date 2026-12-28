@@ -464,16 +464,58 @@ _NOT_RAISED = re.compile(
     r"|(?:무게|중량|횟수)[은는을를도]? (?:더 )?(?:올리|늘리|높이)지[는도]? ?[않못])"
     r"(?:[가-힣]*(고|지만|는데)(?= [^,.!?\n]*\d)|[가-힣]*)", re.I)
 _SELF = r"(?:나는|난|저는|내가|제가|나도|저도)"
+_PERSON = (r"(?:(?:남자|여자)?친구|지인|남편|아내|와이프|[남여]친|형|누나|언니|오빠|[남여]?동생|아빠|엄마"
+           r"|아버지|어머니|동료|파트너|트레이너|코치|관장|선생|회원|(?:옆|다른) ?사람)(?:님|들|분)?")
+# As _STATED_RUN, but with "5x5" as well, for whose numbers they are and not yet for which is which.
+_GIVEN = f"(?:{_SET_REP.pattern}|{_STATED})"
+_GIVEN_RUN = rf"{_GIVEN}(?:(?:씩|으?로)? ?[x×*]? ?{_GIVEN}){{0,2}}"
+# "나도 했어" shares the numbers of somebody else, "나도 벤치 60kg" and "나도 60kg 3세트 했어" give the user's own.
+_ME_TOO = (rf"(?:나도|저도)(?! (?:{_PLANNED_NAME} ?\d"
+           rf"|(?:{_LOAD.pattern}|{_SET_REP.pattern}|{_STATED}(?:씩|으?로)? ?{_GIVEN_RUN})씩?[은는을를만]? ?"
+           r"(?:했|함|하고|완료|성공|[^\w ]|$)))")
 # "친구는 스쿼트 100kg 5세트 했고 나는 벤치 했어". Being told, shown or helped by somebody is still the user's own
-# lift, and so is "친구가 5세트 했고 나도 했어".
+# lift, and so is "친구가 5세트 했고 나도 했어". The lift may be left out: "나는 스쿼트 60kg 했고 친구는 100kg 했어".
 _SOMEONE_ELSE = re.compile(
-    r"(?<![가-힣])(?:(?:내|제|우리) )?(?:(?:남자|여자)?친구|지인|남편|아내|와이프|[남여]친|형|누나|언니|오빠|[남여]?동생|아빠|엄마"
-    r"|아버지|어머니|동료|파트너|트레이너|코치|관장|선생|회원|(?:옆|다른) ?사람)(?:님|들|분)?(?:[은는이가]|께서는?) "
-    rf"(?![^\n]*(?:나도|저도)(?! {_PLANNED_NAME} ?\d)|(?:[^.!?\n]|\.\d)*(?:같이|함께|둘 ?다|따라|그대로))"
-    rf"(?:(?:오늘|어제)[은는도]? )?({_PLANNED_NAME}(?: \d+ ?[분초]씩?)?(?: {_STATED_RUN}씩?[은는을를도]?)?)"
+    rf"(?<![가-힣])(?:(?:내|제|우리) )?{_PERSON}(?:(?P<topic>[은는])|[이가]|께서는?) "
+    rf"(?![^\n]*{_ME_TOO}|(?:[^.!?\n]|\.\d)*(?:같이|함께|둘 ?다|따라|그대로))"
+    rf"(?:(?:오늘|어제)[은는도]? )?(?P<lift>{_PLANNED_NAME}(?: \d+ ?[분초]씩?)?(?: {_GIVEN_RUN}씩?[은는을를도]?)?"
+    rf"|(?:\d+ ?[분초]씩? )?{_GIVEN_RUN}씩?[은는을를도]?)"
     r"(?: ?(?:(?:다|모두|전부) )?(?:(?:했|하셨|시범을? ?(?:보여 ?(?:줬|주셨)|보였))"
     r"(?:고|어요?|다|습니다|음|는데|지만|대요?|네요?)|하시?더라(?:[고구]요?)?)(?![가-힣])"
-    rf"| ?하(?:고|길래|는 (?:동안|사이|(?:걸|거|것을) 보고))(?= {_SELF} )|[,.]?(?=\s{_SELF} ))", re.I)
+    rf"| ?하(?:고|길래|는 (?:동안|사이|(?:걸|거|것을) 보고))(?= {_SELF} )|[,.]?(?=\s{_SELF} )"
+    # "나는 스쿼트 60kg 3세트, 친구는 스쿼트 100kg 5세트" as the end of a note.
+    r"|(?(topic)(?=[\Wㄱ-ㅣ]*$)|(?!)))", re.I)
+# "나는 60kg 3세트", "나는 가볍게 60kg 했어" or "나는 60kg 들었어" after another lift is about that lift. A load with no
+# verb is not, since "나는 72kg이야" gives the weight of the user. "나는 같은 무게로 3세트 했어" names no lift either.
+_UNNAMED = re.compile(
+    rf"{_SELF} (?:(?!\S*{_LIFT})\S+(?:[게히]|[^에]서) |(?:번갈아|교대로|나머지|남은) "
+    rf"|(?:{_PERSON}(?:이?랑|하고|[와과의이가])? )?(?:(?:더|좀|조금|훨씬) )?"
+    rf"(?:(?!\S*{_LIFT})\S*[은운한던든쓴그] ?)?(?:무게|중량)(?:으?로)? )?"
+    rf"(?:{_GIVEN_RUN}\S* ?(?:들었|했|하고|함|성공|완료)|(?!{_LOAD.pattern}\S*$){_GIVEN_RUN}\S*$)", re.I)
+# Said after the numbers of somebody else, these may make them the user's as well, or take back whose they were.
+_SHARED = re.compile(rf"{_ME_TOO}|같은 |같이|함께|똑같|동일|만큼|처럼|따라|그대로|둘 ?다|그 ?(?:무게|중량)"
+                     rf"|{_PERSON}(?:의|이? ?하던|이? ?했던|이? ?든)? ?(?:무게|중량|세트|기록|걸|거|것)"
+                     r"|반대|거꾸로|바[꾸꿔꿨뀌뀐뀜]|헷갈|잘못", re.I)
+# Said anywhere, these may also explain a number that the user left out. Going to the gym together does not.
+_JOINT = re.compile(rf"{_SHARED.pattern}|같은|번갈|교대|돌아가[며면]|둘이|이어받|마찬가지|비슷|(?:무게|중량)\S? ?유지|나머지|남은 \d"
+                    r"|(?:이?랑|하고|[와과]|서로|(?:무게|중량|횟수)[는은가이도]?) 같[았아고]"
+                    rf"|{_PERSON}[이가] ?\S+ (?:무게|중량|바벨|원판|덤벨|봉|걸|거|것)", re.I)
+_OUTING = re.compile(rf"(?:같이|함께) (?:(?!\S*{_LIFT})\S+ )?(?:갔|왔|가서|와서|[간온] |다니|운동(?=[했하한]))"
+                     r"|같은 ?(?:헬스장|체육관|회사|학교|시간)", re.I)
+_HELD = re.compile(r"(?<!\d)(\d+) ?([분초])")
+# A number that is not part of a time, date, age or the like.
+_LOOSE = re.compile(r"(?<![\d.])\d+(?:\.\d+)?(?![\d.]*[\d시분초일월년명살주층])")
+# Any of these may mean that the user did the same more than once.
+_AGAIN = re.compile(rf"{_LOOSE.pattern}|번|또|다시|반복|차례|더|각각|마다|오전|오후|아침|저녁")
+_COUNTS = {word: number for number, word in enumerate("한 두 세 네 다섯 여섯 일곱 여덟 아홉 열".split(), 1)} | {"스무": 20}
+# "한 번" and the like may also count how often a record was repeated, so they are not numbers of one.
+_SPELLED = re.compile(
+    r"[일이삼사오육칠팔구십백] ?(?:kg|키로|킬로)|(?:한|두|세|네|다섯|여섯|일곱|여덟|아홉|열) ?(?:세트|셋트)"
+    r"|(?:다섯|여섯|일곱|여덟|아홉|열|스무) ?(?:회|번|개)", re.I)
+# What may surround the numbers of a record without any hint that the user repeated it.
+_BARE_RECORD = re.compile(
+    rf"(?<![가-힣])(?:{_SELF}|오늘은?)(?= )|{_PLANNED_NAME}|{_HELD.pattern}|씩"
+    r"|했(?:고|어요?|다|습니다|음|는데|지만)|하고|함|완료|\W", re.I)
 _LATER = r"(?:내일|모레|나중|다음(?: ?(?:주|번|날|기회))?)(?:으?로|에)"
 # Put off, given up, never started, only imagined or taken back. The phrase has to follow the lift or its count:
 # "3세트 하고 그만뒀어" and "3세트 했어. 더 했더라면" were done. Giving up needs a marker, as in "5세트는 접고".
@@ -588,7 +630,7 @@ def _clauses(text: str) -> list[_Clause]:
     """Split a log so that a refusal, plan or correction only covers the movement it describes."""
     text = _REST_BREAK.sub(", ", re.sub(r"[^\S\n]+", " ", text))
     text = _NOT_RAISED.sub(lambda match: f"{match[1]} 하고" if match[2] else match[1], text)
-    text = _deny(_CALLED_OFF, r"\1 안 했고, ", _SOMEONE_ELSE.sub(r", \1 안 했고, ", text))
+    text = _deny(_CALLED_OFF, r"\1 안 했고, ", _SOMEONE_ELSE.sub(r", \g<lift> 안 했고, ", text))
     text = _deny(_COUNTERFACTUAL, r"\1 안 했고, ", text)
     text = _deny(_GAVE_UP, r"\1 할 수 없어서", _CANNOT.sub("할 수 없", text))
     text = _SWAPPED.sub(r"\1 아니고 ", _REVISED.sub("", text))
@@ -654,6 +696,9 @@ def _clauses(text: str) -> list[_Clause]:
                 future = False
             if planned and values and _FUTURE.search(part) and not _PLANNED.search(_FUTURE.sub("", part)):
                 future = True
+            unnamed = performed and last and _UNNAMED.match(part)
+            if unnamed:
+                name = ""
             if performed and name == "":
                 if not values:
                     continue
@@ -669,8 +714,12 @@ def _clauses(text: str) -> list[_Clause]:
                     if last.performed and (len(values) < 2 or values.items() <= known.items()):
                         continue
                     replaced = re.search(rf"(?:대신에?|말고|포기하고|{_WAS_NOT}|아님|할 수 없\S*)$", last.text)
-                    if last.performed or done or "만" in part or replaced:
+                    if last.performed or done or "만" in part or replaced or unnamed:
                         base = _clean_name(_strip_equipment(last.name)) if equipment else last.name
+                        held = _HELD.search(part)
+                        if held and not last.performed:
+                            # "친구는 플랭크 1분 3세트 했고 나는 2분 3세트 했어": the minute is not the user's.
+                            base = _HELD.sub(held[0], base)
                         part, name = f"{base} {part}", f"{equipment} {base}".strip()
             clauses.append(_Clause(part, name or (equipment if performed else name), performed, settled, len(clauses)))
     return clauses
@@ -790,7 +839,197 @@ def _verified_workouts(items: list[WorkoutItem], text: str) -> list[WorkoutItem]
                 _compact(_strip_equipment(own_names[0])) == key):
             name = own_names[0]
         out.append(item if name == item.exercise_name else item.model_copy(update={"exercise_name": name}))
-    return out if _TALLIED.search(text) else _realigned(out, text)
+    return out if _TALLIED.search(text) else _realigned(_own_sets(out, clauses, text), text)
+
+
+def _holds(text: str) -> set[int]:
+    """List what "1분" may be reported as: it has no field of its own, so models may count 1 or 60 repetitions."""
+    return {count for number, unit in _HELD.findall(text)
+            for count in (int(number), int(number) * (60 if unit == "분" else 1))}
+
+
+def _said(text: str) -> dict[str, set]:
+    """List the numbers that a faithful record of one lift may hold in each field."""
+    values = _movement(text)[1]
+    said = {field: {values.get(field)} for field in _NUMBERS}
+    if "reps" not in values:
+        said["reps"] |= _holds(text)
+    return said
+
+
+def _fits(numbers: dict, said: dict[str, set], others: list | tuple = ()) -> bool:
+    """Tell whether a record holds just what was said; what was left open may be as said in one of the others."""
+    return all(numbers[field] in said[field]
+               or (said[field] == {None} and any(numbers[field] in other[field] for other in others))
+               for field in _NUMBERS)
+
+
+def _unclaimed(rest: str, clauses: list[_Clause]) -> str:
+    """Take the numbers read for a known lift out of a log. Those left over may have been meant for any lift."""
+    for clause in clauses:
+        if not (clause.name and re.search(_LIFT, clause.name, re.I)):
+            continue
+        # A clause that names no lift of its own was given the name of the one before it.
+        for part in (clause.text, clause.text.removeprefix(clause.name).strip()):
+            if part and part in rest:
+                read = part
+                for pattern in (_LOAD, _SETS, _REPS, _SET_REP, _SPELLED):
+                    read = pattern.sub(" ", read, count=1)
+                rest = re.sub(rf"(?<![\d.]){re.escape(part)}", lambda _: read, rest)
+                break
+    return rest
+
+
+def _numbers_for(field: str, text: str) -> set[float]:
+    """List the numbers of a text that may belong to a field: with its unit or none, but not times or dates."""
+    for other, pattern in zip(_NUMBERS, (_LOAD, _SETS, _REPS)):
+        if other != field:
+            text = pattern.sub(" ", text)
+    return {float(number) for number in _LOOSE.findall(text)} | (_holds(text) if field == "reps" else set())
+
+
+def _in_digits(text: str, units: str) -> str:
+    """Write "세 세트" as "3 세트"."""
+    return re.sub(rf"(?<![가-힣])({'|'.join(_COUNTS)})(?= ?(?:{units}))", lambda match: str(_COUNTS[match[1]]), text)
+
+
+def _counted(clause: _Clause) -> _Clause:
+    """Read the sets of a clause that writes them as "세 세트", which would otherwise be part of the name."""
+    text, name = (_in_digits(part or "", "세트|셋트") for part in (clause.text, clause.name))
+    if text == clause.text:
+        return clause
+    name = " ".join(_QUANTITY.sub(" ", name).split()) or clause.name
+    return _Clause(text, name, clause.performed, clause.settled, clause.run)
+
+
+def _told(item: WorkoutItem) -> dict[str, Optional[float]]:
+    """Return the numbers of a record; a hold in its name stands for repetitions."""
+    numbers = {field: getattr(item, field) for field in _NUMBERS}
+    held = _HELD.search(item.exercise_name)
+    if held and numbers["reps"] is None:
+        numbers["reps"] = int(held[1])
+    return numbers
+
+
+def _without_borrowed(item: WorkoutItem, own: list[str], theirs: list[dict[str, set]], rest: str) -> WorkoutItem:
+    """Clear the numbers that only somebody else gave, if the user gave some but not all of a lift.
+
+    The record has to agree with what the user did say of the lift, and nothing the user wrote may mean the number.
+    A lift for which the user gave no number at all is not changed.
+    """
+    numbers = {field: number for field, number in _told(item).items() if number is not None}
+    # "10회씩 3번" and "10개씩" count sets and repetitions without their usual units.
+    loose, heard = (re.sub(r"(?<=\d) ?번", " ", _in_digits(text, "세트|셋트|회|번|개"))
+                    for text in (rest, " ".join([*own, rest])))
+    free = {field: _numbers_for(field, loose) for field in numbers}
+    meant = []
+    for text in own:
+        said = _said(text)
+        if any(values != {None} for values in said.values()) and all(
+                said[field] == {None} or number in said[field] | free[field] for field, number in numbers.items()):
+            meant.append((text, said))
+
+    def borrowed(field: str, number: float) -> bool:
+        if (not any(number in said[field] for said in theirs) or any(said[field] != {None} for _, said in meant)
+                or number in _numbers_for(field, heard)):
+            return False
+        if field == "weight_kg":
+            return not re.search(r"[일이삼사오육칠팔구십백] ?(?:kg|키로|킬로)", heard, re.I)
+        # A model may count "10회, 8회, 6회" as three sets.
+        return field != "sets" or number > len(own) + len(_LOOSE.findall(loose))
+
+    update: dict = {field: None for field, number in numbers.items() if borrowed(field, number)}
+    if not meant or not update:
+        return item
+    if len(meant) == 1 and update.keys() == numbers.keys():
+        # Nothing of the user is left in the record, so that it takes what they said instead.
+        update |= {field: number for field, number in _movement(meant[0][0])[1].items() if number}
+    if "reps" in update:
+        update["exercise_name"] = " ".join(_HELD.sub(" ", item.exercise_name).split()) or item.exercise_name
+    return item.model_copy(update=update)
+
+
+def _own_sets(items: list[WorkoutItem], clauses: list[_Clause], text: str) -> list[WorkoutItem]:
+    """Leave out the sets of somebody else from a lift that the user did as well.
+
+    A record is theirs only if it holds all they did, differs from all the user did, and nothing else in the log
+    could mean its numbers. The user's own numbers take its place if that leaves none of the lift. A record of the
+    user only loses the numbers that somebody else alone gave. Anything less certain, such as sets done together,
+    is not changed.
+    """
+    text = re.sub(r"[^\S\n]+", " ", text)
+    matches = list(_SOMEONE_ELSE.finditer(text))
+    remarks = _SOMEONE_ELSE.sub(" ", text)
+    rest = _unclaimed(remarks, clauses)
+    if not matches or _SHARED.search(text, matches[0].start()) or _SPELLED.search(rest):
+        return items
+    clauses = [_counted(clause) for clause in clauses]
+    theirs = [(_Clause(match["lift"], _movement(match["lift"])[0], False, True, 0), _said(match["lift"]))
+              for match in matches]
+    named = [[(clause, _said(clause.text)) for clause in _mentions(item.exercise_name, clauses) if clause.performed]
+             for item in items]
+    told = [_told(item) for item in items]
+    freed = list(items)
+    if not _JOINT.search(_OUTING.sub(" ", remarks)):
+        freed = [_without_borrowed(item, [clause.text for clause, _ in own], [
+            said for clause, said in theirs if not clause.name or _mentions(item.exercise_name, [clause])], rest)
+            for item, own in zip(items, named)]
+
+    def differs(index: int, clause: _Clause, said: dict[str, set]) -> bool:
+        numbers = {field: number for field, number in told[index].items() if number is not None}
+        other = {field: number for field, number in numbers.items() if number not in said[field]}
+        if all(said[field] == {None} for field in other):
+            # Nothing the user stated is contradicted, so another record has to be the one that has it right.
+            if _fits(told[index], said) or not any(
+                    (clause, said) in named[number] and _fits(told[number], said) for number in range(len(items))):
+                return False
+            other = numbers
+        return not any(number in _numbers_for(field, rest) for field, number in other.items())
+
+    def told_times(index: int) -> int:
+        """Count how often the user gave what a record holds, also as one of the sets in "60kg 10회, 10회, 8회"."""
+        numbers = _told(freed[index])
+        again = {field: sum(float(match[1]) == numbers[field] for match in pattern.finditer(rest))
+                 for field, pattern in zip(_NUMBERS, (_LOAD, _SETS, _REPS)) if numbers[field] is not None}
+        if len(again) > 1:
+            again.pop("weight_kg", None)  # The load may be given for the first of the sets only.
+        return sum(_fits(numbers, said) for _, said in named[index]) + min(again.values(), default=0)
+
+    kept, more_sets = [], sum(int(match[1]) for match in _SETS.finditer(rest))
+    for index, item in enumerate(items):
+        own = named[index]
+        copied = [clause for clause, said in theirs if _fits(told[index], said, [mine for _, mine in own])
+                  and (not clause.name or _mentions(item.exercise_name, [clause]))]
+        # In "나는 풀업 3세트, 2세트 했어" the sets of the user may have been added up to those of the companion.
+        total = more_sets + sum(count or 0 for _, said in own for count in said["sets"])
+        if own and copied and not (more_sets and told[index]["sets"] == total):
+            # Records that need no change come first, so that a changed one only stays if the user did more than those.
+            copies = sorted((other for other in range(len(items)) if freed[other] == freed[index]),
+                            key=lambda other: freed[other] != items[other])
+            times, changed = told_times(index), freed[index] != item
+            spare = copies.index(index) >= times
+            if (spare or not changed) and all(differs(index, clause, said) for clause, said in own):
+                continue
+            if spare and changed and (freed[index] in items or (times and not _AGAIN.search(rest))):
+                continue
+            # Both did the same, or differ only in a hold: one record for each time, if the log tells of no other.
+            if times and spare and len(copies) == times + len(copied) and not _BARE_RECORD.sub("", rest):
+                continue
+        kept.append(index)
+
+    out, returned = [], []
+    for index, item in enumerate(items):
+        if index in kept:
+            out.append(freed[index])
+            continue
+        for own in named[index]:
+            clause, values = own[0], _movement(own[0].text)[1]
+            if (clause.name and values and 0 not in values.values() and own not in returned
+                    and not any(own in named[other] for other in kept)):
+                returned.append(own)
+                same = _movement_key(clause.name) == _movement_key(item.exercise_name)
+                out.append(WorkoutItem(exercise_name=item.exercise_name if same else clause.name, **values))
+    return out
 
 
 def _movement_key(name: str) -> tuple[str, frozenset[int]]:
