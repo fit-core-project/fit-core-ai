@@ -1275,7 +1275,7 @@ def _foods_after_quantities(segment: str) -> list[tuple[str, float, str]] | None
     out = []
     for qty, following in zip(quantities, [*quantities[1:], None]):
         name = segment[qty.end():following.start() if following else len(segment)]
-        name = _drop_chatter(re.sub(r"^(?:의|짜리)(?=\s)", "", name).strip(" :;.!?~"))
+        name = _drop_chatter(_COOKED_WORD_RE.sub(" ", re.sub(r"^(?:의|짜리)(?=\s)", "", name)).strip(" :;.!?~"))
         if not name or re.search(r"\d", name):
             return None
         out.append((name, float(qty["n"]), "g" if qty["unit"] == "그램" else qty["unit"]))
@@ -1322,7 +1322,9 @@ def _deterministic_diet_parse(user_text: str) -> ParsedDietLog:
             rest.append(segment[end:m.start()])
             end = (unread or m).end()
             # a measure between two names ends the first one: "닭가슴살 1kg 고구마 2개"
-            names = [name for part in _SIZE_IN_NAME_RE.split(m.group("food")) if (name := _drop_chatter(part))]
+            # "교자 6개 구워서 4개": 구워서 is no food. Only names lose it: "12 미리 쪄서", "1kg 구워서 운동하고" are read with it
+            names = [name for part in _SIZE_IN_NAME_RE.split(m.group("food"))
+                     if (name := _drop_chatter(_COOKED_WORD_RE.sub(" ", part)))]
             rest.extend(names[:-1])
             if not names:
                 continue
@@ -1339,7 +1341,7 @@ def _deterministic_diet_parse(user_text: str) -> ParsedDietLog:
                 **macros,
             ))
         # Pass 2: foods without an amount ("..., 아메리카노", "저녁엔 샐러드 먹음")
-        food_name = _drop_chatter(" ".join([*rest, segment[end:]]).strip(" :;.!?~"))
+        food_name = _drop_chatter(_COOKED_WORD_RE.sub(" ", " ".join([*rest, segment[end:]])).strip(" :;.!?~"))
         # leftover tokens with digits are unparsed quantities, not foods
         food_name = " ".join(t for t in food_name.split() if not re.search(r"\d", t))
         if food_name.strip(_NAME_EDGES):  # the "%" of "18 %" is no name either
@@ -3150,6 +3152,63 @@ _REST_IS_MINE_RE = re.compile(
 _TOTAL_BEFORE_RE = re.compile(r"(?:합쳐서?|합해서?|합계|총|통틀어서?|다\s*해서|모두|전부)\s*$")
 _MORE_EATEN_RE = re.compile(r"\s*(?:을|를)?\s*[더또]\s*(?:먹(?!고\s*싶|을|으)|마셨|마심|마시고|드셨)")
 _SAME_COUNT_UNITS = (frozenset({"인분", "그릇"}), frozenset({"개", "알"}))
+# Cooking and serving. Verb forms only: 튀김, 볶음, 찜 and "구운 계란" are food.
+_COOKED = (
+    r"(?<![가-힣])(?:(?:구[웠워었]|굽[고기는다자]|튀[겼겨]|튀기[고기는]|[쪘쪄]|찌[고기]|삶[았아고기는]|볶[았아고기는]|끓[였여]|끓이[고기는]"
+    r"|데[웠워쳤쳐]|데[우치][고기는]|부[쳤쳐]|부치[고기는]|지[졌져]|졸[였여]|무[쳤쳐]|비[볐벼]|만들[었어고기]|만드는|빚[었어고기]|[쌌깠]|[싸까]서"
+    r"|말았|썰[었어고기]|잘[랐라]|자르[고기]|깎[았아고기]|돌[렸려]|차[렸려]|내[놨놓]|해동|(?:요리|조리|준비|손질)(?=[했해하]))"
+    r"(?:(?!먹|마[시셨셔신])[가-힣])*"  # "구워먹었어"
+    r"|(?:구움|끓임|데움|만[듦듬]|빚음)(?![가-힣])"
+    r"|(?:구운|튀긴|찐|삶은|볶은|끓인|데운|부친|만든|빚은|썬)\s*(?:다음|뒤|후)에?(?![가-힣]))"
+    r"(?:\s?(?:놓|놨|놔|두고|두었|뒀|둬|주고|주었|줬|줘|드렸|드리|냈|왔)[가-힣]*)?")
+_COOKED_RE = re.compile(_COOKED)
+_COOKED_WORD_RE = re.compile(rf"{_COOKED}(?![가-힣])")  # not the start of "구워먹는 치즈"
+_COOKED_AFTER_RE = re.compile(  # "(6개)를 직접 구웠어", "(6개) 에어프라이어에 돌렸어"
+    r"\s*(?:(?:만|정도|쯤|이나|나|을|를|은|는|도)\s*){0,2}(?:(?:다|모두|전부|직접|혼자서?|미리|먼저|잘|더|또|같이|함께|내가|제가"
+    r"|[가-힣]{1,6}(?:에다?가?|에서|으?로|게))\s+){0,3}"
+    rf"(?:{_COOKED}|(?:구운|튀긴|찐|삶은|볶은|끓인|데운|부친|만든|빚은|썬)\s*(?:거|것|건|게|걸))")
+# "(6개 구워서) 친구가 / 지호가 먹었어", not "남김없이", "깨끗이"
+_ANOTHER_ATE_RE = re.compile(rf"{_OTHER_PERSON_RE.pattern}|(?<![가-힣])[가-힣]{{2,4}}(?<![없끗많])(?:이|가)\s+$")
+# "구웠어", "구워 줬어요", "구워주고": what is told next is no longer about eating that very count.
+_COOKING_OVER_RE = re.compile(
+    r"(?:[웠었겼쪘았였쳤졌볐쌌깠랐렸놨뒀줬했냈왔](?:어요?|다|음|습니다|지요?|네요?|죠)|구움|끓임|데움|만[듦듬]|빚음|(?:주|드리)고)$")
+# "내가 구운 (교자 10개)": the subject of the cooking. "나는 구운 …" may open the eater's own list.
+_WHO_COOKED_RE = re.compile(r"[내제]가\s+(?:직접\s*)?(?=(?:구운|튀긴|찐|삶은|볶은|끓인|데운|부친|만든|빚은|썬|요리한|준비한|차린)\s)")
+
+
+def _only_cooked(view: "_TextView", end: int) -> bool:
+    """The count or food that ends at `end` was cooked or served, and nothing says the eater had those: "6개 구웠어", "6개
+    구워서 4개 먹었어", "6개 구워서 친구가 먹었어", but not "6개 구워(서 다) 먹었어"."""
+    text = view.text
+    for n, (start, stop, _key) in enumerate(view.mentions):  # "교자 6개랑 초밥 5개 만들었어": the verb ends the list
+        if start < end:
+            continue
+        if not _AND_GAP_RE.fullmatch(text, end, start):
+            break
+        qty = view.quantity_after(n)
+        end = qty.end() if qty else stop
+    cooked = _COOKED_AFTER_RE.match(text, end)
+    if cooked is None:
+        return False
+    begin = cooked.end()
+    ate = next((m.start() for m in view.ate if m.start() >= begin), None)
+    if ate is None or _COOKING_OVER_RE.search(cooked.group()):
+        return True
+    return (any(begin <= start < ate for start, _stop, _key in view.mentions) or any(
+        regex.search(text, begin, ate) for regex in (_QTY_RE, _TOGETHER_RE, _ANOTHER_ATE_RE))
+        or bool(re.search(r"[\n;!?.]", text[begin:ate])))
+
+
+def _cooked_mentions(view: "_TextView") -> set[int]:
+    """The mentions that, with their count, only tell what was cooked."""
+    return {n for n, mention in enumerate(view.mentions)
+            if _only_cooked(view, qty.end() if (qty := view.quantity_after(n)) else mention[1])}
+
+
+def _eaten_beside_cooked(view: "_TextView", n: int, cooked: set[int]) -> list[int]:
+    """The mentions of the same food at the same meal that do not only tell what was cooked."""
+    return [k for k, mention in enumerate(view.mentions)
+            if k not in cooked and mention[2] == view.mentions[n][2] and view.meals[k] == view.meals[n]]
 
 
 def _anothers_count(view: "_TextView", markers: list[re.Match], qty: re.Match) -> bool:
@@ -3262,7 +3321,8 @@ def _personal_target(view: _TextView, markers: list[re.Match], qty: re.Match) ->
     text, pos = view.text, qty.start()
     mine = _EATER_AFTER_QTY_RE.match(text, qty.end())
     says_me = mine is not None and re.search(r"[내제]가|[나저]\s*혼자", mine.group())  # not "형이 만두 5개 혼자 먹고"
-    if _NOT_EATEN_QTY_RE.match(text, qty.end()) or (not says_me and _anothers_count(view, markers, qty)):
+    if _NOT_EATEN_QTY_RE.match(text, qty.end()) or (not says_me and (
+            _anothers_count(view, markers, qty) or _only_cooked(view, qty.end()))):
         return None
     each = bool(_EACH_AFTER_RE.match(text, qty.end())) and (
         _share_divisor(view.source) != 1.0 or bool(_EACH_WORD_RE.search(text)) or _in_company(view))
@@ -3282,7 +3342,9 @@ def _personal_target(view: _TextView, markers: list[re.Match], qty: re.Match) ->
     marker = mine or marker
     start = max([view.clause_start(pos)] + [m.end() for m in markers + view.uneaten if m.end() <= pos]
                 + [m.end() for regex in (_ORDER_VERB_RE, _QTY_RE) for m in regex.finditer(text, 0, pos)])
-    named = [n for n, mention in enumerate(view.mentions) if mention[0] >= start and mention[1] <= pos]
+    if marker is not None or _share_divisor(view.source) == 1.0:  # "내가 6개 굽고 4개 먹었어"; else the table may have had them
+        start = max([start] + [m.end() for m in _COOKED_RE.finditer(text, 0, pos)])
+    named =[n for n, mention in enumerate(view.mentions) if mention[0] >= start and mention[1] <= pos]
     prefix = _PER_HEAD_RE.sub(" ", text[start:pos])
     if mine:
         prefix = _REST_BEFORE_RE.sub("", prefix)  # "언니가 12개 먹고 남은 8개는 내가 먹었어"
@@ -3305,8 +3367,8 @@ def _personal_target(view: _TextView, markers: list[re.Match], qty: re.Match) ->
         if marker is None or not ordered:
             return None
         if not _ORDER_CONTEXT_RE.search(text, 0, marker.start()):
-            theirs = view.quantity_after(ordered[-1])  # "언니는 만두 5개, 나는 만두 8개"
-            if theirs is None or not _anothers_count(view, markers, theirs):
+            theirs = view.quantity_after(ordered[-1])  # "언니는 만두 5개, 나는 만두 8개", "만두 8개 구웠어 나는 만두 5개"
+            if theirs is None or not (_anothers_count(view, markers, theirs) or _only_cooked(view, theirs.end())):
                 return None
         since_order = text[view.mentions[ordered[-1]][1]:end]
         return None if _ONE_MORE_RE.search(since_order) or _MEAL_TIME_RE.search(since_order) else owner
@@ -3341,7 +3403,11 @@ def _personal_target(view: _TextView, markers: list[re.Match], qty: re.Match) ->
     orders = list(_ORDER_VERB_RE.finditer(between))
     if _TOGETHER_RE.search(between[orders[-1].end():] if orders else between):
         return None  # "케이크를 둘이서 1조각 먹었어"
-    return owner if orders or view.items[owner].amount is None else None
+    if orders or view.items[owner].amount is None:
+        return owner
+    made = view.quantity_after(last)  # "교자 6개 구워서 4개 먹었어"
+    return owner if (made is not None and _share_divisor(view.source) == 1.0 and not _QTY_RE.search(text, made.end(), pos)
+                     and _only_cooked(view, made.end())) else None
 
 
 def _settle(item: DietParseItem, how: str) -> DietParseItem:
@@ -3360,6 +3426,10 @@ def _settle_llm_part(view: _TextView, markers: list[re.Match], index: int, item:
         part = _normalize_llm_units(ParsedDietLog(items=[
             DietParseItem(food_name=item.food_name, amount=amount, unit=unit)])).items[0]
     people = _share_divisor(view.source)
+    if people != 1.0 and part is not None:  # "내가 6개 구웠어": the LLM took the cook for the eater
+        written = [qty for qty in _QTY_RE.finditer(view.text) if float(qty["n"]) == part.amount and _same_unit(qty["unit"], part.unit)]
+        if written and all(_only_cooked(view, qty.end()) for qty in written):
+            part = None
     if people != 1.0 and not view.states_own_part(index):
         if (part is not None and not view.writes(part.amount, part.unit)
                 and not confirms_part(view, markers, index, part.amount, part.unit)):
@@ -3466,13 +3536,29 @@ def _settle_personal_amounts(parsed: ParsedDietLog, user_text: str) -> ParsedDie
     markers = [m for m in markers if m.group() != "혼자" or not (  # "형이 혼자 8개 먹고"
         (alone := _ALONE_SUBJECT_RE.search(text, 0, m.start())) and view.mention_at(alone.start()) is None)]
 
+    cooked = _cooked_mentions(view)
+    # "교자 10개 먹었는데 내가 교자 6개 구웠어" logged as 10 and 6: the cooked ones are no second portion
+    twice = {owners[n] for n in cooked if any(owners[k] != owners[n] for k in _eaten_beside_cooked(view, n, cooked))}
+    twice -= {owner for n, owner in enumerate(owners) if n not in cooked}
+    if twice:
+        return _settle_personal_amounts(
+            ParsedDietLog(items=[item for index, item in enumerate(items) if index not in twice]), user_text)
+    for n in cooked:  # ... or logged as the 6 alone
+        made, item = view.quantity_after(n), items[owners[n]]
+        whole = next((qty for k in _eaten_beside_cooked(view, n, cooked) if (qty := view.quantity_after(k))), None)
+        if made and whole and item.amount == float(made["n"]) != float(whole["n"]) and _same_unit(item.unit, made["unit"]):
+            items[owners[n]] = _restate_amount(item, float(whole["n"]), "g" if whole["unit"] == "그램" else whole["unit"])
+
     own = set()
     for m in markers:
-        end = _own_list_end(view, m)
+        cook = _WHO_COOKED_RE.match(text, m.start())
+        end = _own_list_end(view, m) if cook is None or view.mention_at(cook.end()) is not None else None
         if end is not None:
             own.update(owners[n] for n, (s, e, _) in enumerate(mentions)
-                       if m.end() <= s and e <= end and owners[n] not in owners[:n])
-    for m in [*re.finditer("혼자", text), *(m for m in markers if _EATER_AFTER_DISH_RE.match(text, m.start()))]:
+                       if m.end() <= s and e <= end and owners[n] not in owners[:n] and n not in cooked)
+    for m in [*re.finditer("혼자서?", text), *(m for m in markers if _EATER_AFTER_DISH_RE.match(text, m.start()))]:
+        if _only_cooked(view, m.end()):
+            continue  # "교자 10개 혼자 구워서 둘이서 먹었어"
         clause = view.clause_start(m.start())
         inside = [n for n, (s, e, _) in enumerate(mentions) if s >= clause and e <= m.start()]
         if inside and _names_no_food(text[mentions[inside[-1]][1]:m.start()]):
