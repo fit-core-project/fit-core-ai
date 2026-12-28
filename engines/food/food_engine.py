@@ -340,6 +340,10 @@ _SEAFOOD_NAME_RE = re.compile(
 _INGREDIENT_STATE_RE = re.compile(
     rf"^(?:(.+?) )??(?:(?:삶아서 )?말린것을 ?(?=삶은))?({'|'.join(_STATES)}) ?것$")
 _PREPARED_FIRST_RE = re.compile(r"(?:[아어여워]서|절여|넣고|[가-힣]{2,}[을를]|반정도)$")  # 소금에 절여 말린것
+# Every state in a row name of any form, and whether something else was made of it: 말린것을 데친것 is blanched and
+# no longer dried, 삶은것에 소금을 가한것 is still boiled
+_ROW_STATE_RE = re.compile(rf"(?<!\S)({'|'.join(_STATES)}) ?것(을?)")
+_ROW_FOOD_RE = re.compile(r"^(?:\S+류 )?(\S+)")  # 미역류 미역 전체 생것 완도 평균, 토란대 줄기 말린것을 데친것
 _NOT_A_NAME_RE = re.compile(r"[^가-힣]|(?:용|산|등급|제거|포함)$")  # (수육용), (미국산), (껍질 제거)
 # Words that leave the food what it is: where it was grown, or that all of it was measured (표고버섯 전체)
 _SAME_FOOD_WORDS = frozenset({"수입산", "국내산", "국산", "수입", "자연산", "양식산", "전체"})
@@ -464,6 +468,22 @@ def _parse_ingredient(meta: dict) -> _Ingredient | None:
         if kept:
             varieties.append(_name_key("".join(kept)))
     return _Ingredient(_food_names(rep or name), tuple(dict.fromkeys(varieties)), frozenset(words), state)
+
+
+def _fits_state(meta: dict, state: str, food_name: str) -> bool:
+    """Whether nothing in the row name contradicts the state the user named. An ingredient whose name cannot be
+    taken apart (토란대 줄기 말린것을 데친것, 연어 양식,육 구운것) still tells the state it ended in: that must be
+    the user's, unless they named the steps of the row (말린것을 데친 토란대). A dish, or a name without a plain
+    state (얼린것, 훈제), contradicts nothing."""
+    item = _parse_ingredient(meta)
+    if item is not None:
+        return item.state == state
+    if not (meta.get("data_type") or "").startswith("원재료"):
+        return True
+    told = _ROW_STATE_RE.findall(_PAREN_RE.sub(" ", clean_food_index_key(meta.get("name"))))
+    ended_in = {word for word, changed in told if not changed}
+    return (not told or state in ended_in
+            or (state in dict(told) and any(word in food_name for word in ended_in)))
 
 
 def _usable_nutrition(meta: dict) -> bool:
@@ -635,8 +655,11 @@ class _CsvNameLookup:
         self._foods_of: dict[str, set[str]] = {}  # variety word -> foods that have it: 등심 of pork and beef
         self._own_categories: dict[str, set[str]] = {}  # categories of the plant food itself, not of its shoots
         self._dried_whole: set[str] = set()  # seafood sold dried whole as well as fresh: 멸치, 김, 미역
+        self.unparsed_foods: set[str] = set()  # ingredients by rows that no state is looked up in: 미역, 토란대
         for record, item in rows:
             if item is None:
+                if (record.metadata.get("data_type") or "").startswith("원재료"):
+                    self.unparsed_foods.update(_food_names(_ROW_FOOD_RE.match(record.metadata["name"])[1]))
                 continue
             self._foods.update(item.foods)
             for word in (*item.words, *item.varieties):
@@ -694,7 +717,8 @@ class _CsvNameLookup:
         """The food and the state a query names; the whole name of a food that only begins like a state
         is no state (군소 is not grilled 소), even if no row answers for that food."""
         stated = _split_state(query, lambda key: (
-            key in self.reps or key in self._foods or _spelling_key(key) in self.spellings))
+            key in self.reps or key in self._foods or key in self.unparsed_foods
+            or _spelling_key(key) in self.spellings))
         if stated is None or stated[0] in self.ingredients:
             return stated
         return _spelling_key(stated[0]), stated[1]  # 생 쭈꾸미 = 생 주꾸미
@@ -1087,18 +1111,18 @@ class FoodSearchEngine:
             return None
         foods = {pair[0] for pair in map(lookup.split_state, queries) if pair is not None}
         glued = said.startswith(_WEAK_PREFIXES) and said.split()[0] not in _WEAK_PREFIXES
-        if foods.isdisjoint(lookup.ingredients) and (glued or stated[0].endswith(_COOKING_SUFFIXES)):
+        known = not (foods.isdisjoint(lookup.ingredients) and foods.isdisjoint(lookup.unparsed_foods))
+        if not known and (glued or stated[0].endswith(_COOKING_SUFFIXES)):
             return None
         return stated[1]
 
     def _in_another_state(self, meta: dict, state: str, food_name: str) -> bool:
         """Whether an ingredient row was measured in another state, and so was the cooked row that would
         replace it (삶은 병아리콩 may use the dried row: its sibling is boiled)."""
-        item = _parse_ingredient(meta)
-        if item is None or item.state == state:
+        if _fits_state(meta, state, food_name):
             return False
-        sibling = _parse_ingredient(self._cooked_sibling(meta, food_name) or {})
-        return sibling is None or sibling.state != state
+        sibling = self._cooked_sibling(meta, food_name)
+        return sibling is None or not _fits_state(sibling, state, food_name)
 
     def _moist_cooked_keys(self, queries, state: str) -> set[tuple]:
         """The dedupe keys of the rows that may stand for the food in a state the table did not measure."""
