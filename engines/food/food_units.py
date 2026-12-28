@@ -14,7 +14,8 @@ A large number whose pieces would weigh more than _BARE_COUNT_MAX_TOTAL_G
 ("우유 200") is grams for countable foods too.
 
 A weight / volume spelling missing from the sets below is read as a count of
-100 g pieces ("200미리" = 20 kg), so every spelling users write belongs there.
+100 g pieces ("200미리" = 20 kg). diet_parser reads the same sets in the text
+through logged_unit_words, so a spelling added here is known there as well.
 """
 from __future__ import annotations
 
@@ -24,8 +25,8 @@ import re
 _ML_UNITS = {"ml", "밀리리터", "cc", "mL", "밀리", "미리", "미리리터", "씨씨", "㎖", "mℓ", "㏄",
              "milliliter", "milliliters", "millilitre", "millilitres"}
 GRAM_UNITS = {"g", "gram", "grams", "그램", "그람"} | _ML_UNITS
-_MG_UNITS = {"mg", "밀리그램", "㎎"}
-_KG_UNITS = {"kg", "킬로", "킬로그램", "키로", "키로그램", "㎏", "kilogram", "kilograms"}
+_MG_UNITS = {"mg", "밀리그램", "밀리그람", "미리그램", "미리그람", "㎎"}
+_KG_UNITS = {"kg", "킬로", "킬로그램", "킬로그람", "키로", "키로그램", "키로그람", "㎏", "kilogram", "kilograms"}
 # 고기 "한 근" = 600 g (돼지·소 공통 관례)
 _GEUN_UNITS = {"근"}
 _LITER_UNITS = {"l", "리터", "ℓ", "liter", "liters", "litre", "litres"}
@@ -60,7 +61,8 @@ UNIT_DEFAULT_GRAMS: dict[str, float] = {
     "알": 10.0,
     "접시": 300.0,
     "숟가락": 10.0, "숟갈": 10.0, "스푼": 10.0, "큰술": 12.0, "작은술": 4.0, "티스푼": 4.0,
-    "술": 10.0,  # "밥 한 술"; also what diet_parser leaves of "큰술" / "작은술" (size word cut off)
+    "큰 술": 12.0, "작은 술": 4.0,
+    "술": 10.0,  # 밥 한 술. 큰술과 작은술은 별도의 단위로 보존한다.
 }
 
 # Per-food overrides. Keys are compact (no whitespace) names.
@@ -581,3 +583,60 @@ def _merge_mfds_piece_grams() -> None:
 
 
 _merge_mfds_piece_grams()
+
+
+# ---------- Unit words shared with diet_parser ----------
+_MEASURE_UNITS = frozenset(
+    unit.lower() for unit in GRAM_UNITS | _MG_UNITS | _KG_UNITS | _LITER_UNITS | _LENGTH_UNITS)
+
+
+def is_measure_unit(word: str | None) -> bool:
+    """`word` is a weight, volume or length: before a count it is the size of one piece, and never a food."""
+    return (word or "").strip().lower() in _MEASURE_UNITS
+
+
+# 술 is left out ("김밥 2 술 1병" is alcohol), and so is 근 ("피자 1/2 근데 ..." would become 0.5근).
+_SPOON_UNITS = {"큰술", "큰 술", "작은술", "작은 술", "티스푼", "스푼", "숟가락", "숟갈"}
+# Words after a unit that are still about the same amount ("1키로 둘이서 나눠", "1큰술 반"). Any other word may
+# be the food the amount belongs to ("치킨에 500cc 맥주") or say it was no food ("5키로 뛰고 닭가슴살").
+_SAME_AMOUNT_WORDS = (
+    "정도", "쯤", "먹", "마[시셨신심]", "아니", "말고", "넣", "구워", "사서", "시켜", "반(?![가-힣])",
+    "[아앗엇어](?![가-힣])", "정정",  # "1큰술 아 아니다 2큰술"
+    # at most one more word: "5키로 혼자 뛰고 닭가슴살"
+    *(rf"{word}(?![가-힣])(?!\s+[가-힣]+\s)" for word in ("[둘셋넷]이서?", "혼자", "같이", "다")))
+_NO_OTHER_WORD = r"(?!\s+" + "".join(f"(?!{word})" for word in _SAME_AMOUNT_WORDS) + "[가-힣A-Za-z])"
+_NOT_A_PIECE_SIZE = r"(?!\s*(?:[xX×*]\s*)?\d)"  # "1000mg 2알", "1.25L x 2병"
+# the whole word, and not what was left: "밥 한 숟가락 남겼어", "한 숟가락 덜 먹었어"
+_UNIT_WORD_END = "(?![A-Za-z])" + "".join(rf"(?!\s*(?:정도)?[은는만을를쯤]?\s*{word})" for word in (
+    "남(?!김없이)[기김겼긴]", "덜(?![가-힣])", "버[리림렸]"))
+
+
+def _any_unit_of(words: set[str]) -> str:
+    """Regex for one of `words` in either case, longest first. Every letter is a [class]: the parser splits its
+    list at "|" and takes a plain word as "a unit without a number is one of it", which is wrong for a weight."""
+    return "(?:" + "|".join("".join(f"[{c}{c.upper()}]" for c in word)
+                            for word in sorted(words, key=lambda word: (-len(word), word))) + ")"
+
+
+MEASURE_UNIT_PATTERN = _any_unit_of(_MEASURE_UNITS)
+MEASURE_OR_SPOON_PATTERN = _any_unit_of(_MEASURE_UNITS | _SPOON_UNITS)
+
+
+def logged_unit_words(existing: str) -> str:
+    """`existing` ("g|ml|개|...", the parser's regex alternatives) after the units this module converts.
+
+    A unit the parser cannot read is dropped after a space ("1 큰술" -> 1 piece) and the LLM's macros are
+    rescaled by the two weights. Without a space it is ignored and the LLM's item stays as it is, so there a
+    unit is read only when it is clearly the amount.
+    """
+    every = (_MEASURE_UNITS | _SPOON_UNITS) - set(existing.split("|"))
+    in_advance = every & {"미리"}  # "피자 반 미리 먹음", "만두 2 미리 먹음": after a space only for 10 and more
+    kilograms = every & _KG_UNITS  # 키로 is also a distance: "5 키로 뛰고 닭가슴살"
+    readings = (
+        (r"(?<=\d)", every, _NOT_A_PIECE_SIZE + _NO_OTHER_WORD),
+        (r"(?<!\d)", every - in_advance - kilograms, ""),
+        (r"(?<!\d)", kilograms, _NO_OTHER_WORD),
+        (r"(?<=\d\d\s)", in_advance, _NO_OTHER_WORD),
+    )
+    return "|".join([*(before + _any_unit_of(words) + _UNIT_WORD_END + after
+                       for before, words, after in readings if words), existing])
