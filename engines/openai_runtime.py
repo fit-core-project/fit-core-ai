@@ -76,6 +76,7 @@ def _strict_response_format(schema: type[BaseModel]) -> dict:
 @dataclass(frozen=True)
 class OpenAIChat(Runnable):
     settings: Settings
+    feature: str
     schema: type[BaseModel] | None = None
 
     @property
@@ -103,6 +104,8 @@ class OpenAIChat(Runnable):
         if self.schema:
             body["response_format"] = _strict_response_format(self.schema)
 
+        from engines.ai_budget import begin_call
+        reservation = begin_call(body, self.feature)
         response = httpx.post(
             "https://api.openai.com/v1/chat/completions", json=body,
             headers={"Authorization": f"Bearer {key}"},
@@ -110,7 +113,9 @@ class OpenAIChat(Runnable):
         )
         response.raise_for_status()
         try:
-            choice = response.json()["choices"][0]
+            result = response.json()
+            reservation.record(result)
+            choice = result["choices"][0]
             message = choice["message"]
             content = message.get("content")
             if (choice["finish_reason"] != "stop" or message.get("refusal")

@@ -10,6 +10,10 @@ from tests.test_supplement_llm_first_policy import Doc, _engine_with_llm
 
 @pytest.fixture
 def generated(monkeypatch):
+    # Direct adapter tests run without ASGI. Cost and reservation behavior has a dedicated suite.
+    from engines import ai_budget
+    from unittest.mock import Mock
+    monkeypatch.setattr(ai_budget, "begin_call", Mock())
     attempts = []
     monkeypatch.setenv("SUPPLEMENT_LLM_PARSE_FALLBACK", "1")
     monkeypatch.setenv("SUPPLEMENT_ENABLE_LLM_QUERY_OPTIMIZER", "true")

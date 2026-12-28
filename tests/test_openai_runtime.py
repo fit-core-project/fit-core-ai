@@ -15,6 +15,10 @@ from engines.schemas import LLMRoutineOutput
 
 @pytest.fixture
 def remote(monkeypatch):
+    # Direct adapter tests run without ASGI. Cost and reservation behavior has a dedicated suite.
+    from engines import ai_budget
+    from unittest.mock import Mock
+    monkeypatch.setattr(ai_budget, "begin_call", Mock())
     monkeypatch.setenv("LLM_PROVIDER", "openai")
     monkeypatch.setenv("OPENAI_API_KEY", "offline-token")
     monkeypatch.setenv("APP_ENV", "production")

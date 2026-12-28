@@ -5,6 +5,7 @@ import logging
 import re
 import time
 import os
+from contextvars import copy_context
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from pathlib import Path
 from typing import Any, Dict
@@ -267,7 +268,7 @@ def _is_unusable_generated_answer(answer: Any) -> bool:
 
 def _invoke_with_timeout(runnable: Any, payload: dict[str, Any], timeout_sec: float) -> Any:
     executor = ThreadPoolExecutor(max_workers=1)
-    future = executor.submit(runnable.invoke, payload)
+    future = executor.submit(copy_context().run, runnable.invoke, payload)
     try:
         return future.result(timeout=timeout_sec)
     except FutureTimeoutError as exc:

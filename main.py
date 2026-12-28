@@ -20,6 +20,7 @@ from starlette.responses import JSONResponse
 
 from database import get_db
 from dev_logs import dev_log_buffer, install_stdout_capture
+from engines.ai_budget import InternalAiAccess
 from engines.db_queries import get_recent_sets, get_user_profile_context
 from engines.log_redaction import sanitize_exception_for_log, summarize_text_for_log
 from engines.llm_router import resolve_llm_provider
@@ -93,6 +94,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Fit-Core AI Server", lifespan=lifespan)
 
+app.add_middleware(InternalAiAccess)
 _default_origins = "http://localhost:3000,http://localhost:3001"
 _cors_origins = [origin.strip() for origin in os.environ.get("AI_CORS_ALLOWED_ORIGINS", _default_origins).split(",") if origin.strip()]
 app.add_middleware(

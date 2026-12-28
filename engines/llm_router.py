@@ -162,7 +162,7 @@ def get_llm(engine_type: str, temperature: float = 0):
         )
         return LocalJsonChatModel(llm)
 
-    return OpenAIChat(settings_for(engine_type))
+    return OpenAIChat(settings_for(engine_type), feature=engine_type)
 
 
 def map_llm_error(exc: Exception) -> StatusReasonCode:
