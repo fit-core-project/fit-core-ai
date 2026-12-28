@@ -2,15 +2,18 @@
 
 The public food DB has generic dishes per 100 g, not "신라면 1봉" or "바나나맛우유 1개". These
 rows carry per-unit label values (kcal is explicit, so items whose energy the macros do not
-explain stay correct). Lookup is by exact name/alias, then by the longest alias contained in
-the logged name ("편의점 바나나우유" -> 바나나맛우유).
+explain stay correct). Lookup is by exact name/alias, then by the longest alias in the logged name
+when every other word is known not to change the product ("편의점 바나나우유" -> 바나나맛우유). An
+unknown word may name another flavour or maker, so such a name is not given the label.
 """
 from __future__ import annotations
 
 import csv
+import math
 import re
 import logging
 import os
+import unicodedata
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -18,7 +21,19 @@ from typing import Optional
 
 from engines.food.catalog import CATALOG
 
-from .food_units import GRAM_UNITS, food_unit_override_key, food_unit_overrides
+from .food_units import (
+    _BARE_COUNT_MAX,
+    _LIQUID_NAME_RE,
+    _LITER_UNITS,
+    _MG_UNITS,
+    _ML_UNITS,
+    GRAM_UNITS,
+    food_unit_override_key,
+    food_unit_overrides,
+    portion_confidence,
+    resolve_portion_grams,
+    unit_to_grams,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +56,35 @@ _PACKAGED_CATEGORIES = {
 }
 # Units that mean "one package of this product".
 _PACKAGE_UNITS = {"", "개", "봉지", "봉", "병", "캔", "갑", "팩", "통", "컵", "잔", "인분", "판", "세트"}
+# ... whatever the package is. The other container words must be the one of the label row: a 컵 of a
+# 봉지 noodle, or a 봉지 of a bottled drink, is a different product with its own label.
+_ANY_PACKAGE_UNITS = {"", "개", "인분", "팩", "통"}
+_SAME_CONTAINER = {"봉지": ("봉지", "봉"), "갑": ("갑", "봉지", "봉")}
+_DRINK_CONTAINERS = {"병", "캔"}
+# Nothing edible is denser than pure fat: a label row above this has a placeholder weight
+# ("빅맥 세트", 1 g), so grams of it cannot be converted.
+_MAX_KCAL_PER_G = 9.0
+
+# Words that may stand beside a label name without naming another product.
+_CONTEXT_WORDS = (
+    "편의점", "마트", "매점", "자판기", "오늘", "어제", "방금", "아침", "점심", "저녁", "간식", "야식", "그냥",
+    "시원한", "차가운", "따뜻한", "뜨거운", "끓인", "일반", "기본", "오리지널", "original", "단품",
+)
+# Chains also sell their own 즉석밥 / 바나나우유, so they only go with a name that says which one it is.
+_STORES = ("gs25", "gs", "지에스25", "cu", "씨유", "세븐일레븐", "미니스톱", "이마트24", "이마트", "홈플러스",
+           "롯데마트", "코스트코", "쿠팡")
+_COMPANY_FORMS = ("", "식품", "제과", "제일제당", "웰푸드", "칠성", "칠성음료", "음료")
+# Makers (or everyday spellings of them) that the CSV aliases of a row do not have; like stores, not
+# with a bare category ("농심 컵라면" is any of several). Belongs in the aliases column.
+_UNRECORDED_MAKERS = {
+    "육개장사발면": ("농심",), "핫식스": ("롯데",), "포카리스웨트": ("동아오츠카",),
+    "빅맥": ("맥날", "맥도널드"), "빅맥세트": ("맥날", "맥도널드"),
+}
+# A package size written in the name: "1.5L 포카리스웨트", "햇반(210g)", "1.5리터짜리".
+_PACKAGE_SIZE_RE = re.compile(
+    r"(?<![0-9a-z.])(?<!\d,)(\d+(?:\.\d+)?)\s*"
+    r"(?:(kg|g|ml|cc|l)(?![0-9a-z])"
+    r"|(킬로그램|키로그램|킬로|키로|그램|그람|밀리리터|미리리터|밀리|미리|씨씨|리터))(?:짜리)?")
 
 
 @dataclass(frozen=True)
@@ -52,10 +96,21 @@ class Product:
     carbs_g: float
     fat_g: float
     confidence: str
+    unit: str = ""
+    brands: tuple[str, ...] = ()
+    words: tuple[str, ...] = ()  # the row's names, and what one of them adds to another
+
+
+def _fold(value: Optional[str]) -> str:
+    """One spelling for case, full-width letters, unit signs (㎖) and decomposed Hangul."""
+    # ㆍ is typed as a middle dot but is a letter to Unicode
+    return unicodedata.normalize("NFKC", (value or "").replace("ㆍ", " ")).lower().replace("(주)", " ")
 
 
 def _compact(value: str) -> str:
-    return "".join((value or "").lower().split())
+    """Letters and digits only: spacing and punctuation do not separate a name from its label.
+    Words in brackets stay ("빅맥(세트)" is the set, "신라면(컵)" is not the bag)."""
+    return "".join(ch for ch in _fold(value) if ch.isalnum())
 
 
 @lru_cache(maxsize=1)
@@ -65,19 +120,31 @@ def _index() -> dict[str, Product]:
         logger.warning("[curated_products] missing %s", PRODUCTS_CSV)
         return index
     with PRODUCTS_CSV.open(encoding="utf-8") as handle:
-        for row in csv.DictReader(handle):
-            product = Product(
-                name=row["name"],
-                unit_grams=float(row["unit_grams"]),
-                kcal=float(row["kcal"]),
-                protein_g=float(row["protein_g"]),
-                carbs_g=float(row["carbs_g"]),
-                fat_g=float(row["fat_g"]),
-                confidence=row.get("confidence") or "",
-            )
-            for key in [row["name"], *(row.get("aliases") or "").split("|")]:
-                if key.strip():
-                    index[_compact(key)] = product
+        rows = [(row, [k for k in map(_compact, [row["name"], *(row.get("aliases") or "").split("|")]) if k])
+                for row in csv.DictReader(handle)]
+    # an alias that only adds a word before the name spells its brand ("농심 신라면")
+    brands = {keys[0]: {k[:-len(keys[0])] for k in keys if k != keys[0] and k.endswith(keys[0])}
+              for _, keys in rows if keys}
+    for row, keys in rows:
+        # "진라면 매운맛" next to "진라면": 매운맛 is a word of this label
+        added = {k.replace(other, "", 1) for k in keys for other in keys
+                 if k != other and (k.startswith(other) or k.endswith(other))}
+        product = Product(
+            name=row["name"],
+            unit_grams=float(row["unit_grams"]),
+            kcal=float(row["kcal"]),
+            protein_g=float(row["protein_g"]),
+            carbs_g=float(row["carbs_g"]),
+            fat_g=float(row["fat_g"]),
+            confidence=row.get("confidence") or "",
+            unit=(row.get("unit") or "").strip(),
+            # 빅맥 세트 is sold under the brand of 빅맥
+            brands=tuple(sorted({b for name, found in brands.items() if keys and keys[0].startswith(name)
+                                 for b in found})),
+            words=tuple(sorted({*keys, *(w for w in added if len(w) >= 2)})),
+        )
+        for key in keys:
+            index[key] = product
     return index
 
 
@@ -396,19 +463,82 @@ def _indexed_grams(product: IndexedProduct, food_name: str, qty: float, unit: st
     return None
 
 
-def find_product(food_name: Optional[str]) -> Optional[Product]:
-    key = _compact(food_name or "")
-    if not key:
-        return None
+def _is_only_the_label(key: str, alias: str, product: Product) -> bool:
+    """Everything in `key` beside `alias` is the label's own words, brand or container, or a word
+    that says nothing about the product."""
+    makers = product.brands
+    words = [*_CONTEXT_WORDS, *product.words, product.unit if product.unit != "개" else ""]
+    name = _compact(product.name)
+    identifying = (*product.brands, *(w for w in product.words if name.startswith(w)))
+    if sorted(alias) == sorted(name) or any(w in key for w in identifying):
+        # not just a category alias (컵라면, 즉석밥), which other makers' products share
+        words += _STORES
+        makers += _UNRECORDED_MAKERS.get(name, ())
+    words += [maker + form for maker in makers for form in _COMPANY_FORMS]
+    words = sorted(filter(None, words), key=len, reverse=True)
+    before, _, after = key.partition(alias)
+    for extra in (before, after):
+        while extra:
+            word = next((w for w in words if extra.startswith(w)), None)
+            if word is None:
+                return False
+            extra = extra[len(word):]
+    return True
+
+
+def _match_label(food_name: Optional[str]) -> tuple[Optional[Product], Optional[tuple[float, bool]]]:
+    """The label row a logged name spells, and the package size written in it (grams, is a volume)."""
+    text = _fold(food_name)
+    sizes = {(resolve_portion_grams(None, m.group(1), m.group(2) or m.group(3)),
+              (m.group(2) or m.group(3)) in _ML_UNITS | _LITER_UNITS) for m in _PACKAGE_SIZE_RE.finditer(text)}
+    if len(sizes) > 1 or any(not grams for grams, _ in sizes):
+        return None, None
+    size = next(iter(sizes), None)
+    key = _compact(_PACKAGE_SIZE_RE.sub(" ", text))
     index = _index()
     if key in index:
-        return index[key]
-    best = ""
-    for alias in index:
-        # Korean names are head-final: "편의점바나나우유" is 바나나우유, "신라면컵" is not 신라면.
-        if len(alias) >= 3 and key.endswith(alias) and len(alias) > len(best):
-            best = alias
-    return index.get(best) if best else None
+        return index[key], size
+    for alias in sorted(index, key=len, reverse=True):
+        if alias in key and _is_only_the_label(key, alias, index[alias]):
+            return index[alias], size
+    return None, None
+
+
+def find_product(food_name: Optional[str]) -> Optional[Product]:
+    return _match_label(food_name)[0]
+
+
+def _is_drink(product: Product) -> bool:
+    return product.unit in _DRINK_CONTAINERS or bool(_LIQUID_NAME_RE.search(product.name))
+
+
+def _weight_in_label_units(product: Product, grams: float, is_volume: bool) -> Optional[float]:
+    if product.unit_grams <= 0 or product.kcal > _MAX_KCAL_PER_G * product.unit_grams:
+        return None
+    if is_volume and not _is_drink(product) and grams != product.unit_grams:
+        return None  # "신라면 550ml" is the water; only a label size given in ml (메로나 75 ml) is the food
+    return grams / product.unit_grams
+
+
+def _label_units(product: Product, size: Optional[tuple[float, bool]], qty: float, unit: str,
+                 is_volume: bool) -> Optional[float]:
+    """How many label units (one bag / bottle / piece of the row) were eaten, or None when the label
+    cannot tell. A weight already is the whole amount: the size in the name is not counted again."""
+    if unit in GRAM_UNITS:
+        return _weight_in_label_units(product, qty, is_volume)
+    bottled = product.unit in _DRINK_CONTAINERS
+    same_container = unit in _ANY_PACKAGE_UNITS or unit in _SAME_CONTAINER.get(product.unit, (product.unit,)) or (
+        product.unit in {"", "개"} and unit in _PACKAGE_UNITS)
+    glass = unit in _GLASS_UNITS and (bottled or (size is not None and _is_drink(product)))
+    if glass or (bottled and unit in _DRINK_CONTAINERS and not same_container and size is None):
+        # a glass of the drink, or its can when the label is the bottle: same drink, another volume
+        size = (unit_to_grams(product.name, unit) or 0.0, True)
+    elif not same_container and not (bottled and unit in _DRINK_CONTAINERS):
+        return None  # another form of the product, or an unexpected unit (e.g. "조각" of a drink)
+    if size is None:
+        return qty
+    per_package = _weight_in_label_units(product, *size)
+    return None if per_package is None else qty * per_package
 
 
 def product_nutrition(food_name: Optional[str], amount, unit: Optional[str],
@@ -419,11 +549,23 @@ def product_nutrition(food_name: Optional[str], amount, unit: Optional[str],
         qty = float(amount) if amount is not None else 1.0
     except (TypeError, ValueError):
         qty = 1.0
-    product = find_product(food_name)
+    if not math.isfinite(qty) or qty < 0:
+        return None
+    is_volume = u in _ML_UNITS or u in _LITER_UNITS
+    # kg / L / 근 are weights like g; so is a bare number too large for a count ("바나나맛우유 240")
+    bare_weight = not u and qty > _BARE_COUNT_MAX and resolve_portion_grams(food_name, qty, u) == qty
+    # (mg next to a food is its caffeine or sodium, not a portion)
+    if bare_weight or (u not in _MG_UNITS and portion_confidence(food_name, qty, u) == "explicit"):
+        if amount is None:
+            return None  # "g" without a number is not 1 g
+        qty, u = resolve_portion_grams(food_name, qty, u), "g"
+    product, size = _match_label(food_name)
     if product is None:
         indexed = find_processed_product(food_name, allow_single_line=allow_single_line)
         if indexed is None:
             return None
+        if is_volume and _is_powder_drink(indexed):
+            return None  # ml of the made drink, not grams of its powder
         if indexed.unit_g >= _BULK_PACK_G and u not in GRAM_UNITS:
             return None  # a 5 kg catering pack is not "하나"; let the generic DB row answer
         grams = _indexed_grams(indexed, food_name or "", qty, u)
@@ -437,12 +579,13 @@ def product_nutrition(food_name: Optional[str], amount, unit: Optional[str],
             "kcal": round(indexed.kcal_100 * f, 1),
             "matched_product": indexed.name,
         }
-    if u in GRAM_UNITS:
-        factor = qty / product.unit_grams
-    elif u in _PACKAGE_UNITS:
-        factor = qty
-    else:
-        return None  # an unexpected unit (e.g. "조각" of a drink): leave it to the DB path
+    if u == "세트" and product.unit != "세트":
+        product = _index().get(_compact(product.name) + u)  # "빅맥 1세트" is the 빅맥 세트 row
+        if product is None:
+            return None
+    factor = _label_units(product, size, qty, u, is_volume)
+    if factor is None:
+        return None  # leave it to the DB path
     return {
         "protein_g": round(product.protein_g * factor, 1),
         "carbs_g": round(product.carbs_g * factor, 1),

@@ -131,6 +131,18 @@ def test_medication_food_or_condition_pair_is_answered_without_the_model(questio
     assert set(result) <= {"answer", "sources", "mode", "caution", "debugTimingMs", "debugCounts"}
 
 
+@pytest.mark.parametrize("question", [
+    "감기약이랑 타이레놀 같이 먹어도 되나요?",
+    "종합감기약 먹는데 타이레놀 먹어도 되나요?",
+    "혈압약 먹는데 커피 마셔도 되나요?",
+])
+def test_medicine_pair_answered_without_the_model_still_advises_consulting(question):
+    # the quoted label "상담이 필요한 경우:" alone is not advice to consult anyone
+    result, _, contexts = _ask(question)
+    assert contexts == [] and result["mode"] == "full"
+    assert "의사 또는 약사와 상담하세요" in _text(result)
+
+
 def test_synthetic_food_and_medication_rule_is_quoted_without_the_model():
     rule = Doc("INT_ALCOHOL_ANTIBIOTICS", "interaction_rule",
                "Mechanism: 음주는 항생제 부작용을 키울 수 있습니다.\n"

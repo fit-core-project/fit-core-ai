@@ -139,12 +139,19 @@ _DIET_PREMISE = _loose(
 _CLAUSE_BREAK = r"[?!.\n;]+|그리고|또한"
 
 # With no named ingredient, evidence is topical only if the question is about taking something.
+# 미네랄워터 is a drink; "비타민 주스랑 같이" takes a vitamin with one.
 _SUPPLEMENT_NOUN = _loose(
-    r"영양제|보충제|보조제|건강 기능 식품|건기식|비타민|미네랄|부스터(?! (?:샷|접종|백신|주사))|프리 워크아웃"
-    r"|supplement|vitamin|pre-? workout"
+    r"영양제|보충제|보조제|건강 기능 식품|건기식|부스터(?! (?:샷|접종|백신|주사))|프리 워크아웃"
+    r"|(?:비타민|미네랄)(?! 워터|(?:생수|음료|주스|드링크)| (?:생수|음료수?|주스|드링크)(?:를|을|는|은|도)? 마[시셔실])"
+    r"|supplement|vitamin(?! water)|pre-? workout"
 )
 _INTAKE = re.compile(r"먹|마시|마셔|복용|섭취|챙겨|드시|드셔|끊|중단|중지|(?<![a-z])tak(?:e|ing)(?![a-z])")
 _FOOD_REQUEST = re.compile(r"음식|식단|간식|메뉴|반찬|안주|레시피|요리")
+# what to have at a café or restaurant; "카페에서 일하는데 피곤할 때 ..." only says where the user works
+_EATING_OUT = re.compile(r"(?:카페|식당)인데|(?:카페|식당|근처)에서\s*(?:뭐|뭘|무엇|먹)|맛집")
+# "잠이 안 와요", "잠들기 전"; not 잠실, 잠깐, 잠봉뵈르
+_SLEEP_WORD = re.compile(r"잠(?:(?![가-힣])|[이을은도만에의과좀푹많때자잔잤들든드못안잘깨오올온왔와옵설]|부족)")
+_TRAINING = re.compile(r"운동|헬스|웨이트")
 _OPEN_OBJECT = _loose(
     r"(?:좋은|도움 (?:이 )?(?:되는|될)|추천할? (?:만한|하는)?) (?:거|것|게|건|성분)"
     r"(?=$|[\s?!.,]|이|을|가|는|도|좀|있|뭐|들|로|추천)|(?:뭐|뭘|무엇을?) 추천"
@@ -159,10 +166,18 @@ _GOAL_CHOICE = _loose(
     r"뭐|뭘|무엇|추천|먹을 만한|(?:어떤|무슨) (?:거|것|게|걸|성분)|도움 (?:이 )?(?:될 만한|주는|줄) (?:거|것|게|걸)"
     r"|(?:좋은|도움 (?:이 )?(?:되는|될)) 제품"
 )
-# The choice is of a medicine or a drink ("진통제 뭐 먹어야"), or no choice at all ("좋은 거 아니에요?").
+# The choice is of a medicine, a drink, a meal or a place ("진통제 뭐 먹어야", "감기약이랑 해열제 중에 어떤 거",
+# "카페 추천", "뭐 마시면"), or no choice at all ("좋은 거 아니에요?"). It ends with the clause: in "수면제 추천했는데
+# 그거 말고 뭐 먹으면" the second request is the user's own. "... 뭐 먹을지 (모르겠는데) 추천해 주세요" is one request.
+_SAME_CLAUSE = r"(?:(?!데|지만|때|고\s)[^?!.,\n])"
 _OTHER_CHOICE = _loose(
-    r"(?:약|수면제|유도제|진통제|소염제|해열제|소화제|커피|음료|우유|(?<![수시기])술|(?<![주일년])차)(?:은|는|을|를)? (?:좀|하나)?"
-    r" (?:뭐|뭘|무엇|추천)|좋은 (?:거|것|게) (?:아니|맞)"
+    r"(?:(?:(?<![만예])약|수면제|유도제|진통제|소염제|해열제|소화제|커피|음료수?|우유|(?<![수시기])술|(?<![주일년월\d])차"
+    r"|아침|점심|저녁|야식|카페|식당|맛집|약국|장소|(?<![가-힣])곳)"
+    r"(?:(?: (?:이?랑|하고|[와과,/]) [가-힣a-z0-9]+)? 중(?:에서?|(?![가-힣]))" + _SAME_CLAUSE + r"{0,20}?"
+    r"|(?:은|는|을|를|이|가)? (?:좀|하나만?)? )(?:뭐|뭘|무엇|어떤|무슨|추천|좋은 (?:거|것|게))"
+    r"|(?:뭐|뭘|무엇을?|(?:어떤|무슨) (?:거|것|걸)) (?:를 )?마[시셔실]"
+    r"|마(?:실|시기(?:에)?) " + _SAME_CLAUSE + r"{0,12}?(?:뭐|추천|거|것|게))(?:" + _SAME_CLAUSE + r"*(?:데 )?추천)?"
+    r"|좋은 (?:거|것|게) (?:아니|맞)"
 )
 _RULE_LEAD = "확보된 근거 문서에서 확인한 내용입니다."
 # Does not tell anyone to stop a prescribed medicine.
@@ -731,11 +746,15 @@ If the documents are not enough to answer safely, output WEB_SEARCH_REQUIRED.
         lowered = (question or "").lower()
         normalized = question or ""
         allowed: set[str] = set()
-        if any(needle in lowered or needle in normalized for needle in ("muscle gain", "근육", "근비대")):
+        # 근육통 with a cold is a pain to treat, not muscle to gain; after training, or with a supplement, it may be either
+        muscle = normalized if _SUPPLEMENT_NOUN.search(lowered) or _TRAINING.search(normalized) else normalized.replace("근육통", " ")
+        if "muscle gain" in lowered or any(needle in muscle for needle in ("근육", "근비대")):
             allowed.update(_GOAL_CONTEXT_ENTITY_HINTS["muscle_gain"])
         if any(needle in lowered or needle in normalized for needle in ("pre workout", "pre-workout", "운동 전", "프리워크아웃")):
             allowed.update(_GOAL_CONTEXT_ENTITY_HINTS["pre_workout"])
-        if any(needle in lowered or needle in normalized for needle in ("sleep", "잠", "수면", "theanine", "melatonin", "테아닌", "멜라토닌")):
+        if _SLEEP_WORD.search(normalized) or any(
+            needle in lowered or needle in normalized for needle in ("sleep", "수면", "theanine", "melatonin", "테아닌", "멜라토닌")
+        ):
             allowed.update(_GOAL_CONTEXT_ENTITY_HINTS["sleep"])
         if any(needle in lowered or needle in normalized for needle in ("fatigue", "focus", "피곤", "집중", "비타민b", "비타민 b")):
             allowed.update(_GOAL_CONTEXT_ENTITY_HINTS["fatigue_focus"])
@@ -772,16 +791,21 @@ If the documents are not enough to answer safely, output WEB_SEARCH_REQUIRED.
     def _asks_to_take_something(self, question: str) -> bool:
         if _SUPPLEMENT_NOUN.search(question) or _OPEN_OBJECT.search(question):
             return True
-        return bool(_INTAKE.search(question)) and not _FOOD_REQUEST.search(question)
+        return bool(_INTAKE.search(question)) and not (_FOOD_REQUEST.search(question) or _EATING_OUT.search(question))
 
     def _supplement_goals(self, question: str, parsed: ParsedSupplementQuery) -> set[str]:
         """Ingredients for a goal the user wants something for. Whether a medicine or food they already
-        have serves that goal is a question about it, not a supplement request."""
+        have serves that goal, or which one to have, is a question about it, not a supplement request."""
         if not self._asks_to_take_something(question):
             return set()
-        request = _OTHER_CHOICE.sub(" ", question)
-        if not any(pattern.search(request) for pattern in (_SUPPLEMENT_NOUN, _OPEN_OBJECT, _GOAL_CHOICE)):
-            return set()
+        if not _SUPPLEMENT_NOUN.search(question):
+            request = question
+            for entity in self._context_entities(parsed):
+                if entity.type in {EntityType.DRUG_OR_DRUG_CLASS, EntityType.FOOD_OR_COMPOUND} and len(entity.text) > 1:
+                    request = request.replace(entity.text.lower(), "약")  # 타이레놀 is as much a medicine as 감기약
+            request = _OTHER_CHOICE.sub(" ", request)
+            if not (_OPEN_OBJECT.search(request) or _GOAL_CHOICE.search(request)):
+                return set()
         return self._goal_context_allowed_entities(question, parsed)
 
     def _asks_which_supplement(self, question: str, contexts: list[ParsedEntity]) -> bool:

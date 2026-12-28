@@ -61,7 +61,7 @@ ALIAS_REGISTRY: tuple[AliasEntry, ...] = (
     AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "creatine", ("크레아틴", "creatine")),
     AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "multivitamin", ("종합비타민", "종합 비타민", "멀티비타민", "멀티 비타민", "multivitamin", "multi vitamin")),
     AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "silymarin", ("실리마린", "밀크씨슬", "밀크시슬", "silymarin", "milk thistle")),
-    AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "probiotics", ("유산균", "프로바이오틱스", "프로바이오틱", "probiotic", "probiotics")),
+    AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "probiotics", ("유산균", "유상균", "프로바이오틱스", "프로바이오틱", "probiotic", "probiotics")),
     AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "zinc", ("아연", "zinc", "Zn")),
     AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "calcium", ("칼슘", "calcium", "Ca", "탄산칼슘", "구연산칼슘", "칼마디", "칼마")),
     AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "protein", ("프로틴", "프로테인", "단백질 보충제", "단백질 쉐이크", "단백질 파우더", "웨이", "whey", "whey protein", "protein powder")),
@@ -72,7 +72,7 @@ ALIAS_REGISTRY: tuple[AliasEntry, ...] = (
     AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "biotin", ("비오틴", "biotin")),
     AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "lutein", ("루테인", "마리골드꽃추출물", "lutein")),
     AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "coenzyme q10", ("코엔자임Q10", "코엔자임 Q10", "코엔자임큐텐", "코큐텐", "coenzyme q10", "coq10", "유비퀴놀", "유비퀴논", "ubiquinol", "ubiquinone")),
-    AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "collagen", ("콜라겐", "collagen")),
+    AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "collagen", ("콜라겐", "콜라젠", "collagen")),
     AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "arginine", ("아르기닌", "아르지닌", "arginine")),
     AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "bcaa", ("분지쇄아미노산", "비시에이에이", "비씨에이에이", "bcaa")),
     AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "glutamine", ("글루타민", "glutamine")),
@@ -178,7 +178,7 @@ def _extract_entities(query: str) -> list[ParsedEntity]:
             if (entry.entity_type, entry.canonical) in found_keys:
                 continue
             stem = word[: len(alias)]
-            if stem != alias and len(stem) == len(alias) and _jamo_distance(stem, alias) == 1 and stem[0] == alias[0]:
+            if stem != alias and len(stem) == len(alias) and stem[0] == alias[0] and _is_typo(stem, alias):
                 found.append(ParsedEntity(type=entry.entity_type, canonical=entry.canonical, text=stem))
                 found_keys.add((entry.entity_type, entry.canonical))
     for word in re.findall(r"[a-z][a-z0-9]{5,}", lowered):
@@ -364,8 +364,24 @@ def _is_ascii(value: str) -> bool:
 _CASE_SENSITIVE_ALIASES = {"Mg", "Fe", "Ca", "Zn"}
 # Hangul syllables whose preceding syllable changes the word, e.g. "수술", "기술", "시술", "마술".
 _HANGUL_PREFIX_GUARDED_ALIASES = {"술"}
-# Korean aliases that are prefixes of unrelated words, e.g. "웨이" in "웨이트".
-_KOREAN_SUFFIX_GUARDS = {"웨이": "트"}
+# What follows a noun within one word: nothing, a particle, a product word, or the rest of the question when
+# the spaces are left out ("철분제", "아연언제먹나요"). "웨이팅" and "지하철분실물" go on differently.
+_NOUN_END = re.compile(
+    r"(?![가-힣])|[은는이가을를과와도만의에로나랑]|으로|하고|인|입|부터|까지|보다|제|약|보[충조]|영양|복합|단백"
+    r"|파우더|분말|가루|아이솔|[쉐셰]이크|수치|[함용]량|효[과능]|부작용|추천|같이|함께|언제|먹|복용|섭취|드[시셔]"
+)
+# Other words an alias turns up in.
+_OTHER_READINGS = {
+    # "카페" + 이다 ("카페인데", "카페인가요"), and drinks without caffeine ("디카페인", "카페인 없는 차").
+    # "콜라 제로 카페인" asks about the caffeine.
+    "카페인": re.compile(
+        r"(?<![가-힣])(?:디|무|논|노|제로)카페인"
+        r"|카페인(?=데|[가지](?:요|도|는|라)?(?![가-힣])|\s?(?:줄|프리)(?![가-힣])|\s?곳"
+        r"|(?:이|은)?\s?(?:없는|안\s?(?:든(?![가-힣])|들어(?:간|\s?있는))))"
+    ),
+    # way, not whey: product names are joined as well ("임팩트웨이")
+    "웨이": re.compile(r"(?:서브|노르|하이|런|브로드|게이트)웨이"),
+}
 
 
 def _alias_matches(alias: str, query: str, lowered: str) -> bool:
@@ -380,15 +396,43 @@ def _alias_matches(alias: str, query: str, lowered: str) -> bool:
 
     if alias not in query:
         return False
+    if alias in _OTHER_READINGS:
+        query = _OTHER_READINGS[alias].sub(" ", query)
     for match in re.finditer(re.escape(alias), query):
-        start, end = match.start(), match.end()
-        if alias in _HANGUL_PREFIX_GUARDED_ALIASES and start > 0 and _is_hangul_syllable(query[start - 1]):
+        start, rest = match.start(), query[match.end():]
+        embedded = start > 0 and _is_hangul_syllable(query[start - 1])
+        if embedded and alias in _HANGUL_PREFIX_GUARDED_ALIASES:
             continue
-        suffix_guard = _KOREAN_SUFFIX_GUARDS.get(alias)
-        if suffix_guard and query.startswith(suffix_guard, end):
+        # Two syllables also turn up by chance across a word boundary ("낙엽|산책"), so inside a longer word
+        # they must end like a noun ("해조칼슘은"). Longer names are left alone.
+        if (alias == "웨이" or (embedded and alias in _SHORT_INGREDIENT_ALIASES)) and not (
+                _NOUN_END.match(rest) or rest.startswith(_INGREDIENT_ALIASES)):
             continue
         return True
     return False
+
+
+_INGREDIENT_ALIASES = tuple(
+    alias for entry in ALIAS_REGISTRY if entry.entity_type == EntityType.SUPPLEMENT_INGREDIENT
+    for alias in entry.aliases if not _is_ascii(alias)
+)
+_SHORT_INGREDIENT_ALIASES = {alias for alias in _INGREDIENT_ALIASES if len(alias) == 2}
+
+
+# Jamo easily typed or heard for one another: ㄱㄲㅋ ㄷㄸㅌ ㅂㅃㅍ ㅅㅆ ㅈㅉㅊ, ㅏㅑ ㅐㅒㅔㅖ ㅓㅕ ㅗㅛ ㅜㅠㅡ.
+_CONFUSABLE_JAMO = (
+    {"0", "1", "15"}, {"3", "4", "16"}, {"7", "8", "17"}, {"9", "10"}, {"12", "13", "14"},
+    {"v0", "v2"}, {"v1", "v3", "v5", "v7"}, {"v4", "v6"}, {"v8", "v12"}, {"v13", "v17", "v18"},
+)
+
+
+def _is_typo(stem: str, alias: str) -> bool:
+    """One jamo off. In a short name that usually makes another word (아인슈페너, 오메기떡, 카페입니다), so there
+    only a confusable jamo counts ("철뷴")."""
+    if _jamo_distance(stem, alias) != 1:
+        return False
+    changed = next({a, b} for a, b in zip(_jamo(stem), _jamo(alias)) if a != b)
+    return len(alias) >= 4 or any(changed <= group for group in _CONFUSABLE_JAMO)
 
 
 def _jamo(text: str) -> list[str]:
