@@ -52,8 +52,11 @@ from engines.food.food_reranker import (
     FoodSearchCandidate,
     _CATEGORY_REP_NAMES,
     _COOKING_SUFFIXES,
+    _DISH_HEADS,
+    _DRINK_WORDS,
     _is_drink_text,
     _name_words,
+    _vowel_spelling_variant,
     build_food_candidate_dedupe_key,
     get_food_candidate_name,
     rerank_food_candidates,
@@ -267,7 +270,7 @@ def _searchable_names(csv_path: Path) -> frozenset[str]:
     lookup = _CsvNameLookup(load_food_canonical_index(csv_path))
     in_state = (f"{food}{state}것" for food in lookup.ingredients for state in _STATES)
     return frozenset(in_state).union(lookup.exact, lookup.plain, lookup.variant, lookup.produce, lookup.refused,
-                                     lookup.spellings, map(_name_key, lookup.index.reordered))
+                                     lookup.spellings, map(_name_key, lookup.index.reordered), lookup.by_words)
 
 
 def _median_density_row(meta_top: dict, query: str) -> dict | None:
@@ -470,8 +473,8 @@ def _is_named_with(record: FoodCanonicalRecord, words: tuple[str, ...]) -> bool:
 
 def _query_keys(query: str) -> set[str]:
     """Every key under which the CSV search may look the query up."""
-    key, stated = _name_key(query), _split_state(query)
-    return {key, _spelling_key(key), *([f"{stated[0]}{stated[1]}것"] if stated else [])}
+    key, stated, words = _name_key(query), _split_state(query), _words_key(query)
+    return {key, _spelling_key(key), *([f"{stated[0]}{stated[1]}것"] if stated else []), *([words] if words else [])}
 
 
 class _Ingredient(NamedTuple):
@@ -710,6 +713,110 @@ def _is_sibling_product(meta: dict, query: str) -> bool:
             and not any(_says(name, label) for label in asked))
 
 
+# A descriptor may stand before or after a product name of several words (무가당 하늘솔 콩바 = 하늘솔 콩바 무가당).
+# The words must be the same whole words: 무가당 is not 가당, and a word more or less is another product.
+_WORD_SPLIT_RE = re.compile(r"[\s/,&·ㆍ+]+")
+_MIN_MOVED_WORDS = 3  # a name of two words and its descriptor; "<rep> <word>" rows have FoodCanonicalIndex.reordered
+_PREPARED_WORDS = frozenset(word + end for word in (*_STATES, *_SPOKEN_STATES) for end in ("", "것"))
+# Words that deny the one before them (치즈 없는) or after them (안 매운), other words about the one before
+# (치즈 추가), and those that deny a nutrient on either side (제로 슈거)
+_LEFT_OUT_WORDS = frozenset({
+    "없는", "없이", "없음", "뺀", "빼고", "빠진", "제외", "제외한", "제거", "무첨가", "말고", "아닌", "대신"})
+_NOT_WORDS = frozenset({"안", "덜"})
+_ABOUT_THE_LAST_WORD = _LEFT_OUT_WORDS | {"추가", "추가한", "첨가", "넣은", "든", "들어간", "함유"}
+_ABOUT_THE_NEXT_WORD = _PREPARED_WORDS | _NOT_WORDS
+_ZERO_WORDS = frozenset({"제로", "무", "노", "논", "저", "프리", "로우", "zero", "no", "non", "free", "low"})
+_NUTRIENT_WORDS = frozenset({
+    "당", "당류", "설탕", "슈거", "슈가", "칼로리", "카페인", "지방", "트랜스지방", "나트륨", "소금", "알코올", "알콜",
+    "글루텐", "락토스", "유당", "콜레스테롤", "탄수화물", "단백질",
+    "sugar", "calorie", "calories", "caffeine", "fat", "sodium", "alcohol", "gluten", "lactose"})
+_DISH_WORDS = frozenset({*_DISH_HEADS, *_DRINK_WORDS})
+# Their compounds are dishes too: 식빵, 딸기우유. One syllable also ends other words (설탕, 미국), but for these.
+_DISH_END_RE = re.compile(rf"(?:{'|'.join(sorted({w for w in _DISH_WORDS if len(w) > 1} | {'빵', '밥', '떡'}))})$")
+
+
+def _whole_words(name: str | None) -> tuple[str, ...]:
+    """The words of a name outside its notes, in order and in one spelling; sizes and states are words too."""
+    text = _PAREN_RE.sub(" ", clean_food_index_key(name))
+    return tuple(_spelling_key(word.casefold()) for word in _WORD_SPLIT_RE.split(text) if word)
+
+
+def _words_key(name: str | None) -> str:
+    """One key for a name's words in any order; "" for a name too short to have a moved descriptor, and for one
+    whose notes say more than a package: those are compared as labels (`_is_sibling_product`)."""
+    words = set(_whole_words(name))
+    if len(words) < _MIN_MOVED_WORDS or _labels(name) or any(_read_note(note)[0] for note in _notes(name)):
+        return ""
+    return " ".join(sorted(words))
+
+
+def _bound_words(words: tuple[str, ...]) -> set[tuple[str, str]]:
+    """The word pairs an order must keep: 구운 with what was grilled, 없는 with what is left out, 제로 with 카페인."""
+    pairs = set()
+    for before, word in zip(("", *words), (*words, "")):
+        if before in _ABOUT_THE_NEXT_WORD or word in _ABOUT_THE_LAST_WORD or (
+                (before in _ZERO_WORDS and word in _NUTRIENT_WORDS) or (word in _ZERO_WORDS and before in _NUTRIENT_WORDS)):
+            pairs.add((before, word))
+    return pairs
+
+
+def _denied_words(words: tuple[str, ...]) -> set[str]:
+    """The words a name says the product does not have or is not: 설탕 of 설탕 없는, 슈거 of 제로 슈거, 매운 of 안 매운."""
+    return {before if word in _LEFT_OUT_WORDS or word in _ZERO_WORDS else word for before, word in _bound_words(words)
+            if word in _LEFT_OUT_WORDS or before in _NOT_WORDS or before in _ZERO_WORDS or word in _ZERO_WORDS} - {""}
+
+
+def _is_reworded(asked: tuple[str, ...], words: tuple[str, ...], is_dish) -> bool:
+    """Whether two orders of the same words name one product: at most one run of words has moved, the words that
+    are dishes keep their order (딸기 식빵 우유 is a milk, 우유 딸기 식빵 a bread) and no bound pair is split."""
+    if sorted(asked) != sorted(words):
+        return False
+    moved = [i for i, pair in enumerate(zip(asked, words)) if pair[0] != pair[1]]
+    if not moved:
+        return True
+    ours, theirs = asked[moved[0]:moved[-1] + 1], words[moved[0]:moved[-1] + 1]
+    if all(theirs[i:] + theirs[:i] != ours for i in range(1, len(ours))):
+        return False
+    if asked[0] != words[0] and is_dish(asked[0]):
+        return False  # the table begins with the category too: 식빵 딸기 우유 may be a bread
+    return (list(filter(is_dish, asked)) == list(filter(is_dish, words))
+            and _bound_words(asked) == _bound_words(words))
+
+
+def _telling_words(name: str | None) -> tuple[str, ...]:
+    """The words outside the notes that may tell a product apart: no size, package, state or origin."""
+    return tuple(_spelling_key(word.casefold()) for word in _name_words(clean_food_index_key(name)) if not (
+        _PACK_WORD_RE.match(word) or word in _PREPARED_WORDS or word in _SAME_FOOD_WORDS or word in _SAME_STATE_WORDS))
+
+
+def _tells(words: tuple[str, ...], word: str) -> bool:
+    """Whether the words say `word`, also inside a compound (통밀 in 통밀빵) or with another vowel (쇠고기, 소고기),
+    but not where it is denied: 가당 in 무가당, 카페인 in 디카페인."""
+    return (any(_vowel_spelling_variant(word, other) for other in words)
+            or re.search(rf"(?<![무저비노논디])(?<!제로){re.escape(word)}", "".join(words)) is not None)
+
+
+def _is_sibling_by_words(meta: dict, query: str) -> bool:
+    """`_is_sibling_product` for descriptors written without parentheses, 하늘솔 콩바 가당 for 무가당 하늘솔 콩바:
+    a dish row and the query share a name of two or more words, and each has a descriptor the other does not
+    say, or one denies a word of the other (설탕 없는 하늘솔 콩바, 하늘솔 콩바 설탕). The rep_name in front of a row is
+    its category, no descriptor."""
+    if (meta.get("data_type") or "").startswith("원재료"):
+        return False
+    name = meta.get("name") or ""
+    asked, theirs = _telling_words(query), _telling_words(name)
+    shared = set(asked) & set(theirs)
+    if len(shared) < _MIN_MOVED_WORDS - 1:
+        return False
+    if shared & (_denied_words(asked) ^ _denied_words(theirs)):
+        return True
+    ours = [word for word in asked if word not in shared]
+    added = [word for word in theirs if word not in shared and word not in _telling_words(meta.get("rep_name"))]
+    noted, asked_notes = ([word for label in _labels(text) for word in label] for text in (name, query))
+    return (bool(ours and added) and not any(_tells((*asked, *asked_notes), word) for word in added)
+            and not any(_tells((*theirs, *noted), word) for word in ours))
+
+
 class _CsvNameLookup:
     """Whole-name tables over the canonical CSV rows (values keep the CSV order).
 
@@ -726,6 +833,7 @@ class _CsvNameLookup:
 
     spellings: every name above by its spelling key
     refused:   names the table has, but not for what the bare name means
+    by_words:  dish rows of three or more words, with those words, by the words in any order
     """
 
     def __init__(self, index: FoodCanonicalIndex):
@@ -739,6 +847,8 @@ class _CsvNameLookup:
         self.variety: dict[tuple[str, str], list[FoodCanonicalRecord]] = {}
         self.reps: set[str] = set()
         self.refused: set[str] = set()
+        self.by_words: dict[str, list[tuple[tuple[str, ...], FoodCanonicalRecord]]] = {}
+        self._dish_words: set[str] = set(_DISH_WORDS)  # words that are a dish or a drink by themselves
         rows = [(record, _parse_ingredient(record.metadata)) for name in index.by_name
                 for record in index.lookup(name, limit=None) if record.metadata.get("name") == name]
         self._foods: set[str] = set()
@@ -863,12 +973,17 @@ class _CsvNameLookup:
         meta = record.metadata
         rep_words = _name_words(meta.get("rep_name") or "")
         rep = "".join(rep_words)
+        is_dish = not (meta.get("data_type") or "").startswith("원재료")
         if rep:
             self.reps.add(_name_key(rep))
+            if is_dish:
+                self._dish_words.add(_spelling_key(_name_key(rep)))
         if not _usable_nutrition(meta):
             return
         name = clean_food_index_key(meta["name"])
         self.exact.setdefault(_name_key(name), []).append(record)
+        if is_dish:
+            self._add_words(name, record)
         if item is not None:
             self._add_ingredient(record, item)
             if meta.get("major_category") == _SEAFOOD_CATEGORY:
@@ -891,6 +1006,40 @@ class _CsvNameLookup:
                 dish.endswith((rep, *_REP_HEAD_WORDS.get(rep, ())))
                 or (rep in _CATEGORY_REP_NAMES and _is_drink_text(dish))):
             self.variant.setdefault(_name_key(dish), []).append(record)
+            if name.startswith(meta["rep_name"] + " "):
+                self._add_words(name[len(meta["rep_name"]):], record)
+
+    def _add_words(self, name: str, record: FoodCanonicalRecord):
+        words, rep = _whole_words(name), _whole_words(record.metadata.get("rep_name"))
+        if key := _words_key(name):
+            if words[:len(rep)] == rep and set(rep) <= set(words[len(rep):]):
+                words = words[len(rep):]  # 피자 하와이안 피자 오리지널: the category is said twice
+            rows = self.by_words.setdefault(key, [])
+            if not rows or rows[-1][1] is not record:  # one record counts once under a key
+                rows.append((words, record))
+
+    def _is_dish_word(self, word: str) -> bool:
+        return word in self._dish_words or _DISH_END_RE.search(word) is not None
+
+    def reworded_rows(self, queries) -> list[FoodCanonicalRecord] | None:
+        """The rows whose name has the words of a query in another order; None when there is no such row, [] when
+        the words also name another product (in a third order, or of another category). "<rep> <words>" may be
+        spoken with the category last (콩바 하늘솔 검은콩 -> 하늘솔 검은콩 콩바). A note on the package or
+        temperature must not contradict the row's."""
+        for query in queries:
+            asked, noted = _whole_words(query), {note.casefold() for note in _notes(query)}
+            found, products = [], set()
+            for words, record in self.by_words.get(_words_key(query), ()):
+                rep = _whole_words(record.metadata.get("rep_name"))
+                products.add((words, rep))
+                orders = [words, words[len(rep):] + rep] if words[:len(rep)] == rep else [words]
+                notes = {note.casefold() for note in _notes(record.metadata["name"])}
+                if (not noted or not notes or noted == notes) and any(
+                        _is_reworded(asked, order, self._is_dish_word) for order in orders):
+                    found.append(record)
+            if found:
+                return found if len(products) == 1 else []
+        return None
 
 
 class FoodSearchEngine:
@@ -1148,12 +1297,39 @@ class FoodSearchEngine:
             lookup = self._csv_names = _CsvNameLookup(index)
         return lookup
 
+    @staticmethod
+    def _one_recipe(rows: list[FoodCanonicalRecord], unit) -> Optional[FoodCanonicalRecord]:
+        """The row of one product name in the logged unit, None when its rows are different recipes."""
+        if not rows or _bases_conflict(rows) or _conflicting_recipes(rows):
+            return None  # each finds conflicts the other one lets through
+        return _consensus_row(_rows_for_unit(rows, unit))
+
+    def _reworded_rows(self, queries) -> Optional[list[FoodCanonicalRecord]]:
+        """The rows of a product whose descriptor the user said in another place, for the vector search; None too
+        when the table has a row of the very name, which the ranking finds."""
+        lookup = self._csv_lookup()
+        if lookup is None or any(_spelling_key(_name_key(query)) in lookup.spellings for query in queries):
+            return None
+        return lookup.reworded_rows(queries)
+
+    @staticmethod
+    def _rows_without_a_descriptor(queries, pool) -> list[FoodSearchCandidate]:
+        """What may answer when a sibling told apart by its descriptor ranked first: the dishes of the shared
+        name that say nothing the user did not."""
+        def fits(meta, query):
+            asked, theirs = set(_telling_words(query)), set(_telling_words(meta.get("name")))
+            return (not (meta.get("data_type") or "").startswith("원재료")
+                    and len(theirs & asked) >= _MIN_MOVED_WORDS - 1
+                    and theirs - asked <= set(_telling_words(meta.get("rep_name")))
+                    and not _is_sibling_product(meta, query) and not _is_sibling_by_words(meta, query))
+        return [c for c in pool if any(fits(c.document.metadata or {}, query) for query in queries)]
+
     def _match_csv_row(self, analysis, queries, unit, respelled: bool = False) -> Optional[FoodCanonicalRecord]:
         """The CSV row that names the food, strongest evidence first: the exact name (of the alias
         target, then of the user's words, then in the DB's word order), the name without its state /
-        size, the dish under its category, a raw variety, an ingredient in the state the user named, a
-        listed synonym, another spelling. A name that is known but ambiguous ends the search: weaker
-        evidence must not decide it."""
+        size, the dish under its category, a raw variety, an ingredient in the state the user named, the
+        name with a descriptor moved, a listed synonym, another spelling. A name that is known but
+        ambiguous ends the search: weaker evidence must not decide it."""
         lookup = self._csv_lookup()
         if lookup is None:
             return None
@@ -1170,10 +1346,7 @@ class FoodSearchEngine:
             *((_name_key(record.metadata.get("name")), ()) for record in reordered if record is not None),
         ]:
             if key in lookup.exact and _is_named_with(lookup.exact[key][0], qualifiers):
-                rows = lookup.exact[key]
-                if _bases_conflict(rows) or _conflicting_recipes(rows):
-                    return None  # each finds conflicts the other one lets through
-                return _consensus_row(_rows_for_unit(rows, unit))
+                return self._one_recipe(lookup.exact[key], unit)
         for table in (lookup.plain, lookup.variant, lookup.produce):
             for key in keys:
                 if key in table:
@@ -1182,6 +1355,9 @@ class FoodSearchEngine:
             rows = lookup.rows_in_state(food, state, qualifiers)
             if rows is not None:
                 return _consensus_row(_rows_for_unit(rows, unit)) if rows else None
+        reworded = lookup.reworded_rows(queries)
+        if reworded is not None:
+            return self._one_recipe(reworded, unit)
         if analysis.protected:
             return None
         for query, key in zip(queries, keys):
@@ -1311,6 +1487,14 @@ class FoodSearchEngine:
                 dict(record.metadata), 1.0, analysis.normalized_query, food_name, amount, unit, small_portion,
                 whole_name=True)
 
+        reworded = self._reworded_rows(search_queries)
+        if reworded is not None:
+            # The ranking counts shared words only: a sibling (하늘솔 콩바 가당) ties with the product itself.
+            record = self._one_recipe(reworded, unit)
+            return record and self._nutrition_result(
+                dict(record.metadata), 1.0, analysis.normalized_query, food_name, amount, unit, small_portion,
+                whole_name=True)
+
         canonical_candidates = self._lookup_canonical_candidates(analysis)
         vector_candidates = self._collect_candidates(result_groups, search_queries)
         pool = self._dedupe_candidates(
@@ -1345,6 +1529,10 @@ class FoodSearchEngine:
                     whole_name=True)
             candidates = rerank_food_candidates(
                 analysis, self._same_product_candidates(search_queries, pool), final_k=FOOD_SEARCH_FINAL_K)
+        if candidates and all(_is_sibling_by_words(candidates[0].document.metadata or {}, query)
+                              for query in search_queries):
+            candidates = rerank_food_candidates(
+                analysis, self._rows_without_a_descriptor(search_queries, pool), final_k=FOOD_SEARCH_FINAL_K)
         if not candidates:
             return None
         candidates = self._prefer_basis_unit(candidates, unit)
