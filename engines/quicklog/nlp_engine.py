@@ -271,6 +271,10 @@ _NOT_ADDED = (r"(?!(?:[^,.\n]|\.\d)*(?:(?<!정)도(?=[\s,.]|$)|까지|추가|전
 # The next lift with at most two describing words, none of them a connective: "레그 프레스", not "싶어서 스쿼트".
 _NEXT_LIFT = (rf"(?:(?!싶|\S*[가서고데만다어요에뒤후음]\s)[^\s\d,.]+ ){{0,2}}[^\s\d,.]*{_LIFT}(?: ?머신)?")
 _REASON = r"[은는] (?:(?![고데만] )[^\d,.\n]){1,20}(?:서|때문에)"
+# Only known describing words, so that "내일 쉬니까 스쿼트 80kg" is not read as a plan to squat.
+_DESCRIBED_LIFT = (r"(?:(?:덤벨|바벨|케이블|머신|스미스|케틀벨|인클라인|디클라인|프론트|백|벤치|레그|숄더|체스트|힙|랫"
+                   rf"|레터럴|루마니안|불가리안|사이드|오버헤드|밀리터리) ){{0,2}}[^\s\d,.]*{_LIFT}(?: ?머신)?")
+_BODY = r"(?:무릎|허리|어깨|손목|팔꿈치|발목|목|등|가슴|골반|고관절|몸)"
 
 _SENTENCE_SPLIT = re.compile(r"[.!?](?=\s|$)|\n")
 # Connectives stay on the left clause so that "안 하고" keeps its negation.
@@ -286,6 +290,10 @@ _WORKOUT_SPLIT = re.compile(
     # "스쿼트 5세트 후 무릎이 아파서 런지는 할 수 없었어": the refusal is about what follows only.
     rf"|(?:(?<=[트회번한] [후뒤])|(?<=[트회번한] [후뒤]에))\s+(?=(?:[^\d,.\n]*{_LIFT}|\d+(?:\.\d+)? ?{_UNIT})"
     rf"(?:[은는을를도]|{_REASON})? ?(?:할 수 없|못 ?[했함하해]|안 ?[했함하해]|하지 ?(?:못|않)))"
+    # "벤치 60kg 3세트 스쿼트는 못 했어" refuses the squat only, but "스쿼트도 못 했어" refuses both.
+    r"|(?:(?<=\d[세셋]트|\d [회번])|(?<=\d [세셋]트|[세셋]트 함)|(?<=\d[회번])|(?<=[세셋]트 완료))\s+"
+    rf"(?=(?:{_DESCRIBED_LIFT}|(?:{_BODY} )?(?:스트레칭|유산소|보호대|벨트|스트랩))(?:[은는]|{_REASON})"
+    r" ?(?:할 수 없|못 ?[했함하해]|안 ?[했함하해]|하지 ?(?:못|않)|취소|생략|스킵|패스|포기))"
     r"|\s+(?=다음\s?(?:엔|에는|번엔|번에는) (?:\d|\S*(?:증량|무게|올려)))", re.I)
 # A pause between sets is not a skipped workout.
 _REST_BREAK = re.compile(
@@ -342,12 +350,13 @@ _UNDONE = re.compile(
     rf"|(?:{_COUNTED}(?:[은는을를도]|[은는] \D*(?:서|때문에))? ?|^\D*)"
     r"(?<!게 |로 |잘 |히 |더 |상 )(?<!많이 |오래 |깊이 |게는 |로는 |더는 |상은 |밖에 )"
     r"((?<![가-힣])할 수 없(?:었\S{0,3}|어서|어요?|다|음|고|습니다)[\Wㄱ-ㅣ]*$)"
-    rf"|(?:{_COUNTED}|^\S+|^\D*{_LIFT})(?<![다자라냐])[은는]\s*(생각만\s*(?:했|하고))"
+    rf"|(?:{_COUNTED}|^\S+|^\D*{_LIFT})(?<![다자라냐])[은는]\s*((?:생각|구경)만\s*(?:했|하고))"
     # "피곤해서 스쿼트 없이" leaves out the squat, but "스쿼트 후에 런지 없이" still did it.
     rf"|^(?:(?!{_LIFT}(?:으?로|만|[은는을를])?\s(?!{_LIFT} ?없이)|{_LIFT}(?:하고|해서|하며)|[후뒤음]에? |고 )\D)*"
     rf"{_LIFT}( 없이)$", re.I)
 _NOT_REFUSAL = re.compile(
-    r"(?:쉬|멈추|포기하|무리하|과하|심하|피곤하|빼먹|거르|미루|건너뛰|스킵하|생략하|취소하)지도?\s*(?:않|못)\S*"
+    r"(?:쉬|멈추|포기하|무리하|과하|심하|피곤하|불편하|뻐근하|느끼|빼먹|거르|미루|건너뛰|스킵하|생략하|취소하)지[는도]?\s*(?:않|못)\S*"
+    r"|(?:그만두|포기하|멈추)고 ?싶었(?:지만|는데|으나)"
     r"|(?<!동)안\s*쉬\S*|쉼\s*없이|쉬었(?:으니|더니)\S*|장난\s*아니\S*|뿐만?\s*아니라|말고도|못\s*해도(?=\s*\d)"
     r"|(?:계획|예정|목표)(?:한|된|했던)?\s*대로|(?:포기|스킵|취소|생략)\s*없이"
     r"|(?:워밍업|웜업)\s*(?:세트\s*)?[은는]?\s*(?:제외|빼고|생략|스킵)\S*"
@@ -386,7 +395,7 @@ _CONTEXT = re.compile(
 _HEALTH_NOTE = re.compile(r"\s+\S+\s+(?:통증|부상|수술)\S*.*$")
 _HEALTH_REMARK = re.compile(r"통증|부상|수술|아[파픈프]|때문")
 _LEAD_WORDS = re.compile(
-    r"^(?:(?:오늘은?|어제는?|그리고|또|오전|오후|실제로는?|결국|겨우|각각?|\d+\s*(?:초|분|시간)\S*|\S+려고"
+    r"^(?:(?:오늘은?|어제는?|나[는도]|난|저[는도]|내가|제가|그리고|또|오전|오후|실제로는?|결국|겨우|각각?|\d+\s*(?:초|분|시간)\S*|\S+려고"
     r"|(?:(?:시간|체력|힘|몸|허리|무릎|어깨|손목)\S? )?\S*(?:들어|없어|이어|파|해|거워|려워)서"
     r"|today|yesterday|i|did|of)(?:\s+|$))+", re.I)
 _TRAILING = re.compile(
@@ -439,14 +448,49 @@ _STATED_RUN = rf"{_STATED}(?:(?:씩|으?로)? ?[x×*]? ?{_STATED}){{0,2}}"
 _FINISHED = re.compile(
     rf"{_COUNTED}[은는을를도만씩]? ?(?:함|완료(?:함|했음)?|했(?:네요?|지요?|당|슴|으니까?)) ", re.I)
 _COMING_DAY = r"(?:내일|모레|다음 ?주(?:에|부터))(?:은|는|엔|에는)?"
-# Only known describing words, so that "내일 쉬니까 스쿼트 80kg" is not read as a plan to squat.
-_PLANNED_NAME = (r"(?:(?:덤벨|바벨|케이블|머신|스미스|케틀벨|인클라인|디클라인|프론트|백|벤치|레그|숄더|체스트|힙|랫"
-                 rf"|레터럴|루마니안|불가리안|사이드|오버헤드|밀리터리) ){{0,2}}[^\s\d,.]*{_LIFT}(?: ?머신)?[은는을를도]?")
+_PLANNED_NAME = rf"{_DESCRIBED_LIFT}[은는을를도]?"
 _INTENTION = (r"(?:할 ?(?:예정|계획|생각|거)|예정|계획)(?:이야|이다|이에요|입니다|임|야|예요|에요)?"
               r"|하기로 ?(?:함|했어요?|했음|했다|했습니다)|하려고 ?(?:함|해요?|합니다)?")
 _ONLY_PLANNED = re.compile(
     rf"(?:(?:{_COMING_DAY} {_PLANNED_NAME}|{_PLANNED_NAME} {_COMING_DAY})(?: {_STATED_RUN}씩?[은는을를도]?)?(?: ?(?:{_INTENTION}))?"
     rf"|{_PLANNED_NAME} {_STATED_RUN}씩?[은는을를도]? ?(?:{_INTENTION}))[\Wㄱ-ㅣ]*", re.I)
+# "벤치 60kg 3세트 증량은 안 했어" denies more load only. In "벤치 90kg로 증량은 못 했어" the number was not reached,
+# so sets or reps must come first. Words in between are listed: "3세트 할 예정 증량은 안 하고" is still a plan.
+_NOT_RAISED = re.compile(
+    rf"((?:\d ?(?:세트|셋트|회|번)|\d ?[x×*] ?\d+)[은는을를도]?"
+    rf"|{_LIFT}(?= [^\d,.\n]*(?:고|지만|는데) \d+(?:\.\d+)? ?{_UNIT})) "
+    rf"(?:(?:{_BODY}|통증|무게|중량|신?기록|때문에|무리하게|굳이|더|오늘|아직|\d+(?:\.\d+)? ?(?:kg|키로|킬로)(?:으?로|까지)?)[이가은는]? )*"
+    r"(?:(?:증량|갱신)[은는을를도]? ?(?:(?:안|못) ?[했함한하해]|하지[는도]? ?[않못]|포기|보류|생략|취소|스킵)"
+    r"|(?:무게|중량|횟수)[은는을를도]? (?:더 )?(?:올리|늘리|높이)지[는도]? ?[않못])"
+    r"(?:[가-힣]*(고|지만|는데)(?= [^,.!?\n]*\d)|[가-힣]*)", re.I)
+_SELF = r"(?:나는|난|저는|내가|제가|나도|저도)"
+# "친구는 스쿼트 100kg 5세트 했고 나는 벤치 했어". Being told, shown or helped by somebody is still the user's own
+# lift, and so is "친구가 5세트 했고 나도 했어".
+_SOMEONE_ELSE = re.compile(
+    r"(?<![가-힣])(?:(?:내|제|우리) )?(?:(?:남자|여자)?친구|지인|남편|아내|와이프|[남여]친|형|누나|언니|오빠|[남여]?동생|아빠|엄마"
+    r"|아버지|어머니|동료|파트너|트레이너|코치|관장|선생|회원|(?:옆|다른) ?사람)(?:님|들|분)?(?:[은는이가]|께서는?) "
+    rf"(?![^\n]*(?:나도|저도)(?! {_PLANNED_NAME} ?\d)|(?:[^.!?\n]|\.\d)*(?:같이|함께|둘 ?다|따라|그대로))"
+    rf"(?:(?:오늘|어제)[은는도]? )?({_PLANNED_NAME}(?: \d+ ?[분초]씩?)?(?: {_STATED_RUN}씩?[은는을를도]?)?)"
+    r"(?: ?(?:(?:다|모두|전부) )?(?:(?:했|하셨|시범을? ?(?:보여 ?(?:줬|주셨)|보였))"
+    r"(?:고|어요?|다|습니다|음|는데|지만|대요?|네요?)|하시?더라(?:[고구]요?)?)(?![가-힣])"
+    rf"| ?하(?:고|길래|는 (?:동안|사이|(?:걸|거|것을) 보고))(?= {_SELF} )|[,.]?(?=\s{_SELF} ))", re.I)
+_LATER = r"(?:내일|모레|나중|다음(?: ?(?:주|번|날|기회))?)(?:으?로|에)"
+# Put off, given up, never started, only imagined or taken back. The phrase has to follow the lift or its count:
+# "3세트 하고 그만뒀어" and "3세트 했어. 더 했더라면" were done. Giving up needs a marker, as in "5세트는 접고".
+_CALLED_OFF = re.compile(
+    rf"({_COUNTED}|{_LIFT})(?:[은는을를도]|까지|{_REASON})?,? ?(?:"
+    rf"(?:{_LATER} ?)?연기(?:했(?!다가)|함|하고(?! ?싶))"
+    rf"|{_LATER} ?(?:넘(?:겼(?!다가)|김|기고(?! ?싶))|미(?:뤘(?!다가)|룸))"
+    r"|(?<=[은는을를서에] )(?:(?:그만|관)(?:뒀(?!다가)|두고(?! ?싶))|접(?:었(?!다가)|고(?! ?싶)))"
+    r"|(?:손도|엄두[도가]) ?(?:못|안) ?(?:댔|대고|냈|내고|났|나서)|아직(?=이[고야에지]|임|인데)"
+    r"|한 적[이도은]? ?없(?=(?:어요?|다|음|습니다|고)(?![가-힣]))"
+    r"|했을 ?텐데|했(?:더라|다)면(?: 좋았을 ?(?:텐데|걸|것))?|했으면 좋(?:았을 ?(?:텐데|걸|것)|겠)"
+    r"|할 ?뻔|(?:하면|한다면) (?=어떨|좋[을겠]|될까)"
+    r"|했다(?:고 착각|는 ?(?:건|거|것은) ?(?:거짓|착각))"
+    r"|(?:기록[은을]? ?)?(?:삭제|지워|빼) ?(?:해 ?)?(?:줘|주세요)(?!서))[가-힣]*", re.I)
+# "컨디션 좋았다면 스쿼트 5세트 했을 거야"; without a condition it may be a guess about a lift that was done.
+_COUNTERFACTUAL = re.compile(
+    rf"(면 (?:[^,.\n]|\.\d)*?(?:{_COUNTED}|{_LIFT}))[은는을를도]? ?했을 ?(?:거|것|걸|테|듯)[가-힣]*(?: 같[가-힣]*)?", re.I)
 # One record of a log without prose: a name, then its numbers, then its outcome.
 _PLAIN_RECORD = re.compile(
     rf"(?P<name>[^\W\d]+(?: [^\W\d]+){{0,3}}) ?:? ?(?P<numbers>{_STATED_RUN})씩?"
@@ -543,6 +587,9 @@ def _plan_apart(part: str) -> list[str]:
 def _clauses(text: str) -> list[_Clause]:
     """Split a log so that a refusal, plan or correction only covers the movement it describes."""
     text = _REST_BREAK.sub(", ", re.sub(r"[^\S\n]+", " ", text))
+    text = _NOT_RAISED.sub(lambda match: f"{match[1]} 하고" if match[2] else match[1], text)
+    text = _deny(_CALLED_OFF, r"\1 안 했고, ", _SOMEONE_ELSE.sub(r", \1 안 했고, ", text))
+    text = _deny(_COUNTERFACTUAL, r"\1 안 했고, ", text)
     text = _deny(_GAVE_UP, r"\1 할 수 없어서", _CANNOT.sub("할 수 없", text))
     text = _SWAPPED.sub(r"\1 아니고 ", _REVISED.sub("", text))
     text = _CORRECTED.sub(r"\1 아니고 ", _deny(_MISREPORTED, r"\1 아니고 ", text))
