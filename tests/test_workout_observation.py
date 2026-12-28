@@ -217,3 +217,16 @@ def test_retraction_with_no_new_movement_reaches_back(model, offline, suffix):
 def test_another_movement_and_rest_do_not_cancel_a_completed_set(model):
     assert _names(model("풀업 5회 3세트 했고, 오늘은 스쿼트 안 했어", "풀업", "스쿼트")) == ["풀업"]
     assert _names(model("풀업 3세트 완료, 잠깐 쉬었어", "풀업")) == ["풀업"]
+
+
+@pytest.mark.parametrize("adverb", ["아직", "아직도", "여전히", "현재까지", "실제로는", "전혀"])
+def test_unperformed_recommendation_or_intention_is_not_a_record(model, offline, adverb):
+    text = f"런지 12회 2세트 추천 받았는데 {adverb} 안 했어"
+    assert _names(model(text, "런지")) == []
+    assert offline(text) == []
+
+
+def test_a_later_denial_keeps_completed_work_but_not_the_suggestion(model, offline):
+    text = "풀업 3세트 완료. 버피 8회 추천 받았는데 아직 못 했어"
+    assert _names(model(text, "풀업", "버피")) == ["풀업"]
+    assert offline(text) == [("풀업", None, 3, None)]
