@@ -747,6 +747,7 @@ def _profile_timing(text: str) -> dict[str, str]:
 
 
 def _select_timing_lines(question: str, timing: dict[str, str]) -> list[str]:
+    """The general line and one line for each context the question names, as far as the profile documents it."""
     keys: list[str] = []
     if any(needle in question for needle in _MEAL_NEEDLES):
         keys.extend(["general", "with_food"])
@@ -757,7 +758,7 @@ def _select_timing_lines(question: str, timing: dict[str, str]) -> list[str]:
     if not keys:
         keys.append("general")
     lines = [timing[key] for key in dict.fromkeys(keys) if timing.get(key)]
-    return list(dict.fromkeys(lines))[:2]
+    return list(dict.fromkeys(lines))
 
 
 def _caution_keywords(question: str, parsed_query: ParsedSupplementQuery) -> set[str]:
@@ -843,11 +844,9 @@ def _grounded_answer_from_entity_docs(question: str, parsed_query: ParsedSupplem
         lines = [_as_sentence(line) for line in dict.fromkeys(lines) if line]
         if not lines:
             continue
-        if len(entities) > 1:
-            label = _entity_label(entity.canonical)
-            profile_lines.append(f"{label}: " + " ".join(lines))
-        else:
-            profile_lines.extend(lines)
+        # one piece per ingredient: the limit below must not cut its spacing or caution off behind several timing lines
+        label = f"{_entity_label(entity.canonical)}: " if len(entities) > 1 else ""
+        profile_lines.append(label + " ".join(lines))
 
     if not rule_lines and not profile_lines:
         return ""
