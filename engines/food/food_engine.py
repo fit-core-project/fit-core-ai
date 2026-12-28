@@ -551,6 +551,26 @@ def _has_all_macros(record: FoodCanonicalRecord) -> bool:
     return all(record.metadata.get(key) is not None for key in _MACRO_KEYS)
 
 
+_SET_KEYS = (*_MACRO_KEYS, "kcal", "sugar_g", "fiber_g", "sodium_mg")  # what one row gives the log
+_MAX_KCAL_PER_G = 9.0
+_MAX_G_PER_BASIS_UNIT = {"g": 1.0, "ml": 1.5}  # honey weighs 1.4 g per ml
+
+
+def _is_complete_and_possible(meta: dict) -> bool:
+    """Whether a row can stand by itself, with no other row to confirm it: its energy and all macros are measured,
+    no value is negative or no number, the macros are not more than the food itself and give about that energy (not
+    kJ; a spirit, whose energy is in none of them, is left to the caller's estimate too)."""
+    values = [meta[key] for key in _SET_KEYS if meta.get(key) is not None]
+    if (any(meta.get(key) is None for key in ("kcal", "basis_value", *_MACRO_KEYS))
+            or not all(math.isfinite(value) and value >= 0 for value in (*values, meta["basis_value"]))):
+        return False
+    grams = meta["basis_value"] * _MAX_G_PER_BASIS_UNIT[meta["basis_unit"]]
+    if not 0 < grams >= sum(meta[key] for key in _MACRO_KEYS) or meta["kcal"] > grams * _MAX_KCAL_PER_G:
+        return False
+    total, *parts = _energy_profile(meta)
+    return abs(total - sum(parts)) <= max(_NEAR_ZERO_KCAL, max(total, sum(parts)) * _MEDIAN_MAX_DEVIATION)
+
+
 def _energy_profile(meta: dict) -> list[float | None]:
     """kcal per 100 of the basis: the total, then the part from protein, carbs and fat. None: unknown.
     A blank total is the sum of the parts, unless one is blank too or all are 0 (a spirit)."""
@@ -592,11 +612,13 @@ def _conflicting_recipes(rows: list[FoodCanonicalRecord]) -> bool:
     if all((_energy_profile(row.metadata)[0] or 0.0) <= _NEAR_ZERO_KCAL and row.metadata.get("kcal") is not None
            for row in rows):
         return False  # black coffee, plain tea
+    return _values_differ([row.metadata for row in rows])
+
+
+def _values_differ(metas: list[dict]) -> bool:
+    """Whether the energy or a macro per 100 of the basis differs by more than rounding and minor variation."""
     for key in ("kcal", *_MACRO_KEYS):
-        values = [
-            row.metadata[key] * 100.0 / (row.metadata.get("basis_value") or 100.0)
-            for row in rows if row.metadata.get(key) is not None
-        ]
+        values = [meta[key] * 100.0 / (meta.get("basis_value") or 100.0) for meta in metas if meta.get(key) is not None]
         if values and max(values) - min(values) > max(1.0, max(values) * 0.15):
             return True
     return False
@@ -620,12 +642,30 @@ def _bases_conflict(rows: list[FoodCanonicalRecord]) -> bool:
     by_basis: dict[str, list[list[float | None]]] = {}
     for row in rows:
         by_basis.setdefault(row.metadata.get("basis_unit") or "g", []).append(_energy_profile(row.metadata))
+    return not all(_may_be_one_dish(a, b) for a in by_basis.get("g", ()) for b in by_basis.get("ml", ()))
 
-    def one_dish(a, b):
-        energy = max(a[0] or 0.0, b[0] or 0.0)
-        return (_profile_gap(a, b) <= max(_NEAR_ZERO_KCAL, energy * _MEDIAN_MAX_DEVIATION)
-                and _same_macros(a, b))
-    return not all(one_dish(a, b) for a in by_basis.get("g", ()) for b in by_basis.get("ml", ()))
+
+def _may_be_one_dish(a: list[float | None], b: list[float | None]) -> bool:
+    """Whether two profiles are no further apart than two rows of one dish may be, and made of the same macros."""
+    energy = max(a[0] or 0.0, b[0] or 0.0)
+    return _profile_gap(a, b) <= max(_NEAR_ZERO_KCAL, energy * _MEDIAN_MAX_DEVIATION) and _same_macros(a, b)
+
+
+# Two light soups can be another dish to an estimate and still lie almost as near as the right one.
+_CLEARLY_NEARER = 2.0
+
+
+def _bears_out(estimate: dict, measured: dict, other: dict) -> bool:
+    """Whether an estimate made without the table supports `measured` against `other`, the recipe of the same name
+    on the other basis. It must agree with every value of `measured` as closely as the g and ml rows of one recipe
+    do (the strict limit), while `other` is another dish to it even by the loose one, and at least twice as far.
+    An estimate with a blank or impossible value, or of 0 only (how the model says "no data"), supports nothing."""
+    macros = [estimate.get(key) for key in _MACRO_KEYS]
+    if None in macros or not any(macros) or not _usable_nutrition(estimate) or _values_differ([estimate, measured]):
+        return False
+    profile, near, far = map(_energy_profile, (estimate, measured, other))
+    return (_may_be_one_dish(profile, near) and not _may_be_one_dish(profile, far)
+            and _profile_gap(profile, far) >= _CLEARLY_NEARER * _profile_gap(profile, near))
 
 
 def _agreeing_rows(records: list[FoodCanonicalRecord]) -> list[tuple[list[float | None], FoodCanonicalRecord]]:
@@ -821,6 +861,7 @@ class _CsvNameLookup:
     """Whole-name tables over the canonical CSV rows (values keep the CSV order).
 
     exact:   the row name, ignoring spaces
+    named:   the same with the rows that have no usable nutrition: they show that a name is ambiguous
     plain:   the name without parentheticals, cooking state and size words (바나나 생것 -> 바나나)
     variant: "<rep> <dish>" rows whose second part is a dish of that category by itself
              (떡볶이 치즈떡볶이 -> 치즈떡볶이); 햄버거 치킨 is not 치킨, 주스 오렌지 is not 오렌지
@@ -839,6 +880,7 @@ class _CsvNameLookup:
     def __init__(self, index: FoodCanonicalIndex):
         self.index = index
         self.exact: dict[str, list[FoodCanonicalRecord]] = {}
+        self.named: dict[str, list[FoodCanonicalRecord]] = {}
         self.plain: dict[str, list[FoodCanonicalRecord]] = {}
         self.variant: dict[str, list[FoodCanonicalRecord]] = {}
         self.produce: dict[str, list[FoodCanonicalRecord]] = {}
@@ -978,6 +1020,7 @@ class _CsvNameLookup:
             self.reps.add(_name_key(rep))
             if is_dish:
                 self._dish_words.add(_spelling_key(_name_key(rep)))
+        self.named.setdefault(_name_key(meta.get("name")), []).append(record)
         if not _usable_nutrition(meta):
             return
         name = clean_food_index_key(meta["name"])
@@ -1569,17 +1612,60 @@ class FoodSearchEngine:
         return self._nutrition_result(
             meta_top, similarity, analysis.normalized_query, food_name, amount, unit, small_portion)
 
+    def has_conflicting_bases(self, food_name: str | None) -> bool:
+        """Whether the rows of this name per 100 g and per 100 ml are different recipes. A row of that name found by
+        its basis is then a guess: a stew is weighed or poured whatever is in it."""
+        lookup = self._csv_lookup()
+        if lookup is None or not food_name:
+            return False
+        keys = map(_name_key, build_food_search_queries(food_name))
+        rows = next((lookup.exact[key] for key in keys if key in lookup.exact), [])
+        return _bases_conflict(rows) or _conflicting_recipes(rows)
+
+    def measured_nutrition(self, food_name: str, amount, unit, estimate: dict) -> Optional[dict]:
+        """The nutrition of a portion the user weighed or poured, when the rows of that very name per 100 g and per
+        100 ml are different recipes, and `estimate` bears out the one of the logged basis (see `_bears_out`). None
+        for everything else: the unit alone does not tell the recipe.
+
+        `estimate` has the macros and kcal of the whole portion (the keys of the result) from a source other than
+        this table. The caller must know that the measure is the user's own."""
+        lookup, want, grams = self._csv_lookup(), preferred_basis_unit(unit), resolve_portion_grams(None, amount, unit)
+        if (lookup is None or not grams or portion_confidence(None, amount, unit) != "explicit"
+                or not self.has_conflicting_bases(food_name)):
+            return None
+        key, query = _name_key(food_name), build_food_search_queries(food_name)[0]
+        if _name_key(query) != key:
+            return None  # an alias rule makes it another food
+        rows = sorted((record.metadata for record in lookup.named.get(key, ())), key=lambda meta: meta["basis_unit"] != want)
+        said = "".join(food_name.split()).casefold()
+        if (sorted(meta["basis_unit"] for meta in rows) != ["g", "ml"]
+                or len({(meta.get("rep_name"), meta.get("data_type")) for meta in rows}) > 1
+                or any("".join(meta["name"].split()).casefold() != said for meta in rows)
+                or not all(map(_is_complete_and_possible, rows))):
+            return None  # not one food in two recipes, or a row that can be neither confirmed nor ruled out
+        measured, other = rows
+        eaten = {"basis_value": grams, "protein_g": estimate.get("protein_g"), "carb_g": estimate.get("carbs_g"),
+                 "fat_g": estimate.get("fat_g"), "kcal": estimate.get("kcal")}
+        if not _bears_out(eaten, measured, other):
+            return None
+        return self._nutrition_result(dict(measured), 1.0, query, food_name, amount, unit, False,
+                                      whole_name=True, as_it_is=True)
+
     def _nutrition_result(self, meta_top: dict, similarity: float, normalized_query: str, food_name: str,
-                          amount, unit, small_portion: bool, whole_name: bool = False) -> Optional[dict]:
-        """The matched row scaled to the eaten portion (shared by the vector and the CSV-only path)."""
+                          amount, unit, small_portion: bool, whole_name: bool = False,
+                          as_it_is: bool = False) -> Optional[dict]:
+        """The matched row scaled to the eaten portion (shared by the vector and the CSV-only path). `as_it_is`: the
+        row is the measured food, never replaced by a typical variant or a cooked sibling."""
         key = _name_key(normalized_query)
         meta = meta_top
         # A row named by the whole query is that recipe and keeps its own macros: rows that only contain
         # the name (떡볶이 매운치즈떡볶이 for 치즈떡볶이) are other dishes. The bare rep_name says no
         # recipe, so its row may still be an outlier among the variants.
-        if key == _name_key(meta.get("rep_name")) or not (whole_name or key == _name_key(meta.get("name"))):
+        if not as_it_is and (
+                key == _name_key(meta.get("rep_name")) or not (whole_name or key == _name_key(meta.get("name")))):
             meta = _median_density_row(meta_top, normalized_query) or meta_top
-        meta = self._cooked_sibling(meta, food_name) or meta
+        if not as_it_is:
+            meta = self._cooked_sibling(meta, food_name) or meta
         if meta is not meta_top:
             # the replacement may be on the other basis, or have conflicting duplicates, too
             meta = self._settle_duplicates(self._in_logged_basis(meta, unit))

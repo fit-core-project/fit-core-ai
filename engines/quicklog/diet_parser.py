@@ -77,6 +77,8 @@ class DietParseItem(BaseModel):
     _side_of: Optional[str] = PrivateAttr(default=None)      # part of this main dish's set / tray
     # Grams the LLM's macros were made for, once amount/unit are the user's count ("1그릇" for 410 g).
     _weighed: Optional[float] = PrivateAttr(default=None)
+    # (food_name, amount, unit) when the user wrote this weight or volume of this very food; see `_mark_measured`.
+    _measured: Optional[tuple] = PrivateAttr(default=None)
 
 
 class ParsedDietLog(BaseModel):
@@ -1931,6 +1933,71 @@ def _small_portion_names(parsed: ParsedDietLog, user_text: str) -> frozenset:
     return frozenset(names)
 
 
+# Next to a measured food: a note, nutrition the user states, a state or step that its name does not tell, or
+# another recipe ("200g(말린 것)", "200g 300kcal", "200g 튀긴 거", "200g 두부 빼고", "200g 건더기만").
+_ANOTHER_FACT_RE = re.compile(
+    r"[(（]|(?i:kcal)|칼로리|단백질|탄수화물|지방|(?:생|날)\s*(?:것|거|으로)|말[린려렸]|마른|튀[긴겨겼]|볶[은아았]|구[운워웠]|삶[은아았]|[찐쪄쪘]|데[친쳐쳤]|졸[인여였]|얼[린려렸]"
+    r"|빼[고서]|뺀|없이|대신|추가|넣[은고어었]|섞[은고어었]|건더기|국물")
+
+
+def _measure(amount, unit: str | None) -> tuple[str, float] | None:
+    """A weight or volume as (basis, g or ml): ("g", 200.0) for 0.2 kg. None for a count, a cup, a 근 (whose weight
+    depends on the food), a length or a milligram, and for no or an impossible amount."""
+    if not (is_measure_unit(unit) and _measures_portion(unit)):
+        return None
+    size = resolve_portion_grams(None, amount, unit)
+    return (preferred_basis_unit(unit), round(size, 3)) if size else None
+
+
+def _mark_measured(parsed: ParsedDietLog, user_text: str) -> ParsedDietLog:
+    """`parsed` with the items marked whose weight or volume stands right behind their name in the text. Any doubt
+    leaves an item unmarked, and so with the general search: a measure only the LLM gives, a second amount, a name the
+    text says more about than the item does ("매운 콩수프 200g" logged as 콩수프), another state or recipe."""
+    view, written = _TextView(parsed.items, user_text), _deterministic_diet_parse(user_text).items
+    keys = [_compact_name(item.food_name).casefold() for item in parsed.items]
+    marked = []
+    for index, item in enumerate(parsed.items):
+        size, spots = _measure(item.amount, item.unit), [n for n, owner in enumerate(view.owners) if owner == index]
+        said = [_measure(w.amount, w.unit) for w in written if _compact_name(w.food_name).casefold() == keys[index]]
+        if (size and len(spots) == 1 and size in said and len(said) == keys.count(keys[index])
+                and _stands_alone(view, spots[0], size) and _size_factor(item.food_name, user_text) == 1.0):
+            item = item.model_copy()
+            item._measured = (item.food_name, item.amount, item.unit)
+        marked.append(item)
+    return ParsedDietLog(items=marked)
+
+
+def _stands_alone(view: "_TextView", n: int, size: tuple[str, float]) -> bool:
+    """Mention `n` is followed by `size`, and nothing up to the foods beside it gives another amount or state."""
+    qty, before = view.quantity_after(n), view.quantity_after(n - 1) if n else None
+    if qty is None or _measure(float(qty["n"]), qty["unit"]) != size:
+        return False
+    start = view.mentions[n][0]
+    begin = before.end() if before else view.mentions[n - 1][1] if n else 0
+    end = view.mentions[n + 1][0] if n + 1 < len(view.mentions) else len(view.text)
+    return not (_QTY_RE.search(view.text, begin, start) or _QTY_RE.search(view.text, qty.end(), end)
+                or _ANOTHER_FACT_RE.search(view.text, max(begin, view.clause_start(start)), start)
+                or _ANOTHER_FACT_RE.search(view.text, qty.end(), end))
+
+
+def _measured_hit(engine, item: DietParseItem):
+    """The row of the basis the user measured in, for a food whose g and ml rows are different recipes, if the
+    model's estimate bears that row out."""
+    lookup = getattr(engine, "measured_nutrition", None)  # test doubles and older engines have none
+    if not callable(lookup) or item._measured != (item.food_name, item.amount, item.unit):
+        return None
+    return lookup(item.food_name, item.amount, item.unit,
+                  {key: getattr(item, key) for key in (*_MACRO_FIELDS, "kcal")})
+
+
+def _is_unsupported_choice(engine, item: DietParseItem, db_hit: dict) -> bool:
+    """The general search took one of two recipes by its basis alone, which `_measured_hit` did not find supported:
+    the estimate stands. Without an estimate the row is better than nothing."""
+    conflicting = getattr(engine, "has_conflicting_bases", None)
+    return (callable(conflicting) and _has_estimate(item)
+            and any(conflicting(name) for name in (item.food_name, db_hit.get("matched_name"))))
+
+
 def _engine_search(engine, item: DietParseItem):
     if (item.food_name or "").strip() in _SMALL_PORTION_NAMES.get():
         try:
@@ -2113,7 +2180,11 @@ def _enrich_macros_by_name(parsed: ParsedDietLog) -> ParsedDietLog:
         lookup_unit = _lookup_unit(item.food_name, item.unit)
         if engine is not None and getattr(engine, "available", False):
             try:
-                db_hit = _engine_search(engine, item.model_copy(update={"unit": lookup_unit}))
+                db_hit = _measured_hit(engine, item)
+                if db_hit is None:
+                    db_hit = _engine_search(engine, item.model_copy(update={"unit": lookup_unit}))
+                    if db_hit and _is_unsupported_choice(engine, item, db_hit):
+                        db_hit = None
             except Exception:
                 db_hit = None
         made_from_dry = table_is_dry  # the estimate stands: nothing below may replace it by a guess
@@ -4872,8 +4943,8 @@ def parse_diet_log(user_text: str) -> str:
             # LLM 이 잡담 섞인 입력에서 음식을 놓친 경우 → 결정론 추출로 보강하되, DB/식품표에
             # 실제로 매칭되는 항목만 남긴다 ("점심 굶음", "ㅋㅋㅋ" 가 음식으로 기록되지 않도록).
             parsed, text = _deterministic_corrected_parse(user_text)
-            enriched = _apply_portion_context(_enrich_with_trimmed_names(
-                _reconcile_amounts_with_text(_settle_personal_amounts(parsed, text), text)), text)
+            enriched = _apply_portion_context(_enrich_with_trimmed_names(_mark_measured(
+                _reconcile_amounts_with_text(_settle_personal_amounts(parsed, text), text), text)), text)
             enriched = _label_meals(enriched, text)
             if not _food_engine_available():
                 return enriched.model_dump_json()  # nothing to verify against: keep old behaviour
@@ -4902,7 +4973,7 @@ def parse_diet_log(user_text: str) -> str:
         parsed = _drop_negated_items(parsed, text)
         token = _SMALL_PORTION_NAMES.set(_small_portion_names(parsed, user_text))
         try:
-            enriched = _enrich_macros(parsed)
+            enriched = _enrich_macros(_mark_measured(parsed, text))
         finally:
             _SMALL_PORTION_NAMES.reset(token)
         return _label_meals(_apply_portion_context(enriched, text), text, from_llm=True).model_dump_json()
@@ -4912,7 +4983,8 @@ def parse_diet_log(user_text: str) -> str:
     parsed, text = _deterministic_corrected_parse(user_text)
     try:
         parsed = _apply_portion_context(
-            _enrich_macros(_reconcile_amounts_with_text(_settle_personal_amounts(parsed, text), text)), text)
+            _enrich_macros(_mark_measured(
+                _reconcile_amounts_with_text(_settle_personal_amounts(parsed, text), text), text)), text)
     except Exception as exc:  # enrichment must never break the fallback
         logger.warning("[diet fallback enrich failed] %s", sanitize_exception_for_log(exc))
     return _label_meals(parsed, text).model_dump_json()
