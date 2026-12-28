@@ -9,8 +9,11 @@ Structure:
 - generate_smart_routine: end-to-end orchestration (public).
 - _fallback: delegates fallback routine response generation.
 - _finalize_success: converts a successful LLM output into a draft response.
+- _complete_draft: covers requested muscles a valid draft misses and fills it up to the exercise count.
+- _refresh_summary: corrects the model's text after the server changed the exercise list.
 - _deterministic_or_fallback: applies deterministic prescription and time checks.
-- _validate_or_fallback: validates/repairs LLM output before deterministic handling.
+- _validate_or_fallback: validates/repairs LLM output before deterministic handling; a draft the validator
+  cannot repair is discarded as a whole for a flagged fallback routine.
 
 Domain logic is delegated to candidate_ranker, prompt_builder, prescription.*,
 llm_parser, fallback, muscle_mapping, and llm_router.
@@ -22,8 +25,10 @@ pipeline_llm.py.
 import asyncio
 import logging
 import os
+import re
 import time
-from typing import Any, Callable, Dict, List, Optional
+from collections import Counter
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 
 import httpx
 from langchain_core.exceptions import OutputParserException
@@ -32,7 +37,14 @@ from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from .candidate_pool_policy import get_candidate_pool_size
-from .candidate_ranker import _candidate_is_safe, format_candidates_for_prompt, score_candidate_exercises
+from .candidate_ranker import (
+    _candidate_is_safe,
+    _identity_keys,
+    format_candidates_for_prompt,
+    movement_key,
+    score_candidate_exercises,
+    unique_movements,
+)
 from .db_queries import get_candidate_exercises
 from .fallback import (
     _debug_print_draft,
@@ -41,10 +53,14 @@ from .fallback import (
     build_routine_draft,
     generate_fallback_routine,
 )
+from .korean_text_guard import _MUSCLE_LABELS, _SUMMARY_FALLBACK
 from .llm_router import StatusReasonCode, classify_llm_error, get_llm, map_llm_error, resolve_llm_provider
 from .llm_parser import (
     SchemaRepairError,
+    _coverage_targets,
+    catalog_display_name,
     classify_validation_error,
+    guard_replacement_warning,
     normalize_llm_response,
     extract_raw_llm_output_from_exception,
     parse_json_candidate,
@@ -54,9 +70,17 @@ from .log_redaction import sanitize_exception_for_log, summarize_text_for_log
 from .muscle_mapping import expand_korean_pain_areas, get_mapped_targets, split_label_to_muscles
 from .prescription.adjustments import _calculate_max_total_sets, _target_exercise_count
 from .prescription.estimator import estimate_routine_time_min
+from .prescription.params import GOAL_PARAMS, _goal_key
 from .prescription.targets import apply_deterministic_targets
 from .prompt_builder import _format_request_pain_areas, build_system_prompt
-from .schemas import LLMRoutineOutput, RecentSetRecord, RoutineDraftResponse, RoutineRequest, UserProfileContext
+from .schemas import (
+    LLMExercisePlan,
+    LLMRoutineOutput,
+    RecentSetRecord,
+    RoutineDraftResponse,
+    RoutineRequest,
+    UserProfileContext,
+)
 from .temperature_policy import resolve_generation_temperature
 from .routine_telemetry import classify_fallback_reason, observe_routine_quality
 
@@ -319,6 +343,273 @@ def _finalize_success(
     return draft
 
 
+# Working sets for an exercise the server puts in. The time fill may still raise them.
+_COMPLETION_SETS = 2
+# A planned exercise only gives up sets above this to pay for one the routine lacks.
+_KEPT_SETS = 3
+# What the prompt shows the model when the user wrote no note.
+_NO_NOTE = "없음"
+# Same wording as llm_parser.trim_routine_to_time_budget.
+_LEFT_OUT_FOR_TIME = "시간 예산에 맞추기 위해 {} 운동을 제외했습니다."
+
+
+def _complete_draft(
+    validated: LLMRoutineOutput,
+    req: RoutineRequest,
+    ranked_candidates: List[dict],
+    max_total_sets: int,
+    doms_db: Dict[str, int],
+    goal: str,
+    db_target_muscles: List[str],
+    prescribe: Callable[..., LLMRoutineOutput],
+) -> LLMRoutineOutput:
+    """Cover requested muscles a valid draft misses, then add exercises up to the count the prompt asked for.
+
+    A missing muscle gets its own exercise or, when there is no room, the place of a repeated one. Returns the
+    same object when nothing changes. Low readiness keeps the session short on purpose, and only the model
+    reads the free-text note, so such a draft may be exactly what the user asked for.
+    """
+    readiness = (req.readiness_level or "normal").strip().lower()
+    if readiness == "low" or (req.user_note or "").strip() not in ("", _NO_NOTE):
+        return validated
+
+    completed = validated.model_copy(deep=True)
+    # The server's rest times differ from the model's hints, so settle what fits before looking for gaps.
+    settled = prescribe(completed, fill_time=False)
+    if not trim_routine_to_time_budget(settled, req.time_available_min):
+        return validated
+    kept_sets = {exercise.exercise_id: exercise.sets for exercise in settled.exercises}
+    completed.exercises = [e for e in completed.exercises if e.exercise_id in kept_sets]
+    completed.warnings = settled.warnings
+    for exercise in completed.exercises:
+        exercise.sets = kept_sets[exercise.exercise_id]
+
+    target_count = _target_exercise_count(req.time_available_min)
+    picked_directly = not split_label_to_muscles(req.target_split_label or "")
+    requested = set(db_target_muscles if picked_directly else _coverage_targets(db_target_muscles))
+    preferred = {eid.strip().lower() for eid in req.preferred_exercise_ids}
+    preferred_ids = {str(c["id"]) for c in ranked_candidates if _identity_keys(c) & preferred}
+
+    def muscle(candidate: dict) -> str:
+        return str(candidate.get("primary_muscle") or "").strip()
+
+    def trained(exercise: LLMExercisePlan) -> str:
+        return (exercise.primary_muscles or [""])[0].strip()
+
+    def name(candidate: dict) -> str:
+        return catalog_display_name(candidate, str(candidate["id"]))
+
+    def is_missing(candidate: dict) -> bool:
+        return muscle(candidate) in requested and not counts[muscle(candidate)]
+
+    def is_open(candidate: dict) -> bool:
+        missing = is_missing(candidate)
+        # The few sets a strength session allows belong to the main lifts, not to repeats.
+        if not missing and (len(completed.exercises) >= target_count or _goal_key(goal) == "strength"):
+            return False
+        # Sore muscles get no optional work; a missing group may get light work at level 1.
+        secondary = str(candidate.get("secondary_muscle") or "").split(",")
+        if (muscle(candidate) not in db_target_muscles
+                or doms_db.get(muscle(candidate), 0) > (1 if missing else 0)
+                or any(doms_db.get(part.strip(), 0) >= 3 for part in secondary)):
+            return False
+        # The user may have been told this one was left out. Only the server's own time trim can be undone.
+        told = [w for w in completed.warnings if name(candidate) in w]
+        may_return = missing or str(candidate["id"]) in preferred_ids
+        return not told or (may_return and told == [_LEFT_OUT_FOR_TIME.format(name(candidate))])
+
+    def plan(candidate: dict) -> LLMExercisePlan:
+        return LLMExercisePlan(
+            exercise_id=str(candidate["id"]),
+            exercise_name=name(candidate),
+            movement_pattern=candidate.get("movement_pattern"),
+            movement_type=candidate.get("movement_type"),
+            primary_muscles=[muscle(candidate)],
+            equipment_type=candidate.get("equipment_req"),
+            target_reps=10,  # reps, rest and weight are set by the deterministic prescription
+            sets=_COMPLETION_SETS,
+            rest_time_sec=90,
+            exercise_rationale="운동 수와 목표 부위를 채우도록, 서버가 걸러낸 안전한 후보에서 추가한 운동입니다.",
+        )
+
+    def within_limits(routine: List[LLMExercisePlan]) -> bool:
+        planned = prescribe(completed.model_copy(update={"exercises": routine}), fill_time=False).exercises
+        return (estimate_routine_time_min(planned) <= req.time_available_min
+                and sum(e.sets for e in planned) <= max_total_sets)
+
+    def placed(candidate: dict, index: int) -> Optional[List[LLMExercisePlan]]:
+        """The routine with the candidate at `index` (past the end: added), inside both limits, or None."""
+        routine = [exercise.model_copy() for exercise in completed.exercises]
+        others = routine[:index] + routine[index + 1:]
+        routine[index:index + 1] = [plan(candidate)]
+        while not within_limits(routine):
+            donor = max(reversed(others), key=lambda e: e.sets, default=None)
+            if donor is None or donor.sets <= _KEPT_SETS:
+                return None
+            donor.sets -= 1
+        return routine
+
+    def attempts() -> Iterator[Tuple[dict, int]]:
+        """Candidates with a position, best first: add a missing muscle, swap one in, then add anything else."""
+        exercises = completed.exercises
+        # Least-used muscle first, main split muscles before minor ones, preferred ones, then pool rank.
+        options = sorted((c for c in spare if is_open(c)), key=lambda c: (
+            counts[muscle(c)], muscle(c) not in requested, str(c["id"]) not in preferred_ids))
+        missing = [c for c in options if is_missing(c)]
+        has_room = len(exercises) < target_count
+        if has_room:
+            yield from ((c, len(exercises)) for c in missing)
+        # Swap from the most repeated muscle, accessory work before compound lifts, the last one first.
+        repeats = sorted(
+            (i for i, e in enumerate(exercises) if counts[trained(e)] > 1 and e.exercise_id not in preferred_ids),
+            key=lambda i: (
+                counts[trained(exercises[i])], (exercises[i].movement_type or "").upper() != "COMPOUND", i),
+            reverse=True,
+        )
+        yield from ((c, i) for c in missing for i in repeats)
+        if has_room:
+            yield from ((c, len(exercises)) for c in options if not is_missing(c))
+
+    safe = [c for c in ranked_candidates if _candidate_is_safe(c, req.equipment, req.pain_areas)]
+    spare = [c for c in unique_movements(safe) if str(c["id"]) not in kept_sets]
+    former_sets: Dict[str, int] = {}
+    changes = 0
+    while True:
+        counts = Counter(trained(e) for e in completed.exercises)
+        found = next(((c, i, routine) for c, i in attempts() if (routine := placed(c, i))), None)
+        if found is None:
+            break
+        candidate, index, routine = found
+        spare.remove(candidate)
+        if index < len(completed.exercises) and doms_db.get(muscle(candidate), 0) <= 0:
+            former_sets[str(candidate["id"])] = completed.exercises[index].sets
+        # A repair note about an exercise that just lost its place now describes the new one.
+        outdated = {guard_replacement_warning(n) for n in (
+            {e.exercise_name for e in completed.exercises} - {e.exercise_name for e in routine})}
+        completed.exercises = routine
+        completed.warnings = [
+            guard_replacement_warning(name(candidate)) if w in outdated else w
+            for w in completed.warnings if w != _LEFT_OUT_FOR_TIME.format(name(candidate))
+        ]
+        changes += 1
+    if not changes:
+        return validated
+    routine_ids = {exercise.exercise_id for exercise in completed.exercises}
+    for exercise in completed.exercises:
+        # A swapped-in exercise gets the sets of the one it replaced, as far as they fit.
+        while exercise.sets < former_sets.get(exercise.exercise_id, 0):
+            exercise.sets += 1
+            if not within_limits(completed.exercises):
+                exercise.sets -= 1
+                break
+        # Swapping to an exercise that is now in the routine would repeat it.
+        exercise.substitution_candidates = [
+            s for s in exercise.substitution_candidates if s.exercise_id not in routine_ids
+        ]
+    logger.info("[Completion] added or swapped in %d exercise(s)", changes)
+    return completed
+
+
+_KOREAN_NUMBERS = {
+    "한": 1, "두": 2, "세": 3, "네": 4, "다섯": 5, "여섯": 6, "일곱": 7, "여덟": 8, "아홉": 9, "열": 10,
+}
+_NUMBER = rf"(?:(?<![\d.~-])\d+|(?<![가-힣])(?:{'|'.join(_KOREAN_NUMBERS)}))"
+# Words that make a number cover only part of the routine: "가슴 운동 2개", "3개의 복합 운동".
+_PART = "가슴|등|어깨|이두|삼두|팔|전완|복부|복근|코어|상체|하체|허벅지|둔근|엉덩이|종아리|승모근|복합|고립|보조"
+# "운동 3개", "운동 수는 총 세 개", "3종목", "3개의 운동", "총 3개로 구성"; not "운동 3개월" or "운동 1개당".
+# "3개의 밀기 운동" also counts exercises, but the word in between may again mean only a part of them.
+_EXERCISE_COUNT = re.compile(
+    rf"(?:(?P<part>{_PART})\s*)?(?:운동|동작|종목)(?:\s*(?:개수|갯수|수|종류|구성))?(?:은|는|이|가|을|를)?\s*"
+    rf"(?:(?:총|모두)\s*)?(?P<after>{_NUMBER})\s*(?:개|가지|종)(?!월|당|씩|\s*세트)"
+    rf"|(?P<before>{_NUMBER})\s*(?:종목|(?:개|가지|종)(?!월|\s*(?:세트|부위|근육))(?:로?\s*구성|의?\s*"
+    rf"(?:(?:핵심|주요|기본|안전한)\s*|(?P<kind>(?:{_PART})\s*|[가-힣]+(?<![을를은는에로서])\s+))?(?:운동|동작|종목)))(?!당)"
+)
+
+
+def _refresh_summary(final: LLMRoutineOutput, model_output: LLMRoutineOutput) -> None:
+    """Correct what the model wrote about its own exercise list once the server has changed that list."""
+    model_ids = {exercise.exercise_id for exercise in model_output.exercises}
+    final_ids = {exercise.exercise_id for exercise in final.exercises}
+    if model_ids == final_ids and len(model_output.exercises) == len(final_ids):
+        return
+    planned, total = len(model_output.exercises), len(final.exercises)
+    removed = {e.exercise_name.strip() for e in model_output.exercises if e.exercise_id not in final_ids}
+    removed -= {"", *(e.exercise_name for e in final.exercises)}
+    # "삼두는 다음 세션으로 미뤘습니다" about a muscle that only the server's exercises train.
+    new_muscles = {m for e in final.exercises if e.exercise_id not in model_ids for m in e.primary_muscles}
+    new_muscles -= {m for e in final.exercises if e.exercise_id in model_ids for m in e.primary_muscles}
+    labels = sorted({_MUSCLE_LABELS[m].split()[-1] for m in new_muscles if m in _MUSCLE_LABELS})
+    # "등" and "목" alone are too short to be sure that the muscle is meant.
+    subjects = "|".join(label + r"\s*(?:운동|부위|근육)" + ("?" if len(label) > 1 else "") for label in labels)
+    left_out = re.compile(
+        rf"(?<![가-힣])(?:{subjects})(?:은|는|을|를|이|가|도)\s(?:(?![을를]\s)[^.!?]){{0,20}}?(?:제외|생략|빼|뺐|미뤘|미뤄|넣지)"
+    ) if labels else None
+
+    def sentences(text: str) -> List[str]:
+        return re.split(r"(?<=[.!?])\s+", text)
+
+    def denies_new_muscle(text: str) -> bool:
+        return left_out is not None and left_out.search(text) is not None
+
+    def claimed(match: re.Match) -> int:
+        number = match["after"] or match["before"]
+        return _KOREAN_NUMBERS.get(number) or int(number)
+
+    def is_stale(text: str) -> bool:
+        return denies_new_muscle(text) or any(name in text for name in removed) or any(
+            m["part"] or m["kind"] or claimed(m) != total for m in _EXERCISE_COUNT.finditer(text))
+
+    def recount(match: re.Match) -> str:
+        """Only a number that matches the model's whole list can be corrected in place."""
+        if match["part"] or match["kind"] or claimed(match) != planned:
+            return match[0]
+        start, end = match.span("after" if match["after"] else "before")
+        return match.string[match.start():start] + str(total) + match.string[end:match.end()]
+
+    title = _EXERCISE_COUNT.sub(recount, final.summary_title)
+    final.summary_title = _SUMMARY_FALLBACK if is_stale(title) else title
+    correct = f"최종 루틴은 운동 {total}개로 구성했습니다."
+    final.rationale_summary = list(dict.fromkeys(
+        " ".join(dict.fromkeys(correct if is_stale(s) else s for s in sentences(line)))
+        for line in final.rationale_summary
+    ))
+    # Warnings may carry safety advice: numbers stay as written, and only a model sentence saying that a
+    # muscle was left out is dropped once the routine trains it.
+    warnings = [
+        " ".join(s for s in sentences(w) if not denies_new_muscle(s))
+        if w in model_output.warnings and denies_new_muscle(w) else w
+        for w in final.warnings
+    ]
+    final.warnings = [warning for warning in warnings if warning]
+
+
+def _raise_planned_sets(
+    planned: LLMRoutineOutput,
+    filled: LLMRoutineOutput,
+    time_available_min: int,
+    max_total_sets: int,
+) -> None:
+    """Raise planned sets toward the time-filled ones, one per exercise per round, within both budgets.
+
+    The time fill can overshoot the set cap, and the cap then takes sets from other exercises. Starting
+    from the plan keeps every planned set and still uses the room that is left.
+    """
+    wanted = {exercise.exercise_id: exercise.sets for exercise in filled.exercises}
+    raised = True
+    while raised:
+        raised = False
+        for exercise in planned.exercises:
+            if sum(e.sets for e in planned.exercises) >= max_total_sets:
+                return
+            if exercise.sets >= wanted.get(exercise.exercise_id, 0):
+                continue
+            exercise.sets += 1
+            if estimate_routine_time_min(planned.exercises) > time_available_min:
+                exercise.sets -= 1
+            else:
+                raised = True
+
+
 def _deterministic_or_fallback(
     validated: LLMRoutineOutput,
     req: RoutineRequest,
@@ -331,20 +622,33 @@ def _deterministic_or_fallback(
     profile: Optional[UserProfileContext],
     output_label: str,
     draft_label: str,
+    model_output: LLMRoutineOutput,
+    extra_candidates: Sequence[dict] = (),
     on_time_budget_exceeded: Optional[Callable[[], None]] = None,
 ) -> RoutineDraftResponse:
-    deterministic = apply_deterministic_targets(
-        validated,
-        goal=goal,
-        recent_sets=recent_sets,
-        profile=profile,
-        readiness_level=req.readiness_level,
-        target_split_label=req.target_split_label,
-        target_muscles=db_target_muscles,
-        doms_db=doms_db,
-        time_available_min=req.time_available_min,
-        max_total_sets=max_total_sets,
+    def prescribe(draft: LLMRoutineOutput, fill_time: bool = True) -> LLMRoutineOutput:
+        return apply_deterministic_targets(
+            draft,
+            goal=goal,
+            recent_sets=recent_sets,
+            profile=profile,
+            readiness_level=req.readiness_level,
+            target_split_label=req.target_split_label,
+            target_muscles=db_target_muscles,
+            doms_db=doms_db,
+            time_available_min=req.time_available_min if fill_time else None,
+            max_total_sets=max_total_sets if fill_time else None,
+        )
+
+    draft = _complete_draft(
+        validated, req, [*ranked_candidates, *extra_candidates], max_total_sets, doms_db, goal, db_target_muscles,
+        prescribe,
     )
+    deterministic = prescribe(draft)
+    if draft is not validated:
+        planned = prescribe(draft, fill_time=False)
+        _raise_planned_sets(planned, deterministic, req.time_available_min, max_total_sets)
+        deterministic = planned
     _debug_print_llm_output(output_label, deterministic)
     if estimate_routine_time_min(deterministic.exercises) > req.time_available_min:
         logger.warning("[AI post-deterministic] routine exceeds time budget -> trying trim")
@@ -362,7 +666,32 @@ def _deterministic_or_fallback(
                 recent_sets,
                 profile,
             )
+    _refresh_summary(deterministic, model_output)
     return _finalize_success(deterministic, draft_label)
+
+
+# The longest rest the server prescribes itself.
+_MAX_REST_SEC = max(params["rest_sec"] for params in GOAL_PARAMS.values())
+# Must not contain llm_parser.GUARD_REPLACEMENT_WARNING_MARKER: telemetry would count it as a repair.
+_DRAFT_DISCARDED = (
+    "AI가 고른 운동 중에 조건에 맞지 않는 운동이 있어, AI 루틴을 쓰지 않고 안전한 후보로 기본 루틴을 새로 만들었습니다."
+)
+
+
+def _with_usable_numbers(output: LLMRoutineOutput) -> LLMRoutineOutput:
+    """Replace numbers no routine can use, so that one of them does not discard the whole draft.
+
+    Reps and rest are only hints: the deterministic prescription overwrites them after validation.
+    """
+    usable = output.model_copy(deep=True)
+    for exercise in usable.exercises:
+        exercise.target_reps = max(1, exercise.target_reps)
+        exercise.rest_time_sec = min(max(0, exercise.rest_time_sec), _MAX_REST_SEC)
+        if exercise.target_rir is not None and not 0 <= exercise.target_rir <= 5:
+            exercise.target_rir = 2
+        if not 1 <= exercise.sets <= 100:
+            exercise.sets = _COMPLETION_SETS
+    return usable
 
 
 def _validate_or_fallback(
@@ -376,13 +705,16 @@ def _validate_or_fallback(
     recent_sets: Optional[List[RecentSetRecord]],
     profile: Optional[UserProfileContext],
     normalized: bool = False,
+    extra_candidates: Sequence[dict] = (),
     on_validation_failed: Optional[Callable[[], None]] = None,
     on_time_budget_exceeded: Optional[Callable[[], None]] = None,
 ) -> RoutineDraftResponse:
     from .llm_parser import validate_and_repair_routine_output
 
+    # The validator alone decides between repair and fallback. It audits and logs guard violations itself, and it may
+    # give an invalid pick an exercise planned for later and settle the repeat when that one comes.
     validated, repair_reason = validate_and_repair_routine_output(
-        output,
+        _with_usable_numbers(output),
         ranked_candidates,
         req.equipment,
         req.pain_areas,
@@ -392,11 +724,22 @@ def _validate_or_fallback(
         target_muscles=db_target_muscles,
         readiness_level=req.readiness_level,
     )
+    # The pool holds only safe candidates, so every id from outside it was rejected.
+    rejected_ids = {e.exercise_id for e in output.exercises} - {str(c["id"]) for c in ranked_candidates}
     if validated is None:
         if on_validation_failed is not None:
             on_validation_failed()
+        # The whole draft goes, valid picks included, and the routine is built from the pool alone. The pool is still
+        # safe: blame the draft, not the candidates. The fallback answers failed/emptyCandidate when none of them fits.
         logger.warning("[AI post-validation] output unrecoverable (reason=%s) -> fallback", repair_reason)
-        return _fallback(req, ranked_candidates, max_total_sets, doms_db, goal, repair_reason, recent_sets, profile)
+        fallback = _fallback(
+            req, ranked_candidates, max_total_sets, doms_db, goal, "schemaError", recent_sets, profile)
+        if rejected_ids and fallback.is_fallback:
+            fallback.warnings = [_DRAFT_DISCARDED, *fallback.warnings]
+        return fallback
+    # An id the guard rejected must not come back as the server's own addition.
+    rejected_keys = {eid.strip().lower() for eid in rejected_ids}
+    extra_candidates = [c for c in extra_candidates if not _identity_keys(c) & rejected_keys]
     return _deterministic_or_fallback(
         validated,
         req,
@@ -409,6 +752,8 @@ def _validate_or_fallback(
         profile,
         "NORMALIZED DETERMINISTIC OUTPUT" if normalized else "DETERMINISTIC OUTPUT",
         "FINAL NORMALIZED DRAFT RESPONSE" if normalized else "FINAL DRAFT RESPONSE",
+        output,
+        extra_candidates=extra_candidates,
         on_time_budget_exceeded=on_time_budget_exceeded,
     )
 
@@ -487,18 +832,22 @@ def generate_smart_routine(
     )
     if feedback_enabled:
         feedback_query_latency_ms = round((time.perf_counter() - feedback_started) * 1000)
-    ranked_candidates = score_candidate_exercises(
-        candidates,
-        db_target_muscles,
-        doms_db=doms_db,
-        blocked_equipment=req.equipment,
-        pain_areas=pain_areas,
-        recent_sets=recent_sets,
-        preferred_exercise_ids=req.preferred_exercise_ids,
-        unpreferred_exercise_ids=req.unpreferred_exercise_ids,
-        top_n=candidate_pool_size,
-        feedback_adjustments=feedback_adjustments,
-    )
+
+    def rank(top_n: int) -> List[dict]:
+        return score_candidate_exercises(
+            candidates,
+            db_target_muscles,
+            doms_db=doms_db,
+            blocked_equipment=req.equipment,
+            pain_areas=pain_areas,
+            recent_sets=recent_sets,
+            preferred_exercise_ids=req.preferred_exercise_ids,
+            unpreferred_exercise_ids=req.unpreferred_exercise_ids,
+            top_n=top_n,
+            feedback_adjustments=feedback_adjustments,
+        )
+
+    ranked_candidates = rank(candidate_pool_size)
     feedback_stats = _compute_feedback_stats(ranked_candidates, feedback_adjustments)
     feedback_adjusted_candidate_count = feedback_stats["adjusted"]
     feedback_positive_count = feedback_stats["positive"]
@@ -541,6 +890,25 @@ def generate_smart_routine(
     prompt_approx_tokens = (prompt_char_count + 3) // 4 if prompt_char_count else 0
     local_llm_num_predict = _safe_positive_int_env("LOCAL_LLM_NUM_PREDICT")
     local_llm_num_ctx = _safe_positive_int_env("LOCAL_LLM_NUM_CTX")
+
+    # The prompt pool only guarantees room for major muscles. Keep the best candidate for every other muscle
+    # the user picked directly. Only the completion may use it, because repair does not know about the note.
+    extra_candidates: List[dict] = []
+    unpooled = set() if split_muscles else (
+        set(db_target_muscles) - {str(c.get("primary_muscle") or "").strip() for c in ranked_candidates})
+    if ranked_candidates and unpooled:
+        for candidate in rank(len(candidates)):
+            muscle = str(candidate.get("primary_muscle") or "").strip()
+            if muscle in unpooled:
+                unpooled.remove(muscle)
+                extra_candidates.append(candidate)
+    # The ranker keeps one spelling of a movement, so a preference may name a row that is no longer listed.
+    preferred = {eid.strip().lower() for eid in req.preferred_exercise_ids}
+    preferred_moves = {movement_key(c) for c in candidates if _identity_keys(c) & preferred}
+    req = req.model_copy(update={"preferred_exercise_ids": [
+        *req.preferred_exercise_ids,
+        *(str(c["id"]) for c in [*ranked_candidates, *extra_candidates] if movement_key(c) in preferred_moves),
+    ]})
 
     reason: StatusReasonCode = "networkError"
     generation_temp = resolve_generation_temperature(req.readiness_level)
@@ -597,10 +965,12 @@ def generate_smart_routine(
             validation_failed=validation_failed,
             time_budget_exceeded=time_budget_exceeded,
         )
+        served_ids = {block.exercise_id for block in response.routine_blocks}
         return observe_routine_quality(
             response=response,
             req=req,
-            ranked_candidates=ranked_candidates,
+            # An extra candidate counts only when it was served; the critic must not take it for an unknown id.
+            ranked_candidates=[*ranked_candidates, *(c for c in extra_candidates if str(c["id"]) in served_ids)],
             db_target_muscles=db_target_muscles,
             recent_sets=recent_sets,
             max_total_sets=max_total_sets,
@@ -718,6 +1088,7 @@ def generate_smart_routine(
             db_target_muscles,
             recent_sets,
             profile,
+            extra_candidates=extra_candidates,
             on_validation_failed=_mark_validation_failed,
             on_time_budget_exceeded=_mark_time_budget_exceeded,
         )
@@ -786,6 +1157,7 @@ def generate_smart_routine(
                 recent_sets,
                 profile,
                 normalized=True,
+                extra_candidates=extra_candidates,
                 on_validation_failed=_mark_validation_failed,
                 on_time_budget_exceeded=_mark_time_budget_exceeded,
             )
