@@ -276,6 +276,16 @@ _DESCRIBED_LIFT = (r"(?:(?:덤벨|바벨|케이블|머신|스미스|케틀벨|�
                    rf"|레터럴|루마니안|불가리안|사이드|오버헤드|밀리터리) ){{0,2}}[^\s\d,.]*{_LIFT}(?: ?머신)?")
 _BODY = r"(?:무릎|허리|어깨|손목|팔꿈치|발목|목|등|가슴|골반|고관절|몸)"
 
+# "못 끝냈어" says the same as "끝내지 못했어": the count next to it is a target. "못 끝냈을 텐데" and "못 끝낼 뻔했는데"
+# are left out since those were finished, and so is "못 끝낸 스쿼트 5세트 오늘 끝냈어". A belt may be "못 채우고" as well.
+_NOT_YET = r"(?!을|으면|더라면|다면|던)"
+_NOT_FINISHED = (rf"(?:(?:(?<!잘)못|(?<![가-힣])안) ?(?:(?:끝냈|마쳤){_NOT_YET}|끝내(?=[고서네겠]|[^가-힣]|$)|마치(?=[고네])"
+                 r"|마쳐서|끝냄|마침(?![가-힣]))"
+                 rf"|(?<!잘)(?<!벨트 )(?<!벨트[를도] )못 ?(?:채웠{_NOT_YET}|채우고|채워서|채움)"
+                 r"|(?<!잘)못 ?(?:끝낸|마친|채운) (?:채|상태)"
+                 r"|(?<!잘)못 ?(?:끝낸|마친|채운|끝냈던|마쳤던|채웠던)(?! \S+ ?(?:아니|없))(?![^\n]*(?:완료|성공|끝냈|마쳤|했)))")
+_AMOUNT = rf"\d+(?:\.\d+)? ?{_UNIT}"
+
 _SENTENCE_SPLIT = re.compile(r"[.!?](?=\s|$)|\n")
 # Connectives stay on the left clause so that "안 하고" keeps its negation.
 _WORKOUT_SPLIT = re.compile(
@@ -283,11 +293,17 @@ _WORKOUT_SPLIT = re.compile(
     r"|(?:(?<=[하했않빼쉬말뛰니이었았였렀뤘갔먹치내나루]고)|(?<=[는인은든던]데)"
     r"|(?<=고요|데요|지만|으나|다가|려다|대신|했다|했어|했음|못함|안함)"
     r"|(?<=대신에|말고도|아니라|못해서|안해서|않아서|했어요|못 함|안 함)|(?<=못 해서|안 해서|했습니다)"
-    # "못 끝냈고" is left unsplit, so that a refusal after it still covers both.
-    r"|(?<=끝냈고|마쳤고|해냈고|끝냈어|마쳤어|해냈어)(?<!못 \S{3})(?<!못\S{3})(?<! 안 \S{3})"
-    r"|(?<=끝냈어요|마쳤어요|해냈어요)(?<!못 \S{4})(?<!못\S{4})(?<! 안 \S{4})"
-    r"|(?<=끝냈습니다|마쳤습니다|해냈습니다)(?<!못 \S{5})(?<!못\S{5})(?<! 안 \S{5})"
+    # "못 끝냈고" is split off as well: it is a refusal of its own, and says nothing about the lift after it.
+    r"|(?<=끝냈고|마쳤고|해냈고|끝냈어|마쳤어|해냈어)|(?<=끝냈어요|마쳤어요|해냈어요)|(?<=끝냈습니다|마쳤습니다|해냈습니다)"
+    r"|(?<=못 끝내서|못 마쳐서|못 채워서|못 채우고|못 채웠고|못 채웠어|못 끝냈음|못 마쳤음|못 채웠음|안 끝내서)"
+    r"|(?<=못끝내서|못마쳐서|못채워서|못채우고|못채웠고|못채웠어|못 끝냄|못 채움)"
     r"|(?<=운동 없이|연습 없이))\s+(?!싶|있)"
+    # "벤치 60kg 3세트 완료 스쿼트 5세트 못 끝냈어": what was said to be finished before is not part of it.
+    rf"|(?:(?<=[트회번] [함후뒤])|(?<=[트회번] [후뒤]에|[트회번] 완료)|(?<=완료 [후뒤]))\s+(?![후뒤])(?=[^,.\n]*{_NOT_FINISHED})"
+    # As with "못 했어" below, a lift set apart by 은/는 is the only one meant.
+    rf"|(?:(?<=\d[세셋]트|\d [회번])|(?<=\d [세셋]트)|(?<=\d[회번]))\s+"
+    rf"(?={_DESCRIBED_LIFT}(?:[은는](?: {_AMOUNT}){{0,3}}[을를]?|{_REASON}|(?: {_AMOUNT}){{1,3}}[은는]) ?"
+    rf"(?:(?:다|끝까지|결국) )?{_NOT_FINISHED})"
     # "스쿼트는 내일 할 거고 오늘은 벤치 했어": only a lift said to be finished is set apart from the plan.
     rf"|(?:(?<=할 거고|할 건데)|(?<=할거고|할건데))\s+"
     rf"(?=[^\d,.\n]*{_LIFT}(?:[^,.\n]|\.\d)*(?:했|완료|성공|끝냈|마쳤|해냈|함(?![가-힣])))"
@@ -328,7 +344,11 @@ _CANNOT = re.compile(r"(?<![가-힣])할\s?수[가는도]?\s?없")
 # "스쿼트 못할 것 같아서 벤치 60kg": given up beforehand, unless "더" or a reason alone says it was under way.
 _GAVE_UP = re.compile(
     rf"((?:{_COUNTED}|{_LIFT})(?:[은는을를도]|{_REASON})?) ?(?:(?<=[은는] )(?:도저히|오늘은?) )?"
-    rf"못 ?(?:할 ?[것거꺼] ?같아서?|하겠어서)(?=\s+(?:\d|{_TO_LIFT}))", re.I)
+    rf"못 ?(?:(?:할|끝낼|마칠|채울) ?[것거꺼] ?같아서?|하겠어서)(?=\s+(?:\d|{_TO_LIFT}))", re.I)
+# "5세트 하다가 3세트에서 멈췄어" got as far as three sets.
+_BROKEN_OFF = re.compile(
+    r"(?:\d+ ?(세트|셋트|회|번)[은는을를]? ?(?:하다가?|하던 ?중에?|도중에?) (?=\d+ ?\1(?:에서|까지)))?"
+    r"(?<!\d)(\d+ ?(?:세트|셋트|회|번))(?:에서|까지만?)(?: 하다가?)? (?:멈췄|그만뒀|중단했)", re.I)
 # "스쿼트 없이 벤치 60kg". Swinging or bridging is form, and a bench may be the missing equipment.
 _LEFT_OUT = re.compile(
     rf"(?!벤치 ?없이[^\d,.\n]*(?:프레스|플라이|풀오버))({_LIFT})(?<!스윙)(?<!브[릿리]지) ?없이\s+(?={_TO_LIFT})", re.I)
@@ -369,8 +389,12 @@ _NOT_REFUSAL = re.compile(
     r"|(?:워밍업|웜업)\s*(?:세트\s*)?[은는]?\s*(?:제외|빼고|생략|스킵)\S*"
     r"|(?<![가-힣])(?:빈\s?)?(?:봉|바|바벨)\s*(?:무게\s*)?[은는을를]?\s*(?:제외|빼고)\S*|밖에\s*(?:안|못)\s*\S*"
     # "어제 못한 스쿼트 5세트 완료" made up for an earlier refusal.
-    r"|(?:어제|그제|지난\S*|저번\S*)\s*(?:(?:안|못)\s*(?:한|했던)|미(?:룬|뤘던)|건너뛴|빼먹은)(?=\s.*(?:완료|성공|했))")
+    r"|(?:어제|그제|지난\S*|저번\S*)\s*(?:(?:안|못)\s*(?:한|했던)|미(?:룬|뤘던)|건너뛴|빼먹은)(?=\s.*(?:완료|성공|했))"
+    r"|(?:(?:어제|그제|아까|지난\S*|저번\S*)\s*)?(?<!잘)못\s*(?:끝낸|마친|채운|끝냈던|마쳤던|채웠던)"
+    r"(?! (?:채|상태|[게건것거]))(?=\s.*(?:완료|성공|했|끝냈|마쳤))")
+_UNFINISHED = re.compile(_NOT_FINISHED)
 _REFUSED = re.compile(
+    rf"(?:(?<![가-힣])(?:다|끝까지|결국|도저히|아직) )*{_NOT_FINISHED}[가-힣]*|"
     r"대신|말고|[이가]?\s*아니[고라]|빼고|빼먹|[은는]\s*뺐|제외|건너[뛰뛴뜀]|걸렀|거르|쉬었|쉬기로|쉼(?![가-힣])|(?:^\D*|[은는]\s*)쉬고"
     r"|생략|취소|미실시|미완료|(?<![가-힣])미[룸루룬뤘뤄]|스킵(?!\s*로프)|(?<!체스트)(?<!체스트 )패스(?!트)|보류|포기"
     r"|(?<![동편불미제보집])안\s*[했함한하해]|(?<!잘)못\s*[했함한하해]"
@@ -386,13 +410,20 @@ _FUTURE = re.compile(r"내일|모레|다음\s*주(?:에|부터)|tomorrow|(?:계�
 _TODAY = re.compile(r"오늘|어제|today|yesterday", re.I)
 _DONE = re.compile(
     r"(?:세트|셋트|회|번|kg|키로|킬로)\S{0,3}\s?(?:다 |모두 |전부 |정도 )?(?:했(?!으면|어야)|함(?![가-힣]))"
-    r"|(?:완료|달성|성공)(?:했|함|하고|$)|(?:진행|수행)(?:했|함)|마쳤|끝냈|\b(?:did|done|completed)\b", re.I)
+    r"|(?:완료|달성|성공)(?:했|함|하고|$)|(?:진행|수행)(?:했|함)|(?<!못)(?<!못 )(?<! 안 )(?:마쳤|끝냈)"
+    r"|\b(?:did|done|completed)\b", re.I)
 _TAKE_BACK = re.compile(
     r"(?:(?:(?:시간|사람|체력|컨디션|힘|몸|허리|무릎|어깨|손목)[이가] )?(?:안 |못 )?\S+(?:서|니까) )?"
     r"(?:(?:결국|아예|그냥|사실은?|끝내|다|오늘은?|전혀|아직도?|여전히|현재까지|지금까지|실제(?:로는?)?|다음(?:으로)?|운동(?:은|을)?|그건|그거|진짜|막상) ){0,6}"
     r"(?:취소|생략|스킵|패스|보류|(?:안|못) ?[했함한하해]|할 수 없|하지 ?(?:않|못)|미룸|미뤘|건너[뛰뜀]|쉬었|쉬기로|포기|skipped)\S*",
     re.I,
 )
+# "5세트 하다가 힘들어서 못 끝냈어" is about the lift before it, unless that gave the count reached: "3세트까지 하다가".
+_LEFT_UNFINISHED = re.compile(
+    r"(?:(?:중간에|도중에) )?(?:(?:(?:시간|체력|컨디션|힘|몸|허리|무릎|어깨|손목)[이가은] )?"
+    rf"(?!\S*{_LIFT})\S+(?:서|니까) )?(?:(?:결국|끝내|끝까지|다|전부|모두|오늘은?|아직|도저히|그냥|또|역시) ){{0,4}}"
+    rf"{_NOT_FINISHED}[가-힣]*[\Wㄱ-ㅣ]*", re.I)
+_REACHED = re.compile(rf"{_COUNTED}(?:까지|만| ?(?:완료|성공)| [후뒤]에?$)", re.I)
 _ALL_OF = re.compile(r"(?<![은는] )(?:모두|전부|둘 다)")
 
 # Place, company and health reasons are not part of a name; keep them if only an adverb would remain.
@@ -409,7 +440,7 @@ _TRAILING = re.compile(
     r"[은는을를만]?(?:\s*(?:완료|성공|달성|진행|수행)함?)?(?:\s*(?:했\S*|하고|하는데)|(?:^|\s)(?:함|at|with|for))?$", re.I)
 _AFTER_QUANTITY = re.compile(
     r"^\s*(?:(?:[x×*회번]|세트|씩|의|으로|로|짜리|정도|까지|만|도|은|는|을|를|였\S*|이었\S*)+(?=\s|$))?\s*"
-    r"(?:(?:후|뒤|째|모두|전부|다|더|연속|반복\S*|마무리\S*|끝\S*|실패\S*|소화\S*|채\S*)(?=\s|$).*)?", re.I)
+    r"(?:(?:후|뒤|째|모두|전부|다|더|연속|반복\S*|마무리\S*|끝\S*|마쳤\S*|실패\S*|소화\S*|채\S*)(?=\s|$).*)?", re.I)
 
 # Equipment as written in Korean, English or gym shorthand.
 _EQUIPMENT = tuple(re.compile(pattern, re.I) for pattern in (
@@ -473,9 +504,15 @@ _INSTEAD_LAST = re.compile(
     rf"(?P<done>{_DESCRIBED_LIFT}(?:[은는을를]? {_STATED_RUN}씩?[은는을를]?|[은는을를])) (?P<instead>{_DESCRIBED_LIFT} ?대신에?) "
     rf"(?=(?:{_STATED_RUN}\S* ?)?(?:했|함|하고(?! ?싶)|완료|성공))", re.I)
 # After "포기했다가": "다시 했어" did the same lift after all, and "다시 60kg 3세트 했어" did it with these numbers.
+# "남은 2세트 끝냈어" finishes the target, but "나머지는 다 했어" may be about the other lifts of the day.
 _RESUMED = re.compile(
-    r"(?:(?:결국|오늘은?|조금 ?(?:뒤|후)에?|마음 ?바꿔서?) )*(?:다시|이어서) (?:(?:(?:시작|도전|재개)?해서 )?(?=\d)"
-    r"|(?P<done>(?:했|해냈|성공했|완료했)(?:어요?|다|습니다|음|고|는데|지만)[\Wㄱ-ㅣ]*$))")
+    r"(?:(?:결국|오늘은?|나중에|저녁에|오후에|밤에|(?:조금|잠시) ?(?:뒤|후)에?|마음 ?바꿔서?) )*"
+    r"(?:(?:다시|이어서) (?:(?:시작|도전|재개)?해서 )?(?=\d)"
+    r"|(?P<done>(?:(?:다시|이어서) (?:(?:시작|도전|재개)?해서 )?|(?:나머지|남은) \d+ ?(?:세트|셋트|회|번)[은는을를도]? ?)"
+    r"(?:(?:결국|마저|다|모두|전부|끝까지) )*"
+    r"(?:했|해냈|성공했|완료했|끝냈|마쳤|채웠)(?:어요?|다|습니다|음|고|는데|지만)[\Wㄱ-ㅣ]*$))")
+# After "못 끝냈는데", "다시 했어" alone does not say that the target was reached this time.
+_COMPLETED = re.compile(r"해냈|성공|완료|끝냈|마쳤|채웠|나머지|남은")
 # "벤치 60kg 3세트 증량은 안 했어" denies more load only. In "벤치 90kg로 증량은 못 했어" the number was not reached,
 # so sets or reps must come first. Words in between are listed: "3세트 할 예정 증량은 안 하고" is still a plan.
 _NOT_RAISED = re.compile(
@@ -665,7 +702,7 @@ def _clauses(text: str) -> list[_Clause]:
     text = _REST_BREAK.sub(", ", re.sub(r"[^\S\n]+", " ", text))
     text = _NOT_RAISED.sub(lambda match: f"{match[1]} 하고" if match[2] else match[1], text)
     text = _INSTEAD_LAST.sub(r"\g<lead>\g<instead> \g<done> ", _SOMEONE_ELSE.sub(r", \g<lift> 안 했고, ", text))
-    text = _deny(_CALLED_OFF, r"\1 안 했고, ", text)
+    text = _deny(_CALLED_OFF, r"\1 안 했고, ", _BROKEN_OFF.sub(r"\2까지 했", text))
     text = _deny(_COUNTERFACTUAL, r"\1 안 했고, ", text)
     text = _deny(_GAVE_UP, r"\1 할 수 없어서", _CANNOT.sub("할 수 없", text))
     text = _SWAPPED.sub(r"\1 아니고 ", _REVISED.sub("", text))
@@ -695,14 +732,27 @@ def _clauses(text: str) -> list[_Clause]:
             planned = not done and bool(_PLANNED.search(part) or (future and not today))
             performed = not (refused or planned)
             last = next((clause for clause in reversed(clauses) if clause.name), None)
-            if refused and last and not last.settled and _TAKE_BACK.fullmatch(part):
+            unfinished = bool(last and _LEFT_UNFINISHED.fullmatch(part) and not _REACHED.search(last.text))
+            if refused and last and not last.settled and (unfinished or _TAKE_BACK.fullmatch(part)):
                 for clause in clauses:
                     clause.performed = clause.performed and clause.run != last.run
+                if unfinished:
+                    last.text += f" {part}"  # Tells a target from a lift that was refused, see _without_targets.
                 continue
             resumed = None
-            if (performed and last and last is clauses[-1] and not last.performed and last.text.endswith("다가")
+            if (performed and last and last is clauses[-1] and not last.performed
                     and _REFUSED.search(last.text) and not _SOMEBODY.search(last.text)):
+                if last.text.endswith("다가"):
+                    resumed = _RESUMED.match(part)
+                elif _UNFINISHED.search(last.text):
+                    resumed = _RESUMED.match(part)
+                    if resumed and resumed["done"] and not _COMPLETED.search(part):
+                        resumed = None
+            elif (performed and last and last is not clauses[-1] and last.performed and not clauses[-1].name
+                    and not clauses[-1].performed and _UNFINISHED.search(clauses[-1].text)):
+                # "3세트 하고 5세트는 못 끝냈어. 저녁에 다시 5세트 끝냈어": the later sets are of the same lift.
                 resumed = _RESUMED.match(part)
+                resumed = None if resumed and resumed["done"] else resumed
             if resumed and resumed["done"]:
                 # "다시 했는데 결국 못 했어" may still take it back.
                 last.performed, last.settled = True, not re.search(r"(?:는데|지만)\W*$", part)
@@ -756,7 +806,7 @@ def _clauses(text: str) -> list[_Clause]:
                         if equipment:
                             last.name = f"{equipment} {_strip_equipment(last.name)}"
                         continue
-                    if last.performed and (len(values) < 2 or values.items() <= known.items()):
+                    if last.performed and not resumed and (len(values) < 2 or values.items() <= known.items()):
                         continue
                     replaced = re.search(rf"(?:대신에?|말고|포기하고|{_WAS_NOT}|아님|할 수 없\S*)$", last.text)
                     if last.performed or done or "만" in part or replaced or unnamed or resumed:
@@ -884,7 +934,33 @@ def _verified_workouts(items: list[WorkoutItem], text: str) -> list[WorkoutItem]
                 _compact(_strip_equipment(own_names[0])) == key):
             name = own_names[0]
         out.append(item if name == item.exercise_name else item.model_copy(update={"exercise_name": name}))
-    return out if _TALLIED.search(text) else _realigned(_own_sets(out, clauses, text), text)
+    return out if _TALLIED.search(text) else _realigned(_own_sets(_without_targets(out, clauses), clauses, text), text)
+
+
+def _without_targets(items: list[WorkoutItem], clauses: list[_Clause]) -> list[WorkoutItem]:
+    """Give a lift the numbers that were reached where a model reports those of a target that was not finished.
+
+    Only a number of the target that differs from the one stated for the only finished part of the lift is changed,
+    and none if the lift may have been resumed after all.
+    """
+    targets, owner = [], None
+    for index, clause in enumerate(clauses):
+        owner = clause if clause.name else owner
+        if owner and not clause.performed and _UNFINISHED.search(clause.text) and not any(
+                later.performed and re.search(r"다시|이어서|마저|나머지|남은", later.text) for later in clauses[index + 1:]):
+            targets.append((owner, _movement(clause.text)[1]))
+    out: list[WorkoutItem] = []
+    for item in items:
+        missed = [values for named, values in targets if _mentions(item.exercise_name, [named])]
+        reached = [values for clause in _mentions(item.exercise_name, clauses)
+                   if clause.performed and (values := _movement(clause.text)[1])] if missed else []
+        update = {field: value for field, value in reached[0].items() if getattr(item, field) != value
+                  and any(field in values and values[field] == getattr(item, field) for values in missed)
+                  } if len(reached) == 1 else {}
+        fixed = item.model_copy(update=update) if update else item
+        if not update or (fixed not in items and fixed not in out):
+            out.append(fixed)
+    return out
 
 
 def _holds(text: str) -> set[int]:
