@@ -15,23 +15,28 @@ A large number whose pieces would weigh more than _BARE_COUNT_MAX_TOTAL_G
 
 A weight / volume spelling missing from the sets below is read as a count of
 100 g pieces ("200미리" = 20 kg). diet_parser reads the same sets in the text
-through logged_unit_words, so a spelling added here is known there as well.
+through logged_unit_words, so a spelling added here is known there as well. The
+same goes for a spoon spelled in another language (_UNIT_SPELLINGS).
 """
 from __future__ import annotations
 
 import math
 import re
+import unicodedata
 
+# curated_products compares units with these sets itself, so fullwidth letters are listed, not folded.
 _ML_UNITS = {"ml", "밀리리터", "cc", "mL", "밀리", "미리", "미리리터", "씨씨", "㎖", "mℓ", "㏄",
-             "milliliter", "milliliters", "millilitre", "millilitres"}
-GRAM_UNITS = {"g", "gram", "grams", "그램", "그람"} | _ML_UNITS
-_MG_UNITS = {"mg", "밀리그램", "밀리그람", "미리그램", "미리그람", "㎎"}
-_KG_UNITS = {"kg", "킬로", "킬로그램", "킬로그람", "키로", "키로그램", "키로그람", "㎏", "kilogram", "kilograms"}
+             "milliliter", "milliliters", "millilitre", "millilitres", "mls", "ｍｌ", "ｃｃ"}
+GRAM_UNITS = {"g", "gram", "grams", "그램", "그람", "gm", "gms", "ｇ"} | _ML_UNITS
+_MG_UNITS = {"mg", "밀리그램", "밀리그람", "미리그램", "미리그람", "㎎", "milligram", "milligrams", "ｍｇ"}
+_KG_UNITS = {"kg", "킬로", "킬로그램", "킬로그람", "키로", "키로그램", "키로그람", "㎏", "kilogram", "kilograms",
+             "kilo", "kilos", "kgs", "ｋｇ"}
 # 고기 "한 근" = 600 g (돼지·소 공통 관례)
 _GEUN_UNITS = {"근"}
-_LITER_UNITS = {"l", "리터", "ℓ", "liter", "liters", "litre", "litres"}
+_LITER_UNITS = {"l", "리터", "ℓ", "liter", "liters", "litre", "litres", "ｌ"}
 # Length sizes ("샌드위치 15cm", "30센치"): 15 cm is one standard piece, 30 cm two.
-_LENGTH_UNITS = {"cm", "센치", "센티", "센티미터", "센치미터", "㎝"}
+_LENGTH_UNITS = {"cm", "센치", "센티", "센티미터", "센치미터", "㎝", "centimeter", "centimeters", "centimetre",
+                 "centimetres", "ｃｍ"}
 _STANDARD_PIECE_CM = 15.0
 # A pot ("꽃게탕 1냄비", "나는 1/4"): a 탕/전골/찌개 pot is cooked for the table (about four
 # servings); any other dish in a pot (라면 한 냄비, 떡볶이 한 냄비) is one serving cooked in it.
@@ -64,6 +69,17 @@ UNIT_DEFAULT_GRAMS: dict[str, float] = {
     "큰 술": 12.0, "작은 술": 4.0,
     "술": 10.0,  # 밥 한 술. 큰술과 작은술은 별도의 단위로 보존한다.
 }
+
+# Another spelling of a unit above -> that unit, whose weight stays the only one (a "tbsp" is the 12 g 큰술, not
+# 15 ml). Left out because they are no single unit: "T" / "t" (told apart by case, which is not kept), "oz"
+# (weight or volume), "汤匙" (also any soup spoon).
+_UNIT_SPELLINGS: dict[str, str] = {spelling: unit for unit, spellings in {
+    "작은술": ("tsp", "tsps", "teaspoon", "teaspoons", "tea spoon", "tea spoons", "티 스푼", "小さじ"),
+    "큰술": ("tbsp", "tbsps", "tbs", "tablespoon", "tablespoons", "table spoon", "table spoons",
+             "테이블스푼", "테이블 스푼", "大さじ"),
+    "스푼": ("spoon", "spoons"),
+    "스쿱": ("scoop", "scoops"),
+}.items() for spelling in spellings}
 
 # Per-food overrides. Keys are compact (no whitespace) names.
 # 라면: DB "라면" rows are the cooked dish (noodles + broth, ~82 kcal/100g),
@@ -344,11 +360,16 @@ def is_countable_food(food_name: str | None) -> bool:
     return "개" in overrides or "알" in overrides
 
 
+def _unit_key(unit: str | None) -> str:
+    """`unit` as the tables spell it: "Tbsp." -> "큰술". Any unit without another spelling is only lower-cased."""
+    u = (unit or "").strip().lower()
+    spelled = " ".join(unicodedata.normalize("NFKC", u).rstrip(".").split())  # fullwidth letters, final dot, spaces
+    return _UNIT_SPELLINGS.get(spelled, u)
+
+
 def unit_to_grams(food_name: str | None, unit: str | None) -> float | None:
     """Grams per one `unit` of `food_name`. None for gram-like or unknown units."""
-    if unit is None:
-        return None
-    u = unit.strip().lower()
+    u = _unit_key(unit)
     if not u or u in GRAM_UNITS:
         return None
     overrides = food_unit_overrides(food_name)
@@ -371,7 +392,7 @@ def resolve_portion_grams(food_name: str | None, amount, unit: str | None) -> fl
     amount = _portion_amount(amount)
     if amount is None:
         return None
-    u = (unit or "").strip().lower()
+    u = _unit_key(unit)
     if u in GRAM_UNITS:
         return amount
     if u in _MG_UNITS:
@@ -426,7 +447,7 @@ def portion_confidence(food_name: str | None, amount, unit: str | None) -> str:
     "suffix":   a head-noun guess (양념치킨 -> 치킨 조각, 잡채밥 -> 밥 = one rice bowl).
     "default":  a generic unit default with nothing known about the food (개 = 100 g).
     """
-    u = (unit or "").strip().lower()
+    u = _unit_key(unit)
     if any(u in units for units in (GRAM_UNITS, _MG_UNITS, _KG_UNITS, _GEUN_UNITS, _LITER_UNITS)):
         return "explicit"
     key = _food_key(food_name)
@@ -596,7 +617,8 @@ def is_measure_unit(word: str | None) -> bool:
 
 
 # 술 is left out ("김밥 2 술 1병" is alcohol), and so is 근 ("피자 1/2 근데 ..." would become 0.5근).
-_SPOON_UNITS = {"큰술", "큰 술", "작은술", "작은 술", "티스푼", "스푼", "숟가락", "숟갈"}
+_SPOON_UNITS = {"큰술", "큰 술", "작은술", "작은 술", "티스푼", "스푼", "숟가락", "숟갈",
+                *_UNIT_SPELLINGS, "ｔｓｐ", "ｔｂｓｐ"}
 # Words after a unit that are still about the same amount ("1키로 둘이서 나눠", "1큰술 반"). Any other word may
 # be the food the amount belongs to ("치킨에 500cc 맥주") or say it was no food ("5키로 뛰고 닭가슴살").
 _SAME_AMOUNT_WORDS = (
