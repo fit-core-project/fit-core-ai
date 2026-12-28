@@ -68,6 +68,8 @@ class DietParseItem(BaseModel):
     # "own": the eater's own dish (no sharing, "반은 남김" still applies).
     _settled: Optional[str] = PrivateAttr(default=None)
     _side_of: Optional[str] = PrivateAttr(default=None)      # part of this main dish's set / tray
+    # Grams the LLM's macros were made for, once amount/unit are the user's count ("1그릇" for 410 g).
+    _weighed: Optional[float] = PrivateAttr(default=None)
 
 
 class ParsedDietLog(BaseModel):
@@ -607,15 +609,17 @@ def _sanity_check_llm_macros(item: DietParseItem) -> DietParseItem:
 
     >9 kcal/g (또는 매크로 질량 > 섭취량) 이면 per-100g 값을 portion 에 그대로
     쓴 것으로 보고 portion 으로 재환산한다. 재환산해도 불가능하면 매크로를 버린다.
+    LLM 이 직접 적은 중량(`_weighed`)이 있으면 일반 단위 중량 대신 그 중량으로 검증한다.
     """
     if item.protein_g is None and item.carbs_g is None and item.fat_g is None and item.kcal is None:
         return item
-    grams = _portion_grams(item.food_name, item.amount, item.unit)
+    grams = item._weighed or _portion_grams(item.food_name, item.amount, item.unit)
     if not grams or grams <= 0:
         return item
     macro_mass = (item.protein_g or 0.0) + (item.carbs_g or 0.0) + (item.fat_g or 0.0)
     kcal = max(_macro_kcal(item.protein_g, item.carbs_g, item.fat_g), item.kcal or 0.0)
-    known = portion_confidence(item.food_name, item.amount, _lookup_unit(item.food_name, item.unit)) in {"explicit", "exact"}
+    known = item._weighed is not None or portion_confidence(
+        item.food_name, item.amount, _lookup_unit(item.food_name, item.unit)) in {"explicit", "exact"}
     heaviest = grams if known else grams * _GUESSED_WEIGHT_SPAN
     if kcal / heaviest <= _MAX_KCAL_PER_GRAM and macro_mass <= heaviest * 1.0001:
         return item
@@ -634,6 +638,11 @@ def _sanity_check_llm_macros(item: DietParseItem) -> DietParseItem:
     if factor < 1.0 and scaled_kcal / grams <= _MAX_KCAL_PER_GRAM and scaled_mass <= grams:
         logger.info("[diet macros] implausible LLM density rescaled as per-100g values")
         return item.model_copy(update=scaled)
+    if item._weighed is not None:
+        # the LLM's weight may be the wrong half of its estimate: judge the macros as a plain count
+        item = item.model_copy()
+        item._weighed = None
+        return _sanity_check_llm_macros(item)
     logger.info("[diet macros] implausible LLM macros dropped")
     return item.model_copy(update={"protein_g": None, "carbs_g": None, "fat_g": None, "kcal": None})
 
@@ -670,7 +679,7 @@ _DRINK_CLASS_DENSITY = {"kcal": 45.0, "protein_g": 0.8, "carbs_g": 9.0, "fat_g":
 
 def _llm_macro_density(item: DietParseItem) -> tuple[float, float | None]:
     kcal = max(_macro_kcal(item.protein_g, item.carbs_g, item.fat_g), item.kcal or 0.0)
-    grams = _deterministic_grams(item)
+    grams = item._weighed or _deterministic_grams(item)
     return kcal, (kcal / grams * 100.0 if grams else None)
 
 
@@ -726,7 +735,7 @@ def _replace_implausible_llm_macros(item: DietParseItem) -> DietParseItem:
         return item
     family = product_family_density(item.food_name)
     unit = (item.unit or "").strip().lower()
-    confidence = portion_confidence(item.food_name, item.amount, item.unit)
+    confidence = portion_confidence(item.food_name, item.amount, _lookup_unit(item.food_name, item.unit))
     det_grams = _deterministic_grams(item)
     count = float(item.amount if item.amount is not None else 1.0)
     grams = None
@@ -1073,6 +1082,11 @@ def _enrich_macros_by_name(parsed: ParsedDietLog) -> ParsedDietLog:
                 db_hit = _engine_search(engine, item.model_copy(update={"unit": lookup_unit}))
             except Exception:
                 db_hit = None
+        # A differently named recipe measured by volume cannot establish the weight of this serving.
+        if (db_hit and lookup_unit in {"g", "ml"} and db_hit.get("basis_unit")
+                and db_hit["basis_unit"] != lookup_unit and db_hit.get("matched_name")
+                and not _same_food_name(db_hit["matched_name"], item.food_name) and _has_nutrition(item)):
+            db_hit = None
         if db_hit is not None:
             update = {
                 "protein_g": db_hit.get("protein_g"),
@@ -1198,6 +1212,11 @@ def _normalize_llm_units(parsed: ParsedDietLog) -> ParsedDietLog:
 _PLACEHOLDER_AMOUNT_RE = re.compile(r"100|백\s*(?:g|그램|ml|미리)")
 
 
+def _is_placeholder_weight(item: DietParseItem) -> bool:
+    """The 100 g / ml an LLM writes for a portion it did not weigh: its macros are per 100 g."""
+    return item.amount == 100 and (item.unit or "").strip().lower() in {"g", "ml", "그램"}
+
+
 def _drop_placeholder_amounts(parsed: ParsedDietLog, user_text: str) -> ParsedDietLog:
     """LLM 이 수량 없는 입력("된장찌개 먹었어")에 100 g/ml 를 채운 경우 수량 미기재로 되돌린다.
 
@@ -1206,8 +1225,7 @@ def _drop_placeholder_amounts(parsed: ParsedDietLog, user_text: str) -> ParsedDi
         return parsed
     fixed = []
     for item in parsed.items:
-        unit = (item.unit or "").strip().lower()
-        if item.amount == 100 and unit in {"g", "ml", "그램"}:
+        if _is_placeholder_weight(item):
             serving = serving_grams(item.food_name)
             update: dict = {"amount": None, "unit": None}
             for key in ("protein_g", "carbs_g", "fat_g", "kcal"):
@@ -1336,18 +1354,27 @@ def _restate_amount(item: DietParseItem, amount: float, unit: str | None) -> Die
     if (old in GRAM_LIKE_UNITS) != (new in GRAM_LIKE_UNITS):
         count_unit = new if old in GRAM_LIKE_UNITS else old
         if count_unit not in food_unit_overrides(item.food_name):
-            return item.model_copy(update={"amount": amount, "unit": unit})
+            return _rescale_to(item, amount, unit, same_portion=True)
     return _rescale_to(item, amount, unit)
 
 
-def _rescale_to(item: DietParseItem, amount: float, unit: str | None, *, of_order: bool = False) -> DietParseItem:
+def _rescale_to(item: DietParseItem, amount: float, unit: str | None, *, of_order: bool = False,
+                same_portion: bool = False) -> DietParseItem:
     """`item` in another amount/unit. LLM 매크로는 LLM 이 쓴 수량 기준 → 새 수량 기준으로 재환산 (불가 시 비움).
 
     `of_order`: the new amount is a part of the old one, so it never has more nutrition than the
-    whole, whatever the generic unit weights say (케이크 1개 = 100 g, 2조각 = 200 g)."""
+    whole, whatever the generic unit weights say (케이크 1개 = 100 g, 2조각 = 200 g).
+    `same_portion`: the new amount only renames the portion the LLM weighed (410 g = "1그릇"), so the
+    macros stay. Its placeholder 100 g is no portion: those macros are still converted by weight.
+
+    A weight the LLM gave goes along with its macros (`_weighed`), so that the later plausibility
+    checks do not measure them against a generic weight of the user's unit."""
     update: dict = {"amount": amount, "unit": unit}
+    placeholder = _is_placeholder_weight(item)
     factor = None
-    if item.amount and amount and _same_unit(item.unit, unit):
+    if same_portion and not placeholder:
+        factor = 1.0
+    elif item.amount and amount and _same_unit(item.unit, unit):
         factor = amount / item.amount
     elif item.amount is not None:
         old_grams = _portion_grams(item.food_name, item.amount, item.unit)
@@ -1362,7 +1389,13 @@ def _rescale_to(item: DietParseItem, amount: float, unit: str | None, *, of_orde
             update[key] = value
         else:
             update[key] = _r1(value * factor) if value is not None and factor else None
-    return item.model_copy(update=update)
+    rescaled = item.model_copy(update=update)
+    weight = item._weighed
+    if weight is None and not placeholder and (item.unit or "").strip().lower() in GRAM_LIKE_UNITS:
+        weight = _portion_grams(item.food_name, item.amount, item.unit)
+    counted = (unit or "").strip().lower() not in GRAM_LIKE_UNITS
+    rescaled._weighed = weight * factor if weight and factor and counted else None
+    return rescaled
 
 
 # ---------- LLM path ----------
@@ -2237,14 +2270,14 @@ def _settle_personal_amounts(parsed: ParsedDietLog, user_text: str) -> ParsedDie
                         and unit not in food_unit_overrides(item.food_name)):
                     # Older providers estimated grams for the eater. The generic serving size
                     # is not evidence of the actual weight, so preserve the personal macros.
-                    items[slot] = item.model_copy(update={"amount": amount, "unit": unit})
+                    items[slot] = _rescale_to(item, amount, unit, same_portion=True)
                 else:
                     ordered = view.ordered_quantity(target)
                     if (item._order_total and ordered is not None and ordered[0] > amount
                             and _same_unit(ordered[1], unit) and not _same_unit(item.unit, unit)):
                         # the order is counted in the eaten unit ("3인분 … 난 1인분"): the LLM's macros
                         # are for that order, so no weight of a serving is needed
-                        item = item.model_copy(update={"amount": ordered[0], "unit": unit})
+                        item = _rescale_to(item, ordered[0], unit, same_portion=True)
                     items[slot] = _rescale_to(item, amount, unit, of_order=True)
             items[slot] = _settle(items[slot], "count")
         dropped.update(spare[len(eaten) - 1:])

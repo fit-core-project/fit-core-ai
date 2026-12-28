@@ -4,7 +4,8 @@
 
 - 오프라인 스크립트(scripts/build_food_db.py)가 만든 인덱스를 로드
 - search(food_name, amount, unit) → DB 기반 매크로 dict 또는 None
-- 인덱스/모델/의존성이 없으면 available=False 로 폴백 (예외를 밖으로 던지지 않음)
+- 벡터 인덱스/모델/의존성이 없거나 고장이면 food_db_clean.csv 의 이름 일치만으로 매칭
+- CSV 도 없으면 available=False (예외를 밖으로 던지지 않음)
 
 무거운 의존성(langchain/chroma/torch)은 전부 함수 내부에서 지역 import 한다.
 => diet_parser 가 이 모듈을 import 해도 로딩이 즉시 발생하지 않고, 환경이 깨져도
@@ -16,6 +17,7 @@ import logging
 import functools
 from collections import Counter
 import csv
+import math
 import re
 import os
 import threading
@@ -23,7 +25,13 @@ from pathlib import Path
 from typing import Optional
 
 from engines.log_redaction import sanitize_exception_for_log
-from engines.food.food_canonical_index import load_food_canonical_index
+from engines.food.food_canonical_index import (
+    FoodCanonicalIndex,
+    FoodCanonicalRecord,
+    _EATEN_RAW_CATEGORIES,
+    clean_food_index_key,
+    load_food_canonical_index,
+)
 from engines.food.food_query_normalization import analyze_food_query_for_search
 from engines.food.food_query_normalization import build_food_search_queries
 from engines.food.food_units import (
@@ -40,6 +48,9 @@ from engines.food.food_units import (
 )
 from engines.food.food_reranker import (
     FoodSearchCandidate,
+    _CATEGORY_REP_NAMES,
+    _is_drink_text,
+    _name_words,
     build_food_candidate_dedupe_key,
     get_food_candidate_name,
     rerank_food_candidates,
@@ -280,6 +291,151 @@ def _median_density_row(meta_top: dict, query: str) -> dict | None:
             "basis_value": _num(best.get("basis_value")) or 100.0, "basis_unit": best.get("basis_unit") or basis,
             "food_id": best.get("food_id")}
 
+
+# ── CSV-only matching (no usable vector index) ───────────────────────────────
+# Without embeddings no similarity score can reject a look-alike row, so a row is used only when the
+# query is the whole of one of its names, never a part of one. Anything else is None: the caller
+# keeps the LLM's own estimate instead of another food's macros.
+
+_PAREN_RE = re.compile(r"\(([^()]*)\)")
+# "삶은 감자" is the row "감자 삶은것"
+_STATE_FIRST_RE = re.compile(r"^(삶은|구운|찐|볶은|튀긴|말린|데친)\s*(\S.*)$")
+_SOAKED_STATE_RE = re.compile(r"\s말린것을\s*삶은\s*것$")
+# Dried / fried rows do not stand for the bare food name (고추 말린것 is not 고추), except nuts,
+# which are eaten roasted or dried.
+_ALTERED_STATES = frozenset({"말린것", "튀긴것", "볶은것", "후라이"})
+_NUT_CATEGORY = "견과 및 종실류"
+# Category words a dish name may end with when its rep_name spells the category differently.
+_REP_HEAD_WORDS = {"햄버거": ("버거",), "닭튀김": ("치킨",), "스파게티": ("파스타",)}
+_MEAT_WORD_RE = re.compile(r"^(?:소|돼지|닭|오리|양)고기$")
+_MACRO_KEYS = ("protein_g", "carb_g", "fat_g")
+_NEAR_ZERO_KCAL = 10.0  # per 100: black coffee at 3 and at 8 kcal is the same drink
+
+
+def _name_key(value: str | None) -> str:
+    return "".join(clean_food_index_key(value).split()).casefold()
+
+
+def _usable_nutrition(meta: dict) -> bool:
+    present = [meta[key] for key in ("kcal", "basis_value", *_MACRO_KEYS) if meta.get(key) is not None]
+    return (any(meta.get(key) is not None for key in _MACRO_KEYS)
+            and all(math.isfinite(value) and value >= 0 for value in present))
+
+
+def _missing_values(record: FoodCanonicalRecord) -> int:
+    return sum(record.metadata.get(key) is None for key in ("kcal", *_MACRO_KEYS))
+
+
+def _energy_density(meta: dict) -> float:
+    kcal = meta.get("kcal")
+    if kcal is None:
+        protein, carbs, fat = (meta.get(key) or 0.0 for key in _MACRO_KEYS)
+        kcal = 4 * protein + 4 * carbs + 9 * fat
+    return kcal * 100.0 / (meta.get("basis_value") or 100.0)
+
+
+def _rows_for_unit(records: list[FoodCanonicalRecord], unit) -> list[FoodCanonicalRecord]:
+    want = preferred_basis_unit(unit)
+    return [r for r in records if (r.metadata.get("basis_unit") or "g") == want] or records
+
+
+def _conflicting_recipes(rows: list[FoodCanonicalRecord]) -> bool:
+    """A liquid and a solid row can refer to different preparations sharing one name.
+
+    Compare values per 100 of each basis. Allow normal rounding and minor variation,
+    but avoid treating a very different recipe as an exact nutritional match.
+    """
+    if len({row.metadata.get("basis_unit") for row in rows}) < 2:
+        return False
+    for key in ("kcal", *_MACRO_KEYS):
+        values = [
+            row.metadata[key] * 100.0 / (row.metadata.get("basis_value") or 100.0)
+            for row in rows if row.metadata.get(key) is not None
+        ]
+        if values and max(values) - min(values) > max(1.0, max(values) * 0.15):
+            return True
+    return False
+
+
+def _consensus_row(records: list[FoodCanonicalRecord]) -> FoodCanonicalRecord | None:
+    """One row for several that share a name but not a state / size / brand: the raw row, else the
+    one nearest the median density. None when most rows do not agree with that median (국수 생것 /
+    국수 삶은것): the bare name does not say which was eaten."""
+    density = [_energy_density(r.metadata) for r in records]
+    median = sorted(density)[len(density) // 2]
+    tolerance = max(_NEAR_ZERO_KCAL, median * _MEDIAN_MAX_DEVIATION)
+    agreeing = [(abs(d - median), r) for d, r in zip(density, records) if abs(d - median) <= tolerance]
+    if len(agreeing) * 2 <= len(records):
+        return None
+    return min(agreeing, key=lambda pair: (not pair[1].metadata["name"].endswith("생것"), pair[0]))[1]
+
+
+def _names_the_same_food(meta: dict, key: str) -> bool:
+    """Whether a lexical-index row is the food `key` itself. A raw variety row is (귤 한라봉 생것). A
+    dish's parenthetical lists either its other names (완자전(동그랑땡/육원전)) or an ingredient
+    (김치찌개(참치)); names are recognised by one that ends like the dish (육원전 ~ 완자전)."""
+    if (meta.get("data_type") or "").startswith("원재료"):
+        return True
+    name = meta.get("name") or ""
+    head = _name_key(meta.get("rep_name") or _PAREN_RE.sub(" ", name))[-1:]
+    aliases = [_name_key(a) for part in _PAREN_RE.findall(name) for a in re.split(r"[/,·]+", part)]
+    return bool(head) and not _MEAT_WORD_RE.match(key) and any(
+        a.endswith(head) and not _MEAT_WORD_RE.match(a) for a in aliases)
+
+
+class _CsvNameLookup:
+    """Whole-name tables over the canonical CSV rows (values keep the CSV order).
+
+    exact:   the row name, ignoring spaces
+    plain:   the name without parentheticals, cooking state and size words (바나나 생것 -> 바나나)
+    variant: "<rep> <dish>" rows whose second part is a dish of that category by itself
+             (떡볶이 치즈떡볶이 -> 치즈떡볶이); 햄버거 치킨 is not 치킨, 주스 오렌지 is not 오렌지
+    produce: raw variety rows by their food (사과 부사 생것 -> 사과)
+    """
+
+    def __init__(self, index: FoodCanonicalIndex):
+        self.index = index
+        self.exact: dict[str, list[FoodCanonicalRecord]] = {}
+        self.plain: dict[str, list[FoodCanonicalRecord]] = {}
+        self.variant: dict[str, list[FoodCanonicalRecord]] = {}
+        self.produce: dict[str, list[FoodCanonicalRecord]] = {}
+        self.reps: set[str] = set()
+        for name in index.by_name:
+            for record in index.lookup(name, limit=None):
+                if record.metadata.get("name") == name:
+                    self._add(record)
+
+    def _add(self, record: FoodCanonicalRecord):
+        meta = record.metadata
+        rep_words = _name_words(meta.get("rep_name") or "")
+        rep = "".join(rep_words)
+        if rep:
+            self.reps.add(_name_key(rep))
+        if not _usable_nutrition(meta):
+            return
+        name = clean_food_index_key(meta["name"])
+        self.exact.setdefault(_name_key(name), []).append(record)
+
+        spoken = _PAREN_RE.sub(" ", _SOAKED_STATE_RE.sub(" 삶은것", name)).strip()
+        words = _name_words(spoken)
+        category = meta.get("major_category") or ""
+        if not words or not spoken.startswith(words[0]):
+            return  # a leading 아이스 / 핫 is part of the name: 아이스 홍시 is not 홍시
+        if _ALTERED_STATES.intersection(spoken.split()) and category != _NUT_CATEGORY:
+            return
+        self.plain.setdefault(_name_key("".join(words)), []).append(record)
+        if (meta.get("data_type") or "").startswith("원재료"):
+            if rep and spoken.endswith("생것") and (
+                    category in _EATEN_RAW_CATEGORIES or category.startswith("감자")):
+                self.produce.setdefault(_name_key(rep), []).append(record)
+            return
+        dish = "".join(words[len(rep_words):])
+        if rep and dish and words[:len(rep_words)] == rep_words and (
+                dish.endswith((rep, *_REP_HEAD_WORDS.get(rep, ())))
+                or (rep in _CATEGORY_REP_NAMES and _is_drink_text(dish))):
+            self.variant.setdefault(_name_key(dish), []).append(record)
+
+
 class FoodSearchEngine:
     """식품 DB 검색 싱글톤. 인스턴스는 항상 생성되며, 사용 불가 시 available=False."""
 
@@ -287,48 +443,58 @@ class FoodSearchEngine:
         self.available = False
         self._vector_store = None
         self._canonical_index = None
+        self._csv_names = None
         self._lock = threading.Lock()  # 임베딩/검색 직렬화 (모델 스레드안전 보장 X)
         self._load()
 
     def _load(self):
-        # 인덱스 디렉토리 확인 (없거나 비어있으면 폴백)
-        if not FOOD_DB_DIR.exists() or not any(FOOD_DB_DIR.iterdir()):
-            logger.warning("[food_engine] 인덱스 없음 → 폴백 모드: %s", FOOD_DB_DIR)
-            return
         try:
-            try:
-                from langchain_chroma import Chroma
-            except Exception:
-                from langchain_community.vectorstores import Chroma
-
-            embeddings = build_embeddings()
-            self._vector_store = Chroma(
-                collection_name=FOOD_COLLECTION_NAME,
-                embedding_function=embeddings,
-                persist_directory=str(FOOD_DB_DIR),
-                collection_metadata={"hnsw:space": "cosine"},
-            )
-
-            # 헬스체크: 컬렉션에 문서가 실제로 있는지
-            try:
-                cnt = self._vector_store._collection.count()
-            except Exception:
-                cnt = None
-            if cnt == 0:
-                logger.warning("[food_engine] 인덱스가 비어있음 → 폴백 모드")
-                self._vector_store = None
-                return
-
-            self.available = True
-            self._load_canonical_index()
-            logger.info(
-                "[food_engine] 로드 완료 (docs=%s, model=%s, device=%s, thr=%.2f)",
-                cnt, EMBEDDING_MODEL_ID, resolve_device(), SIMILARITY_THRESHOLD,
-            )
+            self._vector_store = self._open_vector_store()
         except Exception as exc:
-            logger.warning("[food_engine] 로드 실패 → 폴백 모드: %s", sanitize_exception_for_log(exc))
+            logger.warning("[food_engine] 벡터 인덱스 로드 실패: %s", sanitize_exception_for_log(exc))
             self._vector_store = None
-            self.available = False
+        self._load_canonical_index()
+        if self._vector_store is not None:
+            self.available = True
+            return
+        lookup = self._csv_lookup()
+        self.available = lookup is not None and bool(lookup.exact)
+        if self.available:
+            logger.info("[food_engine] 벡터 인덱스 없이 CSV 이름 매칭 모드 (names=%s)", len(lookup.exact))
+        else:
+            logger.warning("[food_engine] 벡터 인덱스와 식품 CSV 모두 없음 → 폴백 모드")
+
+    @staticmethod
+    def _open_vector_store():
+        """The Chroma store, or None when its directory or collection is missing / empty. Raises when
+        it cannot be opened (dependency, model or index error)."""
+        if not FOOD_DB_DIR.is_dir() or not any(FOOD_DB_DIR.iterdir()):
+            logger.warning("[food_engine] 벡터 인덱스 없음: %s", FOOD_DB_DIR)
+            return None
+        try:
+            from langchain_chroma import Chroma
+        except Exception:
+            from langchain_community.vectorstores import Chroma
+
+        store = Chroma(
+            collection_name=FOOD_COLLECTION_NAME,
+            embedding_function=build_embeddings(),
+            persist_directory=str(FOOD_DB_DIR),
+            collection_metadata={"hnsw:space": "cosine"},
+        )
+        # 헬스체크: 컬렉션에 문서가 실제로 있는지
+        try:
+            cnt = store._collection.count()
+        except Exception:
+            cnt = None
+        if cnt == 0:
+            logger.warning("[food_engine] 벡터 인덱스가 비어있음")
+            return None
+        logger.info(
+            "[food_engine] 로드 완료 (docs=%s, model=%s, device=%s, thr=%.2f)",
+            cnt, EMBEDDING_MODEL_ID, resolve_device(), SIMILARITY_THRESHOLD,
+        )
+        return store
 
     def _load_canonical_index(self):
         try:
@@ -512,23 +678,77 @@ class FoodSearchEngine:
             for candidate in candidates[:TOP_K]
         ]
 
+    def _csv_lookup(self) -> Optional[_CsvNameLookup]:
+        index = getattr(self, "_canonical_index", None)
+        if not isinstance(index, FoodCanonicalIndex):
+            return None
+        lookup = getattr(self, "_csv_names", None)
+        if lookup is None or lookup.index is not index:
+            lookup = self._csv_names = _CsvNameLookup(index)
+        return lookup
+
+    def _match_csv_row(self, analysis, queries, unit) -> Optional[FoodCanonicalRecord]:
+        """The CSV row that names the food, strongest evidence first: the exact name (of the alias
+        target, then of the user's words, then in the DB's word order), the name without its state /
+        size, the dish under its category, a raw variety, a listed synonym. A name that is known but
+        ambiguous ends the search: weaker evidence must not decide it."""
+        lookup = self._csv_lookup()
+        if lookup is None:
+            return None
+        index = lookup.index
+        keys = [_name_key(query) for query in queries]
+        reordered = [index.lookup_reordered(query) for query in queries]
+        for key in [
+            *keys,
+            *(_name_key(_STATE_FIRST_RE.sub(r"\2 \1것", query)) for query in queries),
+            *(_name_key(record.metadata.get("name")) for record in reordered if record is not None),
+        ]:
+            if key in lookup.exact:
+                rows = lookup.exact[key]
+                if _conflicting_recipes(rows):
+                    return None
+                return min(_rows_for_unit(rows, unit), key=_missing_values)
+        for table in (lookup.plain, lookup.variant, lookup.produce):
+            for key in keys:
+                if key in table:
+                    return _consensus_row(_rows_for_unit(table[key], unit))
+        if analysis.protected:
+            return None
+        for query, key in zip(queries, keys):
+            rows = [r for r in index.lookup_lexical(query, limit=None) if _usable_nutrition(r.metadata)]
+            if not rows:
+                continue
+            foods = {"".join(_name_words(r.metadata["name"])) for r in rows}
+            if len(foods) > 1 or key in lookup.reps or not _names_the_same_food(rows[0].metadata, key):
+                return None
+            return _consensus_row(_rows_for_unit(rows, unit))
+        return None
+
     def search(self, food_name: str, amount=None, unit=None, small_portion: bool = False) -> Optional[dict]:
-        if not self.available or self._vector_store is None:
+        if not self.available:
             return None
         analysis = analyze_food_query_for_search(food_name)
         search_queries = build_food_search_queries(food_name)
         if not search_queries:
             return None
 
-        try:
-            with self._lock:
-                result_groups = [
-                    self._vector_store.similarity_search_with_score(query, k=FOOD_SEARCH_FETCH_K)
-                    for query in search_queries
-                ]
-        except Exception as exc:
-            logger.warning("[food_engine] 검색 실패: %s", sanitize_exception_for_log(exc))
-            return None
+        result_groups = None
+        if self._vector_store is not None:
+            try:
+                with self._lock:
+                    result_groups = [
+                        self._vector_store.similarity_search_with_score(query, k=FOOD_SEARCH_FETCH_K)
+                        for query in search_queries
+                    ]
+            except Exception as exc:
+                logger.warning("[food_engine] 벡터 검색 실패 → CSV 이름 매칭: %s", sanitize_exception_for_log(exc))
+        if result_groups is None:
+            record = self._match_csv_row(analysis, search_queries, unit)
+            if record is None:
+                return None
+            return self._nutrition_result(
+                dict(record.metadata), 1.0, analysis.normalized_query, food_name, amount, unit, small_portion)
+
         canonical_candidates = self._lookup_canonical_candidates(analysis)
         vector_candidates = self._collect_candidates(result_groups, search_queries)
         candidates = self._dedupe_candidates(
@@ -568,8 +788,13 @@ class FoodSearchEngine:
             # LLM estimate stand instead of logging another food's macros.
             logger.debug("[food_engine] 어휘 불일치: sim=%.3f", similarity)
             return None
+        return self._nutrition_result(
+            meta_top, similarity, analysis.normalized_query, food_name, amount, unit, small_portion)
 
-        meta = _median_density_row(meta_top, analysis.normalized_query) or (doc.metadata or {})
+    def _nutrition_result(self, meta_top: dict, similarity: float, normalized_query: str, food_name: str,
+                          amount, unit, small_portion: bool) -> Optional[dict]:
+        """The matched row scaled to the eaten portion (shared by the vector and the CSV-only path)."""
+        meta = _median_density_row(meta_top, normalized_query) or meta_top
         meta = self._cooked_sibling(meta, food_name) or meta
         protein = meta.get("protein_g")
         carbs = meta.get("carb_g")   # CSV 컬럼명은 carb_g (출력은 carbs_g)

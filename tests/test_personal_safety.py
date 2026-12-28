@@ -75,6 +75,11 @@ def _generate(rows, *, pain=(), muscles=("quadriceps", "hamstring"), profile=Non
     "십자인대 부상",
     "어깨 통증 없음, 무릎 통증",
     "무릎 쉬면 통증 없음",
+    "무릅 통증",
+    "왼쪽 무릎은 통증 없음, 오른쪽은 아픔",
+    "오른쪽은 아픔, 왼쪽 무릎은 통증 없음",
+    "무릎 통증 없음, 계단에서만 시큰거림",
+    "무릎 통증은 없는데 시큰거림",
     unicodedata.normalize("NFD", "무릎"),
 ])
 def test_fallback_respects_korean_knee_wording(wording):
@@ -90,7 +95,16 @@ def test_fallback_respects_korean_wording_saved_on_profile():
     assert ids == ["s4"]
 
 
-@pytest.mark.parametrize("wording", ["무릎 통증 없음", "양쪽 무릎에 이상 없음", "손목 통증", "발등 통증"])
+@pytest.mark.parametrize("wording", [
+    "무릎 통증 없음",
+    "양쪽 무릎에 이상 없음",
+    "무릎 통증 전혀 없음",
+    "무릎 안 아파요",
+    "무릎/허리 통증 없음",
+    "왼쪽 무릎 통증 없음, 오른쪽도 없음",
+    "손목 통증",
+    "발등 통증",
+])
 def test_unrelated_or_denied_pain_does_not_shrink_the_routine(wording):
     _, ids, _ = _generate([SQUAT, LEG_CURL], pain=[wording])
     assert set(ids) == {"s1", "s2"}
@@ -124,6 +138,18 @@ def test_prompt_still_receives_the_original_wording_only():
     ("어깨 등등", ["어깨"]),
     ("손등 통증", []),
     ("등산 후 발목 통증", ["발목"]),
+    ("등의 통증", ["등"]),
+    ("무릎, 발목 등의 통증", ["무릎", "발목"]),   # "등의" after a list means "etc."
+    ("등이나 허리 통증", ["허리", "등"]),
+    ("등근육통", ["등"]),
+    ("오십견", ["어깨"]),
+    ("팔목 통증", ["손목"]),
+    ("왼팔이 아파요", ["biceps", "triceps", "forearm"]),
+    ("팔굽혀펴기 시 손목 통증", ["손목"]),
+    ("오른쪽 다리 통증", ["quadriceps", "hamstring", "adductor", "calves"]),
+    ("디스크 수술했어요", ["허리"]),
+    ("목 디스크", []),                      # known gap: the pain filter has no neck group
+    ("어깨 통증은 없고 무릎만 아파요", ["무릎"]),
     ("lower-back", []),
     ("없음", []),
 ])

@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+from dataclasses import dataclass
 from typing import List, Optional
 
 from dotenv import load_dotenv
@@ -247,67 +248,315 @@ def _estimate_diet_item(food_name: str, amount: float | None, unit: str | None) 
     )
 
 
-_WORKOUT_SPLIT = re.compile(r"[,;/\n+]|(?:그리고|하고|(?<=했고)|(?<=했는데)|(?<=했으나)|(?<=대신)|(?<=말고)|\band\b)\s+", re.I)
-_NOT_DONE = re.compile(
-    r"내일|예정|대신|말고|계획|하려고|할\s*(?:거|까|지|예정|생각)|(?:안|못)\s*(?:했|함|한|하|해)"
-    r"|(?:하지|지)\s*(?:않|못)|건너뛰|쉬었|쉬는\s*날|휴식일|쉬기로|생략|취소|미실시|미완료|미룸|미뤘"
-    r"|스킵|패스|보류|포기|(?:운동|연습)\s*없이|예시|예를\s*들|했으면"
-    r"|\b(?:skipp?ed|skip|tomorrow|planned|cancelled|canceled|did\s*not|didn['’]t|rest\s+day)\b", re.I)
-_EQUIPMENT_PREFIX = re.compile(r"^(?:바벨|덤벨|케이블|머신|스미스\s*머신|barbell|dumbbell|machine)\s+", re.I)
-
-
-def _verified_workouts(items: list[WorkoutItem], text: str) -> list[WorkoutItem]:
-    """Reject a negated movement even if extraction reports valid-looking numbers."""
-    clauses = [part for part in _WORKOUT_SPLIT.split(text) if part.strip()]
-    performed = [part for part in clauses if not _NOT_DONE.search(part)]
-    if not performed:
-        return []
-    observed = "".join(text.lower().split())
-    out = []
-    for item in items:
-        name = item.exercise_name.strip()
-        bare = _EQUIPMENT_PREFIX.sub("", name)
-        key = "".join(bare.lower().split())
-        if bare != name and key in observed and "".join(name.lower().split()) not in observed:
-            item = item.model_copy(update={"exercise_name": bare})
-        if len(performed) != len(clauses) and key in observed and not any(
-            key in "".join(part.lower().split()) for part in performed
-        ):
-            continue
-        out.append(item)
-    return out
 _LOAD = re.compile(r"(?<![\d.])(\d{1,4}(?:\.\d+)?)\s*(?:kg|㎏|키로|킬로(?:그램)?)", re.I)
 _REPS = re.compile(r"(?<!\d)(\d{1,4})\s*(?:회|번|reps?\b)", re.I)
 _SETS = re.compile(r"(?<!\d)(\d{1,3})\s*(?:세트|셋트|sets?\b)", re.I)
 _SET_REP = re.compile(r"(?<![\d.])(\d{1,3})\s*[x×*]\s*(\d{1,4})(?!\d)", re.I)
+_QUANTITY = re.compile("|".join(p.pattern for p in (_SET_REP, _LOAD, _REPS, _SETS)), re.I)
+
+_SENTENCE_SPLIT = re.compile(r"[.!?](?=\s|$)|\n")
+# Connectives stay on the left clause so that "안 하고" keeps its negation.
+_WORKOUT_SPLIT = re.compile(
+    r"[,;/+]|(?:그리고|\b(?:and|but)\b)\s+"
+    r"|(?:(?<=[하했않빼쉬말뛰니이었았였렀뤘갔먹치내나루]고)|(?<=[는인은든던]데)"
+    r"|(?<=고요|데요|지만|으나|다가|려다|대신|했다|했어|했음|못함|안함)"
+    r"|(?<=대신에|말고도|아니라|못해서|안해서|않아서|했어요|못 함|안 함)|(?<=못 해서|안 해서|했습니다)"
+    r"|(?<=운동 없이|연습 없이))\s+(?!싶|있)"
+    r"|(?:(?<=취소|생략|스킵|보류|포기)|(?<=패스)(?<!체스트패스)(?<!체스트 패스))\s+(?!없이|로프|안 |못 )"
+    r"|\s+(?=다음\s?(?:엔|에는|번엔|번에는) (?:\d|\S*(?:증량|무게|올려)))", re.I)
+# A pause between sets is not a skipped workout.
+_REST_BREAK = re.compile(
+    r"(?:(?<!\d)(?<!\d )(?:세트|종목|동작) ?(?:사이|간|중간)\S{0,6} ?)?"
+    r"(?:\d+ ?(?:초|분)\S{0,6} ?(?:정도 |동안 )?|(?:잠깐|잠시|좀|조금|충분히|길게) ?)"
+    r"(?:휴식|쉬(?!지|는 날)|쉼)\S*(?: (?:후|뒤|다음)에?(?= ))?"
+    r"|(?<!\d)(?<!\d )(?:세트|종목|동작) ?(?:사이|간|중간)\S{0,6} ?(?:휴식|쉬(?!지|는 날)|쉼)\S*|쉬(?:었)?다가(?= )")
+# "5세트 아니 4세트", "5세트 하려다 3세트", "5세트 중 3세트": only the last value happened.
+_REVISED = re.compile(
+    r"\d+(?:\.\d+)?\s*(kg|키로|킬로|회|번|세트|셋트)(?:이|가)?\s*,?\s*"
+    r"(?:중(?:에서?)?|아니(?:고|라|야)?|말고|하려(?:고|다가?|던)(?:\s*(?:걸|것|했는데|했지만|했으나))?),?\s*"
+    r"(?=\d+(?:\.\d+)?\s*\1)", re.I)
+_SWAPPED = re.compile(
+    r"(세트|셋트|회|번|kg|키로)\s*,?\s*아니,?\s+(?!근데|진짜|너무|왜|그)(?=[^\d,.\n]+\d)", re.I)
+_NOT_REFUSAL = re.compile(
+    r"(?:쉬|멈추|포기하|무리하|과하|심하|피곤하|빼먹|거르|미루|건너뛰|스킵하|생략하|취소하)지도?\s*(?:않|못)\S*"
+    r"|(?<!동)안\s*쉬\S*|쉼\s*없이|쉬었(?:으니|더니)\S*|장난\s*아니\S*|뿐만?\s*아니라|말고도|못\s*해도(?=\s*\d)"
+    r"|(?:계획|예정|목표)(?:한|된|했던)?\s*대로|(?:포기|스킵|취소|생략)\s*없이"
+    r"|(?:워밍업|웜업)\s*(?:세트\s*)?[은는]?\s*(?:제외|빼고|생략|스킵)\S*"
+    r"|(?<![가-힣])(?:빈\s?)?(?:봉|바|바벨)\s*(?:무게\s*)?[은는을를]?\s*(?:제외|빼고)\S*|밖에\s*(?:안|못)\s*\S*"
+    # "어제 못한 스쿼트 5세트 완료" made up for an earlier refusal.
+    r"|(?:어제|그제|지난\S*|저번\S*)\s*(?:(?:안|못)\s*(?:한|했던)|미(?:룬|뤘던)|건너뛴|빼먹은)(?=\s.*(?:완료|성공|했))")
+_REFUSED = re.compile(
+    r"대신|말고|아니[고라]|빼고|빼먹|[은는]\s*뺐|제외|건너[뛰뛴뜀]|걸렀|거르|쉬었|쉬기로|쉼(?![가-힣])|(?:^\D*|[은는]\s*)쉬고"
+    r"|생략|취소|미실시|미완료|(?<![가-힣])미[룸루룬뤘뤄]|스킵(?!\s*로프)|(?<!체스트)(?<!체스트 )패스(?!트)|보류|포기"
+    r"|(?<![동편불미제보집])안\s*[했함한하해]|(?<!잘)못\s*[했함한하해]"
+    r"|(?:하|가|뛰|되|채우|마치|끝내)지[는도를]?\s*(?:않|못)(?!게|도록)|세트\S?\s*남[음았]"
+    r"|(?:운동|연습)\s*없이|예시|예를\s*들|했으면|했어야|잘못\s*(?:적|입력|썼|기록)"
+    r"|(?<![a-z])skip(?:p?ed)?(?![a-z]| ?rope)|\bcancell?ed\b|\b(?:did|could|do)(?:\s*not|n['’]?t)\b", re.I)
+_PLANNED = re.compile(
+    r"내일|모레|다음\s*주(?:에|부터)|예정|계획|목표(?:\s*:|[는였임]|이[었다]|$)|하려|하겠|기로\s*[했함하한]"
+    r"|고\s*싶(?!어서|어 )|할\s*(?:거|것|건|걸|까|지|게|래|듯|생각)|해야|쉬는\s*날|휴식일"
+    r"|다음\s?(?:엔|에는|번엔|번에는) \d|\b(?:tomorrow|planned|will|going\s+to|rest\s+day)\b", re.I)
+_FUTURE = re.compile(r"내일|모레|다음\s*주(?:에|부터)|tomorrow|(?:계획|목표|예정)\s*:", re.I)
+_TODAY = re.compile(r"오늘|어제|today|yesterday", re.I)
+_DONE = re.compile(
+    r"(?:세트|셋트|회|번|kg|키로|킬로)\S{0,3}\s?(?:다 |모두 |전부 |정도 )?(?:했(?!으면|어야)|함(?![가-힣]))"
+    r"|(?:완료|달성|성공)(?:했|함|하고|$)|(?:진행|수행)(?:했|함)|마쳤|끝냈|\b(?:did|done|completed)\b", re.I)
+_TAKE_BACK = re.compile(
+    r"(?:(?:(?:시간|사람|체력|컨디션|힘|몸|허리|무릎|어깨|손목)[이가] )?(?:안 |못 )?\S+(?:서|니까) )?"
+    r"(?:(?:결국|아예|그냥|사실은?|끝내|다|오늘은?|전혀|다음(?:으로)?|운동(?:은|을)?|그건|그거|진짜|막상) ){0,6}"
+    r"(?:취소|생략|스킵|패스|보류|(?:안|못) ?[했함한하해]|하지 ?(?:않|못)|미룸|미뤘|건너[뛰뜀]|쉬었|쉬기로|포기|skipped)\S*",
+    re.I,
+)
+_ALL_OF = re.compile(r"(?<![은는] )(?:모두|전부|둘 다)")
+
+# Place, company and health reasons are not part of a name; keep them if only an adverb would remain.
+_CONTEXT = re.compile(
+    r"^.*(?:에서|때문에|(?:통증|부상)으로|함께|같이|(?:^| )후에?)\s+"
+    r"(?!(?:(?:아주|조금|좀|더|살짝|무게) )*(?:\S*[게히서고로]|조금만|잠깐만|딱|좀|살살)$)")
+_HEALTH_NOTE = re.compile(r"\s+\S+\s+(?:통증|부상|수술)\S*.*$")
+_HEALTH_REMARK = re.compile(r"통증|부상|수술|아[파픈프]|때문")
+_LEAD_WORDS = re.compile(
+    r"^(?:(?:오늘은?|어제는?|그리고|또|오전|오후|실제로는?|결국|겨우|각각?|\d+\s*(?:초|분|시간)\S*|\S+려고"
+    r"|(?:(?:시간|체력|힘|몸|허리|무릎|어깨|손목)\S? )?\S*(?:들어|없어|이어|파|해|거워|려워)서"
+    r"|today|yesterday|i|did|of)(?:\s+|$))+", re.I)
+_TRAILING = re.compile(
+    r"[은는을를만]?(?:\s*(?:완료|성공|달성|진행|수행)함?)?(?:\s*(?:했\S*|하고|하는데)|(?:^|\s)(?:함|at|with|for))?$", re.I)
+_AFTER_QUANTITY = re.compile(
+    r"^\s*(?:(?:[x×*회번]|세트|씩|의|으로|로|짜리|정도|까지|만|도|은|는|을|를|였\S*|이었\S*)+(?=\s|$))?\s*"
+    r"(?:(?:후|뒤|째|모두|전부|다|더|연속|반복\S*|마무리\S*|끝\S*|실패\S*|소화\S*|채\S*)(?=\s|$).*)?", re.I)
+
+# Equipment as written in Korean, English or gym shorthand.
+_EQUIPMENT = tuple(re.compile(pattern, re.I) for pattern in (
+    r"스미스\s*머신|스미스|(?<![a-z])smith(?:\s*machine)?(?![a-z])",
+    r"바벨|(?<![a-z])(?:barbell|bb)s?(?![a-z])",
+    r"덤벨|아령|(?<![a-z])(?:dumbbell|db)s?(?![a-z])",
+    r"케틀벨|(?<![a-z])(?:kettlebell|kb)s?(?![a-z])",
+    r"케이블|(?<![a-z])cables?(?![a-z])",
+    r"(?<!스미스)(?<!스미스 )머신|기구|(?<!smith )(?<![a-z])machines?(?![a-z])",
+    r"밴드|(?<![a-z])bands?(?![a-z])",
+    r"맨몸|맨손|자중|(?<![a-z])body\s*-?weight(?![a-z])",
+))
+_PARENTHETICAL = re.compile(r"\s*[(（\[]([^)）\]]*)[)）\]]")
+
+
+@dataclass
+class _Clause:
+    text: str
+    name: Optional[str]
+    performed: bool
+    settled: bool
+
+
+def _clean_name(text: str) -> str:
+    name = text.strip(" :-")
+    context = _CONTEXT.match(name)
+    if context and not any(pattern.search(context[0]) for pattern in _EQUIPMENT):
+        name = name[context.end():]
+    name = _HEALTH_NOTE.sub("", _LEAD_WORDS.sub("", name))
+    return _TRAILING.sub("", name).strip(" :-").rstrip("( ")
+
+
+def _movement(clause: str) -> tuple[Optional[str], dict[str, float]]:
+    """Return a movement name with its values; "" refers back to an earlier movement, None is not one."""
+    load, reps, sets, pair = (pattern.search(clause) for pattern in (_LOAD, _REPS, _SETS, _SET_REP))
+    values: dict[str, float] = {}
+    if load:
+        values["weight_kg"] = float(load[1])
+    if sets or pair:
+        values["sets"] = int((sets or pair)[1])
+    if reps or pair:
+        values["reps"] = int(reps[1] if reps else pair[2])
+
+    lead, *rest = _QUANTITY.sub("|", clause).split("|")
+    name = _clean_name(lead)
+    equipment = name if _is_equipment(name) else ""
+    if name and not equipment:
+        return (name if values or not re.search(r"[다요음]$", name) else None), values
+    for part in rest:
+        name = _clean_name(_AFTER_QUANTITY.sub("", part))
+        if name and not name.endswith(("게", "히", "고", "서")):
+            # A number may precede its movement, but "5kg 빠졌다" or "2번 산책" is not an exercise.
+            if (equipment or "sets" in values or len(values) > 1) and not re.search(r"[다요음]$", name):
+                return f"{equipment} {name}".strip(), values
+            return equipment or None, values
+    return equipment, values
+
+
+def _clauses(text: str) -> list[_Clause]:
+    """Split a log so that a refusal, plan or correction only covers the movement it describes."""
+    text = _REST_BREAK.sub(", ", re.sub(r"[^\S\n]+", " ", text))
+    text = _SWAPPED.sub(r"\1 아니고 ", _REVISED.sub("", text))
+    clauses: list[_Clause] = []
+    for sentence in _SENTENCE_SPLIT.split(text):
+        start, future = len(clauses), False
+        for part in _WORKOUT_SPLIT.split(sentence):
+            part = " ".join(_NOT_REFUSAL.sub(" ", part).split())
+            if not part:
+                continue
+            done, today = bool(_DONE.search(part)), bool(_TODAY.search(part))
+            refused = bool(_REFUSED.search(part))
+            planned = not done and bool(_PLANNED.search(part) or (future and not today))
+            performed = not (refused or planned)
+            last = next((clause for clause in reversed(clauses) if clause.name), None)
+            if refused and last and not last.settled and _TAKE_BACK.fullmatch(part):
+                last.performed = False
+                continue
+            if refused and _ALL_OF.search(part):
+                # "스쿼트랑 런지 둘 다 못 했다" covers only the movements it lists itself.
+                whole = (_QUANTITY.search(part) or _ALL_OF.match(part)) and not re.search(r"(?:랑|[와과]) ", part)
+                for clause in clauses[start:]:
+                    if whole or not _QUANTITY.search(clause.text):
+                        clause.performed = clause.performed and clause.settled
+
+            name, values = _movement(part if performed else _PLANNED.sub("|", _REFUSED.sub("|", part)))
+            known = _movement(last.text)[1] if last else {}
+            equipment = re.sub(r"으?로$", "", name) if _is_equipment(name) else ""
+            # "바벨 대신 덤벨로 20kg" or "런지 20회, 덤벨 10kg" adds equipment to the movement before it.
+            if equipment and (not performed or (
+                    values and last and not (last.performed and known.keys() & values.keys()))):
+                name = ""
+            if done or today:
+                future = False
+            if planned and values and _FUTURE.search(part) and not _PLANNED.search(_FUTURE.sub("", part)):
+                future = True
+            if performed and name == "":
+                if not values:
+                    continue
+                if last and not (today and values.keys() == {"weight_kg"}):
+                    if last.performed and known.keys().isdisjoint(values):
+                        last.text += f" {part}"
+                        last.settled = last.settled or done
+                        if equipment:
+                            last.name = f"{equipment} {_strip_equipment(last.name)}"
+                        continue
+                    if last.performed and (len(values) < 2 or values.items() <= known.items()):
+                        continue
+                    replaced = re.search(r"(?:대신에?|말고|포기하고)$", last.text)
+                    if last.performed or done or "만" in part or replaced:
+                        base = _clean_name(_strip_equipment(last.name)) if equipment else last.name
+                        part, name = f"{base} {part}", f"{equipment} {base}".strip()
+            settled = (done or part.endswith(("하고", "했고"))) and not part.endswith("다가")
+            clauses.append(_Clause(part, name or (equipment if performed else name), performed, settled))
+    return clauses
+
+
+def _compact(text: Optional[str]) -> str:
+    return re.sub(r"[\W_]+", "", (text or "").lower())
+
+
+def _without_equipment(name: str) -> str:
+    for pattern in _EQUIPMENT:
+        name = pattern.sub(" ", name)
+    return " ".join(name.split())
+
+
+def _is_equipment(name: Optional[str]) -> bool:
+    return bool(name) and _without_equipment(name) in ("", "로", "으로")
+
+
+def _strip_equipment(name: str) -> str:
+    bare = _without_equipment(name)
+    return bare if _compact(bare) else name
+
+
+def _mentions(name: str, clauses: list[_Clause]) -> list[_Clause]:
+    """Find clauses naming a movement; short forms such as 벤치 for 벤치프레스 count too."""
+    core = _compact(_strip_equipment(name))
+    for wanted in (_compact(name), core):
+        if any(wanted in _compact(clause.text) for clause in clauses):
+            return [clause for clause in clauses if wanted in _compact(clause.text)
+                    or (len(_compact(clause.name)) > 1 and wanted.startswith(_compact(clause.name)))]
+    found = []
+    for clause in clauses:
+        if clause.performed:
+            words = [re.sub(r"[은는을를이가도만]$", "", word) for word in clause.text.lower().split()]
+            matched = any(len(word) >= (3 if word.isascii() else 2) and (core.startswith(word) or core.endswith(word))
+                          for word in words)
+        else:
+            # Sharing a last word such as 프레스 does not make a different movement refused.
+            own_name = _compact(_strip_equipment(clause.name or ""))
+            matched = len(own_name) > 1 and core.startswith(own_name)
+        if matched:
+            found.append(clause)
+    return found
+
+
+def _grounded_name(name: str, clauses: list[_Clause]) -> str:
+    """Drop equipment, brands and parentheticals the user did not state for this movement."""
+    name = _PARENTHETICAL.sub(lambda match: "" if _HEALTH_REMARK.search(match[1]) else match[0], name).strip() or name
+    # Checked against refused clauses too, so a refused variant never turns into a performed one.
+    if any(_compact(name) in _compact(clause.text) for clause in clauses):
+        return name
+    clauses = [clause for clause in clauses if clause.performed]
+    mentions = _mentions(_PARENTHETICAL.sub(" ", name), clauses)
+    # Equipment from another movement's clause is not evidence; an opening remark is.
+    scope = [clause for clause in clauses if clause in mentions or not _movement(clause.text)[1]] if mentions else clauses
+    stated = [pattern for pattern in _EQUIPMENT if any(pattern.search(clause.text) for clause in scope)]
+
+    def keep(match: re.Match) -> str:
+        inner = match[1].strip()
+        supported = any(pattern.fullmatch(inner) for pattern in stated) or (
+            _compact(inner) and any(_compact(inner) in _compact(clause.name) for clause in mentions))
+        return match[0] if supported else " "
+
+    grounded = _PARENTHETICAL.sub(keep, name)
+    for pattern in _EQUIPMENT:
+        if pattern not in stated:
+            grounded = pattern.sub(" ", grounded)
+    words = grounded.split()
+    for clause in mentions:
+        own_name = _compact(_strip_equipment(clause.name or ""))
+        for index in range(1, len(words)):
+            if own_name and _compact("".join(words[index:])) == own_name:
+                words = [word for position, word in enumerate(words) if position >= index
+                         or any(pattern.search(word) for pattern in stated)
+                         or any(_compact(word) in _compact(other.text) for other in mentions)]
+                break
+    return " ".join(words) if _compact("".join(words)) else name
+
+
+def _verified_workouts(items: list[WorkoutItem], text: str) -> list[WorkoutItem]:
+    """Keep performed movements, named only with what the user stated for them."""
+    clauses = _clauses(text)
+    performed = [clause for clause in clauses if clause.performed]
+    if not performed:
+        return []
+    names = [_grounded_name(item.exercise_name.strip(), clauses) for item in items]
+    keys = [_compact(name) for name in names]
+    bare_keys = [_compact(_strip_equipment(name)) for name in names]
+    out = []
+    for item, name, key in zip(items, names, keys):
+        mentions = _mentions(name, clauses)
+        supported = any(
+            clause.performed and not any(key != other and key in other and other in _compact(clause.text) for other in keys)
+            for clause in mentions
+        )
+        if not supported and any(not clause.performed for clause in mentions):
+            continue
+        # Put back equipment the model left out, unless it could belong to another record.
+        own_names = [clause.name or "" for clause in mentions if clause.performed]
+        if len(own_names) == 1 and bare_keys.count(key) == 1 and _compact(own_names[0]) != key and (
+                _compact(_strip_equipment(own_names[0])) == key):
+            name = own_names[0]
+        out.append(item if name == item.exercise_name else item.model_copy(update={"exercise_name": name}))
+    return out
 
 
 def _workout_records(text: str) -> list[WorkoutItem]:
     """Keep numbers scoped to a single movement. Bare 3x8 means sets by reps."""
     records = []
-    for clause in _WORKOUT_SPLIT.split(text):
-        if not clause or _NOT_DONE.search(clause):
+    for clause in _clauses(text):
+        name, values = clause.name, _movement(clause.text)[1]
+        if not clause.performed or not values or not name or len(name) > 64:
             continue
-        load = _LOAD.search(clause)
-        reps = _REPS.search(clause)
-        sets = _SETS.search(clause)
-        pair = _SET_REP.search(clause)
-        fields = [match for match in (load, reps, sets, pair) if match]
-        if not fields:
+        if re.search(r"몸무게|체중|감량|증량|body\s*weight$|weigh(?:ed)?$|^총(?:\s|$)", name, re.I):
             continue
-        name = clause[:min(m.start() for m in fields)].strip(" :-")
-        name = re.sub(r"^(?:(?:오늘|어제|그리고|또|오전|오후|today|yesterday)\s+)+", "", name, flags=re.I)
-        if not name or len(name) > 64 or re.search(r"몸무게|체중|감량|증량|body\s*weight$|weigh(?:ed)?$", name, re.I):
+        if re.search(r"(?:먹|마시|섭취|식단|식사|님|@)", name) or (values.keys() == {"weight_kg"}
+                and re.search(r"먹|마시|섭취|구매|주문", clause.text)):
             continue
-        if re.search(r"(?:먹|마시|섭취|식단|식사|님|@)", name) or (load and not (sets or reps or pair)
-                and re.search(r"먹|마시|섭취|구매|주문", clause)):
+        if values.get("sets") == 0 or values.get("reps") == 0:
             continue
-        rep_count = int(reps[1]) if reps else int(pair[2]) if pair else None
-        set_count = int(sets[1]) if sets else int(pair[1]) if pair else None
-        if rep_count == 0 or set_count == 0:
-            continue
-        records.append(WorkoutItem(exercise_name=name, weight_kg=float(load[1]) if load else None,
-                                   sets=set_count, reps=rep_count))
+        records.append(WorkoutItem(exercise_name=name, **values))
     return records
 
 
