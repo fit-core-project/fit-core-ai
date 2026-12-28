@@ -13,7 +13,7 @@ import pytest
 from engines.supplement.kb_documents import verify_curated_kb
 from engines.supplement.query_understanding import parse_supplement_query
 from engines.supplement.response_composer import _CONSULT_TEXT, compose_supplement_response, document_answer
-from engines.supplement.supplement_engine import _CONSULT_ADVICE, SupplementRAGEngine
+from engines.supplement.supplement_engine import _CONSULT_ADVICE, _NO_EVIDENCE, SupplementRAGEngine
 from tests import test_document_multi_cue as multi
 from tests import test_supplement_source_bound as bound
 from tests.test_supplement_local_documents import outside  # noqa: F401  (fixture)
@@ -195,7 +195,11 @@ def test_one_warning_anywhere_keeps_the_answer_out_of_that_fallback(owner, field
 
 @pytest.mark.parametrize("order", [MODES[0], MODES[1]])
 def test_profiles_without_a_warning_are_not_given_one(order, outside, monkeypatch, tmp_path):  # noqa: F811
-    result = _ask(monkeypatch, tmp_path, BARE_QUESTION, order if order is None else ("ING_BIOTIN",), *BARE)
-    for record, mark in zip(BARE, ("가람", "나루", "바다")):
-        # each marker follows its own label, whichever of them are shown
-        assert _text(result).count(mark) == _text(result).count(f"{record['name']}: {mark}")
+    _write(tmp_path, *BARE)
+    _reply(monkeypatch, order if order is None else ("ING_BIOTIN",))
+    result = SupplementRAGEngine(str(tmp_path / "chroma_db")).answer_question(BARE_QUESTION)
+    # nothing in them is about the medicine: they are not cited, not quoted and not sent to a model
+    assert result == {"answer": _NO_EVIDENCE, "sources": [], "mode": "degraded", "degraded_reason": "no_documents"}
+    assert _CONSULT_ADVICE.search(_text(result))
+    assert not any(text in _text(result) for text in ("가람", "나루", "바다", *(record["name"] for record in BARE)))
+    assert outside == ([] if order is None else ["model constructed"])

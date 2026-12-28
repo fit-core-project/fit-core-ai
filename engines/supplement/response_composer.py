@@ -98,10 +98,10 @@ def document_answer(question: str, parsed_query: ParsedSupplementQuery, docs: li
             lines.extend(quoted)
             if not quoted:
                 too_long.append(str((doc.metadata or {}).get("id")))
-    if too_long:
-        lines.append(f"본문이 길어 옮기지 않은 문서가 있습니다: {', '.join(sorted(too_long))}")
     if not lines:
         return ""
+    if too_long:
+        lines.append(f"본문이 길어 옮기지 않은 문서가 있습니다: {', '.join(sorted(too_long))}")
     lead = [_DOCUMENT_LEAD]
     if {IntentType.SYMPTOM_AFTER_INTAKE, IntentType.SIDE_EFFECT} <= intents:
         lead.append(_SYMPTOM_AFTER_INTAKE_ANSWER)

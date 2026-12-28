@@ -27,6 +27,12 @@ FILES = {"ingredient_profile": "supplement_ingredient_profiles.json",
 # Spelled out here on purpose: a notice may say what is missing and whom to ask, and nothing about an ingredient.
 WITHHELD = "확보된 근거 문서에서 이 질문에 답할 내용을 확인할 수 없어 답변을 보류합니다."
 SYMPTOM = "불편한 증상이 심하거나 계속되면 진료를 받으세요."
+# what a question without any document gets: when nothing of the matched ones is left to show, there is none either
+ENVELOPE = {
+    "answer": "확인된 근거 문서가 부족해 이 질문에는 답변을 보류합니다. 제품명과 성분표, 함량을 알려 주세요. "
+              "복용 여부는 의사 또는 약사와 상담하세요.",
+    "sources": [], "mode": "degraded", "degraded_reason": "no_documents",
+}
 NOTICES = {
     WITHHELD, SYMPTOM, bound.LEAD,
     "복용 여부는 의사 또는 약사와 상담하세요.",
@@ -65,17 +71,34 @@ def _unsourced(result: dict, *records: dict) -> list[str]:
     return [s for s in bound._sentences(_text(result)) if s not in allowed and label.sub("", s) not in allowed]
 
 
-def _ask(monkeypatch, tmp_path, flag: str, question: str, *records: dict) -> dict:
+def _visible(result: dict) -> dict:
+    return {key: value for key, value in result.items() if key not in {"debugTimingMs", "debugCounts"}}
+
+
+def _answered(monkeypatch, tmp_path, flag: str, question: str, *records: dict) -> dict:
     documents = tmp_path / "documents"
     documents.mkdir()
     for source, filename in FILES.items():
         (documents / filename).write_text(
             json.dumps([record for record in records if record["type"] == source], ensure_ascii=False), encoding="utf-8")
     monkeypatch.setenv(FLAG, flag)
-    result = SupplementRAGEngine(str(tmp_path / "chroma_db")).answer_question(question)
-    # the documents were matched and stay cited, as test_grounded_profile_completeness.py has it
+    return SupplementRAGEngine(str(tmp_path / "chroma_db")).answer_question(question)
+
+
+def _ask(monkeypatch, tmp_path, flag: str, question: str, *records: dict) -> dict:
+    """A question of which something documented is shown: every matched document is cited."""
+    result = _answered(monkeypatch, tmp_path, flag, question, *records)
     assert result["mode"] == "full"
     assert {source["id"] for source in result["sources"]} == {record["id"] for record in records}
+    return result
+
+
+def _withheld(monkeypatch, tmp_path, flag: str, question: str, *records: dict, symptom: bool = False) -> dict:
+    """A question of which nothing documented can be shown: the whole envelope, without a source, a caution or a claim."""
+    result = _answered(monkeypatch, tmp_path, flag, question, *records)
+    answer = f"{ENVELOPE['answer']} {SYMPTOM}" if symptom else ENVELOPE["answer"]
+    assert _visible(result) == {**ENVELOPE, "answer": answer}
+    assert _CONSULT_ADVICE.search(_text(result))
     return result
 
 
@@ -99,9 +122,7 @@ WITHOUT_AN_ANSWER = [
 @pytest.mark.parametrize("flag", MODES)
 @pytest.mark.parametrize("question, records", WITHOUT_AN_ANSWER)
 def test_nothing_usable_is_said_to_be_missing_and_not_made_up(question, records, flag, outside, monkeypatch, tmp_path):  # noqa: F811
-    result = _ask(monkeypatch, tmp_path, flag, question, *records)
-    assert _unsourced(result, *records) == []
-    assert WITHHELD in result["answer"] and _CONSULT_ADVICE.search(_text(result))
+    result = _withheld(monkeypatch, tmp_path, flag, question, *records)
     # a line about something else is not offered in place of an answer
     assert not any(mark in _text(result) for mark in ("가람", "나루", "바다"))
     # there is nothing to put in order: no reservation is claimed and the question stays here
@@ -110,10 +131,7 @@ def test_nothing_usable_is_said_to_be_missing_and_not_made_up(question, records,
 
 @pytest.mark.parametrize("flag", MODES)
 def test_a_symptom_without_a_document_still_gets_the_notice(flag, outside, monkeypatch, tmp_path):  # noqa: F811
-    records = _named("ING_MAGNESIUM")
-    result = _ask(monkeypatch, tmp_path, flag, "마그네슘 먹었는데 설사해요", *records)
-    assert _unsourced(result, *records) == []
-    assert WITHHELD in result["answer"] and SYMPTOM in result["answer"] and _CONSULT_ADVICE.search(_text(result))
+    _withheld(monkeypatch, tmp_path, flag, "마그네슘 먹었는데 설사해요", *_named("ING_MAGNESIUM"), symptom=True)
     assert outside == ([] if flag == "true" else ["model constructed"])
 
 
@@ -131,7 +149,7 @@ def test_a_rule_that_only_says_when_to_consult_is_not_filled_in(flag, outside, m
 @pytest.mark.parametrize("flag, reason", [("true", "documents_only"), ("false", "no_document_text")])
 def test_the_debug_counts_say_why_no_model_was_asked(flag, reason, outside, monkeypatch, tmp_path):  # noqa: F811
     monkeypatch.setenv("APP_ENV", "local")
-    counts = _ask(monkeypatch, tmp_path, flag, "마그네슘은 언제 먹나요?", *_named("ING_MAGNESIUM"))["debugCounts"]
+    counts = _withheld(monkeypatch, tmp_path, flag, "마그네슘은 언제 먹나요?", *_named("ING_MAGNESIUM"))["debugCounts"]
     assert counts["llmAnswerEnabled"] is False and counts["llmAnswerFallbackReason"] == reason
     assert counts["answerRecoveredFromKbDocs"] is False
 
@@ -141,10 +159,9 @@ def test_the_debug_counts_say_why_no_model_was_asked(flag, reason, outside, monk
 @pytest.mark.parametrize("flag", MODES)
 def test_a_lone_reassurance_next_to_a_medicine_is_neither_shown_nor_replaced(flag, outside, monkeypatch, tmp_path):  # noqa: F811
     record = {**_timed("ING_BIOTIN")[0], "cautions": ["가람 성분은 안전합니다."]}
-    result = _ask(monkeypatch, tmp_path, flag, "당뇨약 먹는데 비오틴 먹어도 되나요?", record)
-    hedge = "다만 개인 상태와 제품 함량에 따라 달라질 수 있어 안전하다고 단정하기는 어렵습니다."
-    assert [s for s in _unsourced(result, record) if s != hedge and not bound.FIXED.fullmatch(s)] == []
-    assert "가람" not in _text(result) and _CONSULT_ADVICE.search(_text(result))
+    result = _withheld(monkeypatch, tmp_path, flag, "당뇨약 먹는데 비오틴 먹어도 되나요?", record)
+    assert "가람" not in _text(result)
+    assert outside == ([] if flag == "true" else ["model constructed"])
 
 
 @pytest.mark.parametrize("flag", MODES)
