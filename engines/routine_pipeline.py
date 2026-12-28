@@ -347,6 +347,8 @@ def _finalize_success(
 _COMPLETION_SETS = 2
 # A planned exercise only gives up sets above this to pay for one the routine lacks.
 _KEPT_SETS = 3
+# Share of the session the time fill aims for, same as prescription.adjustments._fill_available_time.
+_FILL_TARGET = 0.85
 # What the prompt shows the model when the user wrote no note.
 _NO_NOTE = "없음"
 # Same wording as llm_parser.trim_routine_to_time_budget.
@@ -404,8 +406,7 @@ def _complete_draft(
 
     def is_open(candidate: dict) -> bool:
         missing = is_missing(candidate)
-        # The few sets a strength session allows belong to the main lifts, not to repeats.
-        if not missing and (len(completed.exercises) >= target_count or _goal_key(goal) == "strength"):
+        if not missing and (len(completed.exercises) >= target_count or not repeats_open):
             return False
         # Sore muscles get no optional work; a missing group may get light work at level 1.
         secondary = str(candidate.get("secondary_muscle") or "").split(",")
@@ -453,10 +454,21 @@ def _complete_draft(
         routine[index:index + 1] = [plan(candidate)]
         while not within_limits(routine):
             donor = max(reversed(others), key=lambda e: e.sets, default=None)
-            if donor is None or donor.sets <= _KEPT_SETS:
+            if donor is None or donor.sets <= _KEPT_SETS or (is_strength and repeats_open):
                 return None
             donor.sets -= 1
         return routine
+
+    def has_unused_room() -> bool:
+        """Give the planned lifts every set the time fill would, and tell whether that still leaves room."""
+        filled = prescribe(completed).exercises
+        if (len(filled) < len(completed.exercises)
+                or sum(e.sets for e in filled) + _COMPLETION_SETS > max_total_sets
+                or estimate_routine_time_min(filled) >= int(req.time_available_min * _FILL_TARGET)):
+            return False
+        for exercise, full in zip(completed.exercises, filled):
+            exercise.sets = full.sets
+        return True
 
     def attempts() -> Iterator[Tuple[dict, int]]:
         """Candidates with a position, best first: add a missing muscle, swap one in, then add anything else."""
@@ -489,11 +501,19 @@ def _complete_draft(
         note for c in safe for note in (_LEFT_OUT_FOR_TIME.format(name(c)), guard_replacement_warning(name(c)))}
     former_sets: Dict[str, int] = {}
     changes = 0
+    # The few sets a strength session allows belong to the main lifts. A repeat only gets what they cannot use, for
+    # example when pain and equipment leave one muscle whose lifts are all at their highest set count.
+    is_strength = _goal_key(goal) == "strength"
+    repeats_open = not is_strength
     while True:
         counts = Counter(trained(e) for e in completed.exercises)
         found = next(((c, i, routine) for c, i in attempts() if (routine := placed(c, i))), None)
         if found is None:
-            break
+            if repeats_open or not has_unused_room():
+                break
+            repeats_open = True
+            continue
+        repeats_open = not is_strength
         candidate, index, routine = found
         spare.remove(candidate)
         if index < len(completed.exercises) and doms_db.get(muscle(candidate), 0) <= 0:

@@ -283,7 +283,14 @@ _WORKOUT_SPLIT = re.compile(
     r"|(?:(?<=[하했않빼쉬말뛰니이었았였렀뤘갔먹치내나루]고)|(?<=[는인은든던]데)"
     r"|(?<=고요|데요|지만|으나|다가|려다|대신|했다|했어|했음|못함|안함)"
     r"|(?<=대신에|말고도|아니라|못해서|안해서|않아서|했어요|못 함|안 함)|(?<=못 해서|안 해서|했습니다)"
+    # "못 끝냈고" is left unsplit, so that a refusal after it still covers both.
+    r"|(?<=끝냈고|마쳤고|해냈고|끝냈어|마쳤어|해냈어)(?<!못 \S{3})(?<!못\S{3})(?<! 안 \S{3})"
+    r"|(?<=끝냈어요|마쳤어요|해냈어요)(?<!못 \S{4})(?<!못\S{4})(?<! 안 \S{4})"
+    r"|(?<=끝냈습니다|마쳤습니다|해냈습니다)(?<!못 \S{5})(?<!못\S{5})(?<! 안 \S{5})"
     r"|(?<=운동 없이|연습 없이))\s+(?!싶|있)"
+    # "스쿼트는 내일 할 거고 오늘은 벤치 했어": only a lift said to be finished is set apart from the plan.
+    rf"|(?:(?<=할 거고|할 건데)|(?<=할거고|할건데))\s+"
+    rf"(?=[^\d,.\n]*{_LIFT}(?:[^,.\n]|\.\d)*(?:했|완료|성공|끝냈|마쳤|해냈|함(?![가-힣])))"
     rf"|(?:(?<=[^가-힣]할 수 없어서)|(?<=[^가-힣]할 수 없고))\s+(?=\d|{_TO_LIFT})"
     rf"|(?:(?<=려던걸|려던거)|(?<=려던 걸|려던 거)|(?<=려던 것을))\s+(?={_TO_LIFT})"
     r"|(?:(?<=취소|생략|스킵|보류|포기)|(?<=패스)(?<!체스트패스)(?<!체스트 패스))\s+(?!없이|로프|안 |못 )"
@@ -451,9 +458,24 @@ _COMING_DAY = r"(?:내일|모레|다음 ?주(?:에|부터))(?:은|는|엔|에는
 _PLANNED_NAME = rf"{_DESCRIBED_LIFT}[은는을를도]?"
 _INTENTION = (r"(?:할 ?(?:예정|계획|생각|거)|예정|계획)(?:이야|이다|이에요|입니다|임|야|예요|에요)?"
               r"|하기로 ?(?:함|했어요?|했음|했다|했습니다)|하려고 ?(?:함|해요?|합니다)?")
+_DAY_PLAN = (rf"(?:{_COMING_DAY} {_PLANNED_NAME}|{_PLANNED_NAME} {_COMING_DAY})(?: {_STATED_RUN}씩?[은는을를도]?)?"
+             rf"(?: ?(?:{_INTENTION}))?")
 _ONLY_PLANNED = re.compile(
-    rf"(?:(?:{_COMING_DAY} {_PLANNED_NAME}|{_PLANNED_NAME} {_COMING_DAY})(?: {_STATED_RUN}씩?[은는을를도]?)?(?: ?(?:{_INTENTION}))?"
-    rf"|{_PLANNED_NAME} {_STATED_RUN}씩?[은는을를도]? ?(?:{_INTENTION}))[\Wㄱ-ㅣ]*", re.I)
+    rf"(?:{_DAY_PLAN}|{_PLANNED_NAME} {_STATED_RUN}씩?[은는을를도]? ?(?:{_INTENTION}))[\Wㄱ-ㅣ]*", re.I)
+# "오늘 벤치 60kg 3세트 내일 스쿼트 80kg 5세트" and the other way round: each day has a lift of its own.
+_BEFORE_PLAN = re.compile(
+    rf"(?:오늘|어제)[은는]? (?:{_PLANNED_NAME} {_STATED_RUN}씩?[은는을를]? ){{1,4}}(?={_COMING_DAY} )", re.I)
+_AFTER_PLAN = re.compile(rf"{_DAY_PLAN} (?=(?:오늘|어제)[은는]? {_PLANNED_NAME}(?: |$))", re.I)
+_CONTRASTED = re.compile(r"(?:내일|모레|다음 ?주에?)[은는엔]")
+# "벤치 60kg 3세트를 스쿼트 대신 했어" did the first lift. The verb must say so: "대신 할 거야" is a plan.
+_INSTEAD_LAST = re.compile(
+    rf"(?P<lead>^|[,.!?;\n] ?|(?<![가-힣])(?:오늘|어제)[은는]? |[고데만] )"
+    rf"(?P<done>{_DESCRIBED_LIFT}(?:[은는을를]? {_STATED_RUN}씩?[은는을를]?|[은는을를])) (?P<instead>{_DESCRIBED_LIFT} ?대신에?) "
+    rf"(?=(?:{_STATED_RUN}\S* ?)?(?:했|함|하고(?! ?싶)|완료|성공))", re.I)
+# After "포기했다가": "다시 했어" did the same lift after all, and "다시 60kg 3세트 했어" did it with these numbers.
+_RESUMED = re.compile(
+    r"(?:(?:결국|오늘은?|조금 ?(?:뒤|후)에?|마음 ?바꿔서?) )*(?:다시|이어서) (?:(?:(?:시작|도전|재개)?해서 )?(?=\d)"
+    r"|(?P<done>(?:했|해냈|성공했|완료했)(?:어요?|다|습니다|음|고|는데|지만)[\Wㄱ-ㅣ]*$))")
 # "벤치 60kg 3세트 증량은 안 했어" denies more load only. In "벤치 90kg로 증량은 못 했어" the number was not reached,
 # so sets or reps must come first. Words in between are listed: "3세트 할 예정 증량은 안 하고" is still a plan.
 _NOT_RAISED = re.compile(
@@ -466,6 +488,7 @@ _NOT_RAISED = re.compile(
 _SELF = r"(?:나는|난|저는|내가|제가|나도|저도)"
 _PERSON = (r"(?:(?:남자|여자)?친구|지인|남편|아내|와이프|[남여]친|형|누나|언니|오빠|[남여]?동생|아빠|엄마"
            r"|아버지|어머니|동료|파트너|트레이너|코치|관장|선생|회원|(?:옆|다른) ?사람)(?:님|들|분)?")
+_SOMEBODY = re.compile(rf"(?<![가-힣]){_PERSON}(?:[은는이가]|께서)")
 # As _STATED_RUN, but with "5x5" as well, for whose numbers they are and not yet for which is which.
 _GIVEN = f"(?:{_SET_REP.pattern}|{_STATED})"
 _GIVEN_RUN = rf"{_GIVEN}(?:(?:씩|으?로)? ?[x×*]? ?{_GIVEN}){{0,2}}"
@@ -480,7 +503,7 @@ _SOMEONE_ELSE = re.compile(
     rf"(?![^\n]*{_ME_TOO}|(?:[^.!?\n]|\.\d)*(?:같이|함께|둘 ?다|따라|그대로))"
     rf"(?:(?:오늘|어제)[은는도]? )?(?P<lift>{_PLANNED_NAME}(?: \d+ ?[분초]씩?)?(?: {_GIVEN_RUN}씩?[은는을를도]?)?"
     rf"|(?:\d+ ?[분초]씩? )?{_GIVEN_RUN}씩?[은는을를도]?)"
-    r"(?: ?(?:(?:다|모두|전부) )?(?:(?:했|하셨|시범을? ?(?:보여 ?(?:줬|주셨)|보였))"
+    r"(?: ?(?:(?:다|모두|전부) )?(?:(?:했|하셨|끝냈|마쳤|해냈|시범을? ?(?:보여 ?(?:줬|주셨)|보였))"
     r"(?:고|어요?|다|습니다|음|는데|지만|대요?|네요?)|하시?더라(?:[고구]요?)?)(?![가-힣])"
     rf"| ?하(?:고|길래|는 (?:동안|사이|(?:걸|거|것을) 보고))(?= {_SELF} )|[,.]?(?=\s{_SELF} )"
     # "나는 스쿼트 60kg 3세트, 친구는 스쿼트 100kg 5세트" as the end of a note.
@@ -615,10 +638,21 @@ def _run_on(part: str) -> list[str]:
 
 
 def _plan_apart(part: str) -> list[str]:
-    """Split a planned lift from the finished one before it, so that neither decides for the other.
+    """Split a planned lift from the finished one next to it, so that neither decides for the other.
 
     All that follows must be the plan. In "함 스쿼트 80kg 5세트 내일은 휴식" the second lift was done too.
+    A plan may also come first if the lift after it is one of today, which is then read on its own.
     """
+    part = part.strip()
+    planned = _AFTER_PLAN.match(part)
+    if planned:
+        return [part[:planned.end()], *_plan_apart(part[planned.end():])]
+    told_today = _BEFORE_PLAN.match(part)
+    if told_today:
+        rest = part[told_today.end():]
+        # A closing "할 예정" may plan both days, unless "내일은" sets the second one apart.
+        if _ONLY_PLANNED.fullmatch(rest) and (_CONTRASTED.match(rest) or not _PLANNED.search(_FUTURE.sub("", rest))):
+            return [part[:told_today.end()], rest]
     for finished in _FINISHED.finditer(part):
         told, rest = part[:finished.end()], part[finished.end():]
         if _ONLY_PLANNED.fullmatch(rest) and not (_PLANNED.search(told) or _REFUSED.search(told)):
@@ -630,7 +664,8 @@ def _clauses(text: str) -> list[_Clause]:
     """Split a log so that a refusal, plan or correction only covers the movement it describes."""
     text = _REST_BREAK.sub(", ", re.sub(r"[^\S\n]+", " ", text))
     text = _NOT_RAISED.sub(lambda match: f"{match[1]} 하고" if match[2] else match[1], text)
-    text = _deny(_CALLED_OFF, r"\1 안 했고, ", _SOMEONE_ELSE.sub(r", \g<lift> 안 했고, ", text))
+    text = _INSTEAD_LAST.sub(r"\g<lead>\g<instead> \g<done> ", _SOMEONE_ELSE.sub(r", \g<lift> 안 했고, ", text))
+    text = _deny(_CALLED_OFF, r"\1 안 했고, ", text)
     text = _deny(_COUNTERFACTUAL, r"\1 안 했고, ", text)
     text = _deny(_GAVE_UP, r"\1 할 수 없어서", _CANNOT.sub("할 수 없", text))
     text = _SWAPPED.sub(r"\1 아니고 ", _REVISED.sub("", text))
@@ -664,6 +699,16 @@ def _clauses(text: str) -> list[_Clause]:
                 for clause in clauses:
                     clause.performed = clause.performed and clause.run != last.run
                 continue
+            resumed = None
+            if (performed and last and last is clauses[-1] and not last.performed and last.text.endswith("다가")
+                    and _REFUSED.search(last.text) and not _SOMEBODY.search(last.text)):
+                resumed = _RESUMED.match(part)
+            if resumed and resumed["done"]:
+                # "다시 했는데 결국 못 했어" may still take it back.
+                last.performed, last.settled = True, not re.search(r"(?:는데|지만)\W*$", part)
+                continue
+            if resumed:
+                part = part[resumed.end():]
             # "스쿼트 100kg 못할 것 같았는데 성공했어": the doubted attempt was made after all.
             doubted = bool(performed and last and not last.performed and _DOUBTED.search(last.text)
                            and not _FUTURE.search(last.text) and not _REFUSED.search(_DOUBTED.sub(" ", last.text)))
@@ -714,7 +759,7 @@ def _clauses(text: str) -> list[_Clause]:
                     if last.performed and (len(values) < 2 or values.items() <= known.items()):
                         continue
                     replaced = re.search(rf"(?:대신에?|말고|포기하고|{_WAS_NOT}|아님|할 수 없\S*)$", last.text)
-                    if last.performed or done or "만" in part or replaced or unnamed:
+                    if last.performed or done or "만" in part or replaced or unnamed or resumed:
                         base = _clean_name(_strip_equipment(last.name)) if equipment else last.name
                         held = _HELD.search(part)
                         if held and not last.performed:
