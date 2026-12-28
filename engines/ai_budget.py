@@ -22,6 +22,8 @@ _PAID = {
     "/api/ai/parse-log": "nlp", "/api/ai/parse-diet": "diet",
     "/api/ai/generate-routine": "routine", "/api/ai/supplement-chat": "supplement",
 }
+# These never reach a model, so the internal token alone admits them and nothing is reserved.
+_TOKEN_ONLY = {"/api/ai/stt", "/api/ai/routine-feedback"}
 _FEATURES = {"nlp": "WORKOUT", "diet": "DIET", "routine": "ROUTINE", "supplement": "SUPPLEMENT"}
 _PREFIX = "x-fitcore-"
 # Input bytes and max_completion_tokens bound the price of these fields only. Others (n, tools,
@@ -194,6 +196,18 @@ def _hold(headers: Headers, feature: str) -> Reservation | None:
     return Reservation(rid, feature, model, int(pin), int(pout))
 
 
+def _guarded_path(scope) -> str:
+    """The path to look up, spelled as the router will resolve it. The scope is never rewritten.
+
+    The router redirects trailing slashes, and its "$" also matches before one trailing newline
+    (%0A). It serves nothing past a second newline, so exactly one is removed.
+    """
+    path, root = scope["path"], scope.get("root_path", "")
+    if root and path.startswith(root + "/"):
+        path = path[len(root):]
+    return path.rstrip("/").removesuffix("\n")
+
+
 class InternalAiAccess:
     """Authenticate before parsing JSON or multipart data. Health remains available."""
     def __init__(self, app):
@@ -202,13 +216,9 @@ class InternalAiAccess:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or scope["method"] != "POST":
             return await self.app(scope, receive, send)
-        path = scope["path"]
-        root = scope.get("root_path", "")
-        if root and path.startswith(root + "/"):
-            path = path[len(root):]
-        path = path.rstrip("/")
+        path = _guarded_path(scope)
         feature = _PAID.get(path)
-        if feature is None and path != "/api/ai/stt":
+        if feature is None and path not in _TOKEN_ONLY:
             return await self.app(scope, receive, send)
         # Local, keyless rule-only development cannot reach the OpenAI transport.
         if not (resolve_llm_provider().is_production or os.getenv("OPENAI_API_KEY")
@@ -218,7 +228,7 @@ class InternalAiAccess:
         if not _authenticated(headers):
             return await JSONResponse({"detail": "Forbidden"}, status_code=403)(scope, receive, send)
         if feature is None:
-            return await self.app(scope, receive, send)  # local STT
+            return await self.app(scope, receive, send)  # local STT, feedback write
         hold = _hold(headers, feature)
         if hold is None:
             return await JSONResponse({"detail": "Forbidden"}, status_code=403)(scope, receive, send)
