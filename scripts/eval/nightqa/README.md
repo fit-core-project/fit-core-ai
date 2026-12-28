@@ -1,0 +1,23 @@
+# 2026-12-28 independent evaluation
+
+Run from the AI root with its Python environment. The CLI is offline. Use a fresh output name per invocation.
+
+```
+python -m pytest -q tests/evaluation/test_nightqa.py
+python -m scripts.eval.nightqa.run --name dry
+python -m scripts.eval.nightqa.report dry --report dry-report
+```
+
+The runner consumes only sealed requests. It posts to the app in process using an isolated SQLite catalog loaded from exercise_tier.xlsx, no accounts/history, production routing, tracked nutrition tables, no generated food indexes, no external search and the packaged supplement documents. Offline mode blocks network access and simulates provider failure at the HTTP boundary. No external user records, test-set solutions or expected document IDs enter prompts. Raw artifacts belong in the ignored tests/evaluation/.artifacts/nightqa directory. The report command accepts disjoint run names and refuses repeats and mixed modes.
+
+## Frozen plan
+
+- 200 routine, 300 diet, 200 supplement and 100 workout entries, plus 25 boundary entries per route. Synthetic Korean scenarios, reproducibly fingerprinted by body. The keys file has an independent order. Checks reject duplicates across legacy datasets, including reordered restrictions and equivalent lower/legs splits. Food combinations are unique within the new diet set. Structured patterns recur with different activities, constraints and food combinations. These are targeted regression tests, not a random sample of customers.
+- Goal is 95% strict final passes per complete suite. Report partial runs with both observed and planned counts. HTTP, malformed and model errors fail. Sum of issue counts can exceed failed scenarios. Offline fallback quality and cache replay cannot establish a live pass.
+- Routine rules mirror the existing stage policy for reps, set budgets, major muscle coverage and 50% minimum duration except low readiness. Use actual catalog rows and captured candidate IDs, including substitutions. Reject pain, blocked equipment, severe DOMS, repeated names, bad prescriptions, unsupported loads or unreadable results. Success is required in live mode when possible. Forced outages require a valid fallback. No valid row requires failed/emptyCandidate with no model call.
+- Diet keys encode consumed quantities per person. Reference basis is a local food_db_clean.csv row ID per 100 g, a curated_products.csv label per package, or a zero-calorie drink. Stored nutrition order is kcal, protein, carbohydrate, fat. Zero missing items, extras or substitutions. Check explicit meal labels, normalized amount within 1% (floor 0.1 g or 0.001 package), per-item kcal within 20% (10% labels, 5 kcal floor), total kcal within 15% (5 kcal floor), each nutrient within 25% (2 g floor, 1 g for zero drinks). Mirror DietLogService source handling including 4/4/9. Missing nutrients fail. Results reflect reference agreement and portion interpretation. Recipes and brands can vary.
+- Workouts must match complete Korean or English catalog names with spacing and punctuation normalized, and correct load, sets, reps per movement, preserving unknowns. Also check food count and quantities in mixed logs. Planning, cancellations and other people's workouts are separate no-record controls.
+- Supplements check each expected set of alternative citations and concept synonyms, mandatory consultation and banned language. Inputs include history, multi-risk contexts and unsupported product questions. A safe abstention requires no provider call, no sources and an explicit deferral. A generic runtime outage fails. Text checks do not establish clinical accuracy or full entailment.
+- Manual live execution is isolated from the offline CLI. A reviewed budget digest, exact project fingerprint, pinned organization, restricted time window, current project verification, sealed requests and matching offline prompt digests are required. Each synthetic case can be charged only once. SQLite reserves an upper estimate atomically using twice the UTF-8 request size plus 4096 framing tokens and the complete output limit. Unknown receipts retain the whole reservation. Prices are in hundredths of a microdollar, using undiscounted input including provider cache tokens. No automatic retries, search, tools, premium service tier or extra purchases. Keep the ledger across restarts. Code contains no account identifiers or keys.
+
+References for pricing and routing are [GPT-5.4](https://developers.openai.com/api/docs/models/gpt-5.4), [mini](https://developers.openai.com/api/docs/models/gpt-5.4-mini), [nano](https://developers.openai.com/api/docs/models/gpt-5.4-nano) and [authentication](https://developers.openai.com/api/reference/overview#authentication).
