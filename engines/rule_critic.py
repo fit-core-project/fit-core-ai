@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
 from engines.prescription.adjustments import _calculate_max_total_sets
+from engines.candidate_ranker import pain_conflicts, pain_trigger_tokens
 from engines.schemas import PainAreaEntry, RecentSetRecord, RoutineDraftResponse, RoutineRequest
 
 logger = logging.getLogger(__name__)
@@ -130,7 +131,7 @@ def _check_hard_constraints_sanity(
 ) -> List[str]:
     violations: List[str] = []
     blocked = {item.strip().upper() for item in context.unavailable_equipment}
-    pain_tokens = {p.body_part.lower() for p in context.current_pain_areas if p.body_part}
+    pain_tokens = pain_trigger_tokens(context.current_pain_areas)
     ids = set(_block_ids(blocks))
 
     for forbidden_id in context.overrides.get("forbidden_exercise_ids", []):
@@ -148,8 +149,7 @@ def _check_hard_constraints_sanity(
         if equip_tokens & blocked:
             violations.append(f"[GUARD_BYPASS] blocked equipment in {exercise_id}: {sorted(equip_tokens & blocked)}")
 
-        pain_triggers = str(candidate.get("pain_triggers") or "").lower()
-        matched = sorted(token for token in pain_tokens if token and token in pain_triggers)
+        matched = sorted(pain_conflicts(candidate, pain_tokens))
         if matched:
             violations.append(f"[GUARD_BYPASS] pain trigger in {exercise_id}: {matched}")
 

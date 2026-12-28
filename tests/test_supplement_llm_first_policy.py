@@ -62,6 +62,8 @@ def test_goal_based_recommendation_keeps_valid_llm_answer(monkeypatch):
     monkeypatch.setenv("APP_ENV", "local")
     docs = [
         Doc("ING_OMEGA3", "ingredient_profile", "Name: omega3\nCautions:\n- anticoagulant surgery caution", canonical="omega3"),
+        Doc("ING_PROTEIN", "ingredient_profile", "Name: protein\nCommon uses:\n- 근육량 증가", canonical="protein"),
+        Doc("ING_CREATINE", "ingredient_profile", "Name: creatine\nCommon uses:\n- 운동 수행", canonical="creatine"),
     ]
     engine = _engine_with_llm(
         "근육량 증가가 목표라면 우선순위는 식사 단백질을 채운 뒤 프로틴, 그다음 크레아틴을 보는 쪽입니다. EAA나 글루타민은 식사가 부족하거나 회복 이슈가 있을 때 조건부로 검토하세요.",

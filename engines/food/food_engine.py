@@ -22,6 +22,7 @@ import threading
 from pathlib import Path
 from typing import Optional
 
+from engines.log_redaction import sanitize_exception_for_log
 from engines.food.food_canonical_index import load_food_canonical_index
 from engines.food.food_query_normalization import analyze_food_query_for_search
 from engines.food.food_query_normalization import build_food_search_queries
@@ -325,7 +326,7 @@ class FoodSearchEngine:
                 cnt, EMBEDDING_MODEL_ID, resolve_device(), SIMILARITY_THRESHOLD,
             )
         except Exception as exc:
-            logger.warning("[food_engine] 로드 실패 → 폴백 모드: %s", exc)
+            logger.warning("[food_engine] 로드 실패 → 폴백 모드: %s", sanitize_exception_for_log(exc))
             self._vector_store = None
             self.available = False
 
@@ -333,7 +334,7 @@ class FoodSearchEngine:
         try:
             self._canonical_index = load_food_canonical_index(FOOD_CSV_PATH)
         except Exception as exc:
-            logger.warning("[food_engine] canonical index 로드 실패: %s", exc)
+            logger.warning("[food_engine] canonical index 로드 실패: %s", sanitize_exception_for_log(exc))
             self._canonical_index = None
 
     # ── 단위 → 그램 ─────────────────────────────────────────────
@@ -466,7 +467,7 @@ class FoodSearchEngine:
                 scored = store.similarity_search_with_score(
                     analysis.normalized_query, k=len(ids), filter={"food_id": {"$in": ids}})
         except Exception as exc:
-            logger.debug("[food_engine] lexical rescoring failed: %s", exc)
+            logger.debug("[food_engine] lexical rescoring failed: %s", sanitize_exception_for_log(exc))
             return []
         candidates = []
         for original_rank, (doc, distance) in enumerate(scored):
@@ -526,7 +527,7 @@ class FoodSearchEngine:
                     for query in search_queries
                 ]
         except Exception as exc:
-            logger.warning("[food_engine] 검색 실패(%s): %s", search_queries, exc)
+            logger.warning("[food_engine] 검색 실패: %s", sanitize_exception_for_log(exc))
             return None
         canonical_candidates = self._lookup_canonical_candidates(analysis)
         vector_candidates = self._collect_candidates(result_groups, search_queries)
@@ -557,7 +558,7 @@ class FoodSearchEngine:
         literal_hit = len(query_compact) >= 2 and (
             query_compact in paren_words or (head_words and head_words[-1] == query_compact))
         if similarity < SIMILARITY_THRESHOLD and not (literal_hit and similarity >= LITERAL_HIT_SIMILARITY):
-            logger.debug("[food_engine] 임계값 미달: '%s' sim=%.3f", search_queries, similarity)
+            logger.debug("[food_engine] 임계값 미달: sim=%.3f", similarity)
             return None
         meta_top = doc.metadata or {}
         if similarity < LEXICAL_GUARD_SIMILARITY and not has_lexical_relation(
@@ -565,7 +566,7 @@ class FoodSearchEngine:
         ):
             # Embedding neighbour only (맥주 -> 맥치킨 버거, 소주 -> 소금): not this food. Let the
             # LLM estimate stand instead of logging another food's macros.
-            logger.debug("[food_engine] 어휘 불일치: '%s' -> '%s' sim=%.3f", food_name, meta_top.get("name"), similarity)
+            logger.debug("[food_engine] 어휘 불일치: sim=%.3f", similarity)
             return None
 
         meta = _median_density_row(meta_top, analysis.normalized_query) or (doc.metadata or {})

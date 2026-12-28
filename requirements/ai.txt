@@ -1,14 +1,11 @@
 # LLM / LangChain
 langchain
 langchain-core
-langchain-google-genai
 langchain-huggingface
 langchain-community
-langchain-ollama>=1.1.0
 langchain-openai
 langchain-text-splitters
 langchain-chroma
-google-generativeai
 
 # Embeddings / Vector Store / RAG
 numpy==1.26.4
@@ -19,8 +16,6 @@ faster-whisper
 chromadb==1.5.0
 kiwipiepy
 rank-bm25
-duckduckgo-search
-ddgs
 
 # Data utilities
 pandas

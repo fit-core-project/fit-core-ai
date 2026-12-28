@@ -4,6 +4,8 @@ from typing import Any, Dict, List, Optional, Set
 from sqlalchemy.orm import Session
 from sqlalchemy import text
 
+from .registry import MUSCLE_SLUGS
+from .candidate_ranker import pain_conflicts, pain_trigger_tokens
 from .schemas import UserProfileContext, RecentSetRecord, PainAreaEntry
 
 
@@ -141,33 +143,20 @@ def get_candidate_exercises(
     - unavailable_equipment: 블랙리스트 방식 (기존 화이트리스트에서 변경)
     - BODYWEIGHT는 unavailable_equipment 여부와 무관하게 항상 허용
     """
+    target_muscles = [m for m in target_muscles if m in MUSCLE_SLUGS]
     if not target_muscles:
         return []
 
     muscle_placeholders = ", ".join([f":m{i}" for i in range(len(target_muscles))])
     params: dict = {f"m{i}": m for i, m in enumerate(target_muscles)}
 
-    pain_body_parts = [
-        p.body_part for p in pain_areas
-        if isinstance(p, PainAreaEntry) and p.body_part
-    ]
-    if pain_body_parts:
-        not_like_parts = " AND ".join(
-            [f"pain_triggers NOT LIKE :p{i}" for i in range(len(pain_body_parts))]
-        )
-        pain_filter = f"AND (pain_triggers IS NULL OR ({not_like_parts}))"
-        for i, part in enumerate(pain_body_parts):
-            params[f"p{i}"] = f"%{part}%"
-    else:
-        pain_filter = ""
-
+    pain_tokens = pain_trigger_tokens(pain_areas)
     query = text(f"""
         SELECT id, name_kr, name_en, primary_muscle, secondary_muscle,
                equipment_req, difficulty_tier, efficiency_tier,
                pain_triggers, movement_type, substitute_exercise_ids
         FROM exercise_tier
         WHERE primary_muscle IN ({muscle_placeholders})
-        {pain_filter}
         ORDER BY efficiency_tier ASC
     """)
 
@@ -179,6 +168,8 @@ def get_candidate_exercises(
     substitute_ids: Set[str] = set()
     for row in rows:
         row_dict = dict(row._mapping)
+        if pain_conflicts(row_dict, pain_tokens):
+            continue
         equip_str = row_dict.get("equipment_req")
         if _is_equipment_allowed(equip_str, blocked):
             candidates.append(row_dict)
@@ -192,7 +183,6 @@ def get_candidate_exercises(
 
     existing_ids = {str(candidate.get("id")) for candidate in candidates}
     missing_substitute_ids = substitute_ids - existing_ids
-    pain_tokens = {part.lower() for part in pain_body_parts}
     if missing_substitute_ids:
         substitute_placeholders = ", ".join([f":sid{i}" for i in range(len(missing_substitute_ids))])
         substitute_params = {f"sid{i}": sid for i, sid in enumerate(sorted(missing_substitute_ids))}
@@ -207,7 +197,7 @@ def get_candidate_exercises(
             row_dict = dict(row._mapping)
             if (
                 _is_equipment_allowed(row_dict.get("equipment_req"), blocked)
-                and _is_pain_allowed(row_dict.get("pain_triggers"), pain_tokens)
+                and not pain_conflicts(row_dict, pain_tokens)
             ):
                 row_dict["score_reasons"] = ["mapped substitute for unavailable equipment"]
                 candidates.append(row_dict)
@@ -227,10 +217,3 @@ def _is_equipment_allowed(raw: Optional[str], blocked: Set[str]) -> bool:
     exercise_equip = {e.strip().upper() for e in str(raw).split(",") if e.strip()}
     non_bw = exercise_equip - {"BODYWEIGHT"}
     return not non_bw or not (non_bw & blocked)
-
-
-def _is_pain_allowed(raw: Optional[str], pain_tokens: Set[str]) -> bool:
-    if not pain_tokens:
-        return True
-    candidate_pain = str(raw or "").lower()
-    return not any(token in candidate_pain for token in pain_tokens)

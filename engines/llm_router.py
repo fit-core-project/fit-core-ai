@@ -14,6 +14,8 @@ from langchain_core.exceptions import OutputParserException
 from langchain_core.runnables import Runnable
 from pydantic import ValidationError
 
+from .openai_runtime import InvalidCompletion, OpenAIChat, settings_for
+
 load_dotenv()
 
 logger = logging.getLogger(__name__)
@@ -22,7 +24,6 @@ StatusReasonCode = Literal["none", "llmTimeout", "schemaError", "networkError", 
 
 
 _MARKDOWN_FENCE_RE = re.compile(r"```(?:json)?\s*|\s*```")
-_TRUE_VALUES = {"true", "1", "yes", "on"}
 
 
 @dataclass(frozen=True)
@@ -45,10 +46,6 @@ def _parse_json_content(content: str) -> dict:
         if first != -1 and last != -1 and first < last:
             return json.loads(cleaned[first : last + 1])
         raise
-
-
-def _env_flag_enabled(value: str | None) -> bool:
-    return str(value or "").strip().lower() in _TRUE_VALUES
 
 
 def _sanitize_model_name(value: str | None, default: str = "gemma4") -> str:
@@ -80,28 +77,19 @@ def _local_ollama_options_from_env() -> dict[str, int]:
 
 
 def resolve_llm_provider() -> LlmProviderConfig:
-    requested_provider = os.getenv("LLM_PROVIDER", "local").strip().lower() or "local"
-    app_env = os.getenv("APP_ENV", "").strip().lower()
-    is_production = app_env == "production"
-    local_allowed = _env_flag_enabled(os.getenv("ALLOW_LOCAL_LLM_IN_PRODUCTION"))
-    model_name = _sanitize_model_name(os.getenv("LOCAL_LLM_MODEL"), "gemma4:latest")
-
-    if is_production and requested_provider == "local" and not local_allowed:
-        return LlmProviderConfig(
-            requested_provider=requested_provider,
-            effective_provider="gemini",
-            local_allowed_in_production=False,
-            model_name=model_name,
-            is_production=True,
-            blocked_reason="production_local_not_allowed",
-        )
-
+    requested = os.getenv("LLM_PROVIDER", "").strip().lower() or "openai"
+    if requested not in {"local", "openai", "gemini"}:
+        requested = "unknown"
+    production = os.getenv("APP_ENV", "").strip().lower() in {"production", "prod"}
+    local = requested == "local" and not production
     return LlmProviderConfig(
-        requested_provider=requested_provider,
-        effective_provider=requested_provider,
-        local_allowed_in_production=local_allowed,
-        model_name=model_name,
-        is_production=is_production,
+        requested_provider=requested,
+        effective_provider="local" if local else "openai",
+        local_allowed_in_production=False,
+        model_name=(_sanitize_model_name(os.getenv("LOCAL_LLM_MODEL"), "gemma4:latest")
+                    if local else settings_for("routine").model),
+        is_production=production,
+        blocked_reason="production_local_not_allowed" if production and requested == "local" else None,
     )
 
 
@@ -146,26 +134,12 @@ class LocalJsonChatModel(Runnable):
 
 
 def get_llm(engine_type: str, temperature: float = 0):
-    """Return the configured LangChain chat model.
-
-    LLM_PROVIDER=local switches generation to Ollama. Local mode always uses
-    Ollama JSON mode because routine generation depends on strict JSON output.
-    In production, local is overridden to gemini unless
-    ALLOW_LOCAL_LLM_IN_PRODUCTION is explicitly enabled.
-    """
+    """OpenAI by default. An explicit development-only Ollama path supports offline experiments."""
     config = resolve_llm_provider()
-    provider = config.effective_provider
+    if config.blocked_reason:
+        logger.warning("[LLM Router] local provider blocked in production")
 
-    app_env = os.getenv("APP_ENV", "").strip().lower()
-    if config.blocked_reason == "production_local_not_allowed":
-        logger.warning(
-            "[LLM Router] WARNING: local provider blocked in production; "
-            "set ALLOW_LOCAL_LLM_IN_PRODUCTION=true to enable"
-        )
-    elif app_env == "production" and config.requested_provider == "local" and config.local_allowed_in_production:
-        logger.info("[LLM Router] production local provider enabled via explicit opt-in")
-
-    if provider == "local":
+    if config.effective_provider == "local":
         from langchain_ollama import ChatOllama
 
         model_name = config.model_name
@@ -188,10 +162,7 @@ def get_llm(engine_type: str, temperature: float = 0):
         )
         return LocalJsonChatModel(llm)
 
-    from langchain_google_genai import ChatGoogleGenerativeAI
-
-    logger.info("[LLM Router] gemini -> ChatGoogleGenerativeAI(gemini-2.5-flash)")
-    return ChatGoogleGenerativeAI(model="gemini-2.5-flash", temperature=temperature)
+    return OpenAIChat(settings_for(engine_type))
 
 
 def map_llm_error(exc: Exception) -> StatusReasonCode:
@@ -225,7 +196,7 @@ def map_llm_error(exc: Exception) -> StatusReasonCode:
     if any(k in exc_msg for k in ("connection refused", "connect error", "failed to connect")):
         return "networkError"
 
-    if isinstance(exc, (OutputParserException, ValidationError)):
+    if isinstance(exc, (OutputParserException, ValidationError, InvalidCompletion)):
         return "schemaError"
     if "parse" in exc_type_name or "validation" in exc_type_name:
         return "schemaError"
@@ -247,7 +218,7 @@ def classify_llm_error(exc: Exception) -> str:
         if "resourceexhausted" in compact_msg or "quota" in exc_msg or "429" in exc_msg:
             return "quota_exhausted"
 
-        if isinstance(exc, OutputParserException):
+        if isinstance(exc, (OutputParserException, InvalidCompletion)):
             return "schema_parse_error"
         if isinstance(exc, ValidationError):
             return "validation_error"

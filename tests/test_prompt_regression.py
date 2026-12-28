@@ -30,7 +30,7 @@ def test_scoring_prefers_compound_primary_target_match(mock_candidates):
 
 def test_scoring_limits_prompt_candidates_to_top_n(mock_candidates):
     expanded = [
-        {**mock_candidates[i % len(mock_candidates)], "id": f"candidate_{i}"}
+        {**mock_candidates[i % len(mock_candidates)], "id": f"candidate_{i}", "name_kr": f"후보 운동 {i}"}
         for i in range(20)
     ]
     ranked = score_candidate_exercises(expanded, ["chest"], top_n=5)
@@ -357,3 +357,11 @@ def test_few_shot_required_schema_fields_present():
         "exercise_rationale",
     ):
         assert field in examples, f"missing field: {field}"
+
+
+def test_all_example_muscles_are_valid_catalog_targets():
+    import re
+    from engines.registry import MUSCLE_SLUGS
+    examples = _section(_build_system_prompt(None, None), "[EXAMPLES]")
+    slugs = re.findall(r'"primary_muscles":\["([^"]+)"\]', examples)
+    assert slugs and set(slugs) <= MUSCLE_SLUGS

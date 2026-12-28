@@ -421,7 +421,7 @@ def _merge_profile_pain_areas(req: RoutineRequest, profile: Optional[UserProfile
     extra = [p for p in profile.pain_areas if p.body_part and p.body_part.strip().lower() not in seen]
     if not extra:
         return req
-    logger.info("[매핑] profile pain areas added -> %s", [p.body_part for p in extra])
+    logger.info("[매핑] profile pain area count=%d", len(extra))
     return req.model_copy(update={"pain_areas": [*req.pain_areas, *extra]})
 
 
@@ -439,7 +439,7 @@ def generate_smart_routine(
     elif req.target_muscles:
         # "custom" (FE muscle picker) and other unmapped labels carry the real targets in target_muscles.
         _, db_target_muscles = get_mapped_targets(req.target_muscles)
-        logger.info("[매핑] DB 타겟 -> %s", db_target_muscles)
+        logger.info("[매핑] target count=%d", len(db_target_muscles))
     else:
         db_target_muscles = []
         logger.info("[매핑] 타겟 근육 없음 -> 빈 후보 리스트로 진행")
@@ -447,7 +447,7 @@ def generate_smart_routine(
     doms_db = req.doms_data
     goal = req.goal or (profile.goal_type if profile else "hypertrophy")
     pain_areas = req.pain_areas
-    logger.info("[매핑] doms -> %s", doms_db)
+    logger.info("[매핑] doms count=%d", len(doms_db))
 
     candidates = get_candidate_exercises(db, db_target_muscles, req.equipment, pain_areas)
     candidate_pool_size = get_candidate_pool_size()

@@ -29,9 +29,9 @@ def test_health_exposes_sanitized_provider_state(monkeypatch):
     payload = response.json()
     assert payload["appEnv"] == "production"
     assert payload["llmProviderConfigured"] == "local"
-    assert payload["llmProviderEffective"] == "local"
-    assert payload["allowLocalLlmInProduction"] is True
-    assert payload["localLlmModel"] == "gemma4:latest"
+    assert payload["llmProviderEffective"] == "openai"
+    assert payload["allowLocalLlmInProduction"] is False
+    assert payload["localLlmModel"] is None
     assert "GOOGLE_API_KEY" not in payload
 
 

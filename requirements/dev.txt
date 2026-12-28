@@ -8,3 +8,6 @@ datasets
 # Testing
 pytest
 pytest-mock
+
+# Explicit local-only provider and compatibility tests
+langchain-ollama>=1.1.0

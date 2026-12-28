@@ -20,6 +20,60 @@ def _is_bodyweight_only(raw: Optional[str]) -> bool:
     return bool(tokens) and tokens <= {"BODYWEIGHT"}
 
 
+# Joint names are pain inputs only. Exercise and target names stay in the spreadsheet vocabulary.
+_PAIN_GROUPS = {
+    "shoulder": {"shoulder", "shoulders", "어깨", "front-deltoids", "back-deltoids"},
+    "knee": {"knee", "knees", "무릎"},
+    "wrist": {"wrist", "wrists", "손목", "forearm"},
+    "elbow": {"elbow", "elbows", "팔꿈치", "biceps", "triceps", "forearm"},
+    "hip": {"hip", "hips", "고관절", "gluteal", "adductor", "abductors"},
+    "lower-back": {"lower-back", "lowerback", "허리"},
+    "back": {"back", "등", "upper-back", "lower-back"},
+    "ankle": {"ankle", "ankles", "발목", "calves"},
+}
+
+
+def pain_trigger_tokens(pain_areas: List[PainAreaEntry]) -> set[str]:
+    tokens = set()
+    for area in pain_areas:
+        part = area.body_part.strip().lower().replace("_", "-").replace(" ", "-")
+        if not part:
+            continue
+        tokens.add(part)
+        for group in _PAIN_GROUPS.values():
+            # A specific muscle slug only excludes itself, not its entire anatomical region.
+            if part in group and part not in LARGE_MUSCLE_SLUGS | ACCESSORY_MUSCLE_SLUGS:
+                tokens.update(group)
+    return tokens
+
+
+def pain_conflicts(candidate: dict, tokens: set[str]) -> set[str]:
+    triggers = {part.strip().lower() for key in ("pain_triggers", "primary_muscle", "secondary_muscle")
+                for part in str(candidate.get(key) or "").split(",")}
+    return triggers & tokens
+
+
+def movement_key(candidate: dict) -> str:
+    name = candidate.get("name_kr") or candidate.get("name_en") or candidate["id"]
+    return "".join(str(name).casefold().split())
+
+
+def unique_movements(candidates: List[dict]) -> List[dict]:
+    # Keep the best ranked row for each user-visible exercise, before limiting pool size.
+    seen = set()
+    unique = []
+    for candidate in candidates:
+        key = movement_key(candidate)
+        if key not in seen:
+            unique.append(candidate)
+            seen.add(key)
+    return unique
+
+
+def _identity_keys(candidate: dict) -> set[str]:
+    return {str(candidate[key]).strip().lower() for key in ("id", "name_en", "name_kr") if candidate.get(key)}
+
+
 def _candidate_is_safe(
     candidate: dict,
     blocked_equipment: List[str],
@@ -30,9 +84,7 @@ def _candidate_is_safe(
     if candidate_equipment & blocked:
         return False
 
-    pain_tokens = {p.body_part.lower() for p in pain_areas if p.body_part}
-    candidate_pain = str(candidate.get("pain_triggers") or "").lower()
-    return not any(token in candidate_pain for token in pain_tokens)
+    return not pain_conflicts(candidate, pain_trigger_tokens(pain_areas))
 
 
 def score_candidate_exercises(
@@ -62,24 +114,10 @@ def score_candidate_exercises(
         if record.exercise_name
     }
 
+    disliked = {movement_key(c) for c in candidates if _identity_keys(c) & unpreferred_set}
     for candidate in candidates:
-        candidate_keys = {
-            str(candidate.get("id") or "").strip().lower(),
-            str(candidate.get("name_en") or "").strip().lower(),
-        }
-        if candidate_keys & unpreferred_set:
-            continue
-
-        exclusion_reasons: List[str] = []
-        if not _candidate_is_safe(candidate, blocked_equipment, pain_areas):
-            candidate_equipment = _normalize_tokens(candidate.get("equipment_req")) - {"BODYWEIGHT"}
-            blocked = {item.strip().upper() for item in blocked_equipment}
-            if candidate_equipment & blocked:
-                exclusion_reasons.append("excluded unavailable equipment")
-            pain_tokens = {p.body_part.lower() for p in pain_areas if p.body_part}
-            candidate_pain = str(candidate.get("pain_triggers") or "").lower()
-            if any(token in candidate_pain for token in pain_tokens):
-                exclusion_reasons.append("excluded pain trigger")
+        candidate_keys = _identity_keys(candidate)
+        if movement_key(candidate) in disliked or not _candidate_is_safe(candidate, blocked_equipment, pain_areas):
             continue
 
         score = 0
@@ -170,7 +208,7 @@ def score_candidate_exercises(
             str(ex.get("id") or ""),
         ),
     )
-    return _select_diverse_pool(ranked, target_muscles, top_n)
+    return _select_diverse_pool(unique_movements(ranked), target_muscles, top_n)
 
 
 # Each target muscle keeps this many pool slots (when it has candidates), so a

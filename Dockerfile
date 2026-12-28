@@ -1,10 +1,10 @@
 # =============================================================
-# fit-core-ai  —  Python AI Server (slim / routine-only)
+# fit-core-ai  —  Python AI Server (slim / OpenAI + curated supplement KB)
 # =============================================================
 # Runtime environment variables (values must be set externally):
 #   DATABASE_URL            — SQLAlchemy connection string (MySQL/Postgres)
-#   GOOGLE_API_KEY          — Gemini API key for LLM calls
-#   LLM_PROVIDER=gemini     — LLM backend selector
+#   OPENAI_API_KEY          — inject externally, never during build
+#   LLM_PROVIDER=openai     — LLM backend selector
 #   APP_ENV=production      — disables /api/dev/logs endpoint
 #   AI_CORS_ALLOWED_ORIGINS — comma-separated allowed origins (default: localhost:3000,3001)
 #   WHISPER_PRELOAD         — set to "true" to preload Whisper at boot (default: false)
@@ -18,7 +18,7 @@ ENV PYTHONIOENCODING=utf-8
 ENV LANG=C.UTF-8
 
 # ── Whisper 시작 로드 비활성화 (slim에는 faster-whisper 미포함) ──
-ENV WHISPER_PRELOAD=false
+ENV APP_ENV=production LLM_PROVIDER=openai WHISPER_PRELOAD=false
 
 # ── Non-root user ─────────────────────────────────────────────
 RUN groupadd --gid 1001 appgroup \

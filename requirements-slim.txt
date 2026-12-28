@@ -1,6 +1,6 @@
-# Slim requirements — routine/NLP path only.
+# Slim runtime + offline CI. Includes curated supplement retrieval.
 # Excludes: faster-whisper, sentence-transformers, chromadb, langchain-chroma
-# (STT and supplement-chat endpoints will raise ImportError if called)
+# STT reports unavailable without the optional full runtime.
 
 # base
 fastapi
@@ -8,24 +8,21 @@ uvicorn
 pydantic
 python-dotenv
 python-multipart
+httpx>=0.27,<1
 sqlalchemy
 pymysql
 
 # LLM / LangChain (no vector-store or embedding packages)
 langchain
 langchain-core
-langchain-google-genai
 langchain-huggingface
 langchain-community
-langchain-ollama>=1.1.0
 langchain-openai
 langchain-text-splitters
-google-generativeai
 
 # BM25 / NLP utilities
 kiwipiepy
 rank-bm25
-duckduckgo-search
 
 # Data utilities
 pandas

@@ -279,3 +279,14 @@ def test_compound_ending_in_a_loanword_or_raw_food_head_is_not_a_variant(monkeyp
     monkeypatch.setattr(fr, "_food_name_vocab", lambda: fixed)
     analysis = analyze_food_query_for_search("햄에그")
     assert not fr._names_composite_variant(analysis, _cand("샌드위치 햄에그 파니니", rep_name="샌드위치"))
+
+
+def test_ice_cream_flavour_does_not_require_external_csv(tmp_path, monkeypatch):
+    monkeypatch.setattr(cp, "GENERIC_FOOD_CSV", tmp_path / "missing.csv")
+    cp._produce_words.cache_clear()
+    try:
+        product = _product("빙과류")
+        assert cp._indexed_grams(product, "미니컵 딸기", 2, "개") == pytest.approx(200)
+        assert cp._indexed_grams(product, "미니 아이스 마카롱", 2, "개") == pytest.approx(40)
+    finally:
+        cp._produce_words.cache_clear()

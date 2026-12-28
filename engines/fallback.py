@@ -22,14 +22,14 @@ from .prescription.estimator import estimate_routine_time_min, _movement_type_ke
 from .prescription.params import _prescription_params_for_exercise
 from .prescription.weight import _resolve_target_weight
 from .prescription.adjustments import _apply_readiness_to_exercise, _apply_large_muscle_volume_guard
-from .candidate_ranker import _is_loadable_equipment
+from .candidate_ranker import _candidate_is_safe, _is_loadable_equipment, unique_movements
 from .log_redaction import (
     sanitize_dev_log_payload,
     sanitize_exception_for_log,
     summarize_text_for_log,
 )
 from .muscle_mapping import get_mapped_targets, split_label_to_muscles
-from .llm_parser import trim_routine_to_time_budget
+from .llm_parser import _coverage_targets
 from .korean_text_guard import enforce_korean_user_text_on_output, enforce_korean_user_text_on_response
 
 logger = logging.getLogger(__name__)
@@ -70,10 +70,11 @@ def _planned_exercise_order_key(item: Tuple[int, LLMExercisePlan]) -> Tuple[int,
     )
 
 
-def _candidate_order_key(candidate: dict) -> Tuple[int, int, int, int, str]:
+def _candidate_order_key(candidate: dict) -> Tuple[int, int, int, int, int, str]:
     return (
-        0 if _is_loadable_equipment(candidate.get("equipment_req")) else 1,
         _MOVEMENT_PRIORITY.get(_movement_type_key(candidate.get("movement_type")), 3),
+        -int(candidate.get("score") or 0),
+        0 if _is_loadable_equipment(candidate.get("equipment_req")) else 1,
         _primary_muscle_priority(candidate.get("primary_muscle")),
         int(candidate.get("efficiency_tier") or 99),
         str(candidate.get("id") or ""),
@@ -223,20 +224,7 @@ def _debug_print_draft(label: str, draft: RoutineDraftResponse) -> None:
         draft.is_fallback,
         draft.total_estimated_time,
     )
-    for block in draft.routine_blocks:
-        first_set = block.prescription[0] if block.prescription else None
-        logger.debug(
-            "%s. id=%s name=%s primary=%s sets=%s reps=%s weight=%skg rir=%s rest=%ss",
-            block.order,
-            block.exercise_id,
-            block.exercise_name,
-            block.primary_muscles,
-            len(block.prescription),
-            first_set.target_reps if first_set else None,
-            first_set.target_weight_kg if first_set else None,
-            first_set.target_rir if first_set else None,
-            first_set.target_rest_sec if first_set else None,
-        )
+    logger.debug("block_count=%d", len(draft.routine_blocks))
     logger.debug("========== [AI DEBUG] END %s ==========\n", label)
 
 
@@ -263,6 +251,8 @@ def generate_fallback_routine(
 ) -> RoutineDraftResponse:
     logger.info("[Fallback] 규칙 기반 루틴 생성 시작")
 
+    pain = [*req.pain_areas, *(profile.pain_areas if profile else [])]
+    candidates = [c for c in candidates if _candidate_is_safe(c, req.equipment, pain)]
     if not candidates:
         return enforce_korean_user_text_on_response(RoutineDraftResponse(
             generation_status="failed",
@@ -281,17 +271,21 @@ def generate_fallback_routine(
     if not fallback_target_muscles and req.target_muscles:
         _, fallback_target_muscles = get_mapped_targets(req.target_muscles)
 
-    sorted_candidates = sorted(
-        candidates,
-        key=_candidate_order_key,
-    )
+    # Reserve room for distinct target muscles before repeats. Display order is restored below.
+    wanted = set(_coverage_targets(fallback_target_muscles))
+    first, extra = [], []
+    for candidate in unique_movements(sorted(candidates, key=_candidate_order_key)):
+        primary = candidate.get("primary_muscle")
+        if primary in wanted and doms.get(primary, 0) < 3:
+            first.append(candidate)
+            wanted.remove(primary)
+        else:
+            extra.append(candidate)
+    sorted_candidates = [*first, *extra]
 
-    blocks: List[RoutineBlock] = []
     fallback_plans: List[LLMExercisePlan] = []
     remaining_sets = max_total_sets
-    order = 1
-
-    for ex in sorted_candidates:
+    for index, ex in enumerate(sorted_candidates):
         if remaining_sets <= 0:
             break
 
@@ -304,6 +298,9 @@ def generate_fallback_routine(
             sets = max(1, sets // 2)   # 절반 이하로 제한 (level 1보다 항상 낮음)
         elif doms_level == 1:
             sets = max(1, sets - 1)
+        uncovered = max(0, len(first) - index - 1)
+        if uncovered and remaining_sets < sets * (uncovered + 1):
+            sets = min(sets, max(2, remaining_sets // (uncovered + 1)))
         sets = min(sets, remaining_sets)
         target_reps, rest_sec = _prescription_params_for_exercise(
             LLMExercisePlan(
@@ -335,13 +332,29 @@ def generate_fallback_routine(
         )
         _apply_readiness_to_exercise(plan, req.readiness_level)
         _apply_large_muscle_volume_guard(plan, req.target_split_label, fallback_target_muscles)
-        if fallback_plans and estimate_routine_time_min([*fallback_plans, plan]) > req.time_available_min:
-            break
-        plan.target_weight_kg = _resolve_target_weight(plan, goal, recent_sets, profile)
-        sets = plan.sets
-        remaining_sets -= sets
+        while plan.sets and estimate_routine_time_min([*fallback_plans, plan]) > req.time_available_min:
+            plan.sets -= 1
+        if not plan.sets:
+            continue
+        plan.target_weight_kg = _resolve_target_weight(plan, goal, recent_sets, profile, readiness_level=req.readiness_level)
+        remaining_sets -= plan.sets
+        fallback_plans.append(plan)
 
-        blocks.append(RoutineBlock(
+    if not fallback_plans:
+        return enforce_korean_user_text_on_response(RoutineDraftResponse(
+            generation_status="failed",
+            status_reason_code="emptyCandidate",
+            is_fallback=False,
+            total_estimated_time=0,
+            summary_title="기본 루틴",
+            rationale_summary=["선택한 시간과 컨디션에 맞는 운동이 없습니다."],
+            routine_blocks=[],
+            warnings=["컨디션이 회복된 후 다시 시도해 주세요."],
+        ))
+
+    fallback_plans.sort(key=lambda plan: _MOVEMENT_PRIORITY.get(_movement_type_key(plan.movement_type), 3))
+    blocks = [
+        RoutineBlock(
             order=order,
             exercise_id=plan.exercise_id,
             exercise_name=plan.exercise_name,
@@ -358,24 +371,9 @@ def generate_fallback_routine(
             ),
             exercise_rationale=plan.exercise_rationale,
             substitution_candidates=[],
-        ))
-        fallback_plans.append(plan)
-        order += 1
-        if remaining_sets <= 0:
-            break
-
-    if not blocks:
-        return enforce_korean_user_text_on_response(RoutineDraftResponse(
-            generation_status="failed",
-            status_reason_code="emptyCandidate",
-            is_fallback=False,
-            total_estimated_time=0,
-            summary_title="기본 루틴",
-            rationale_summary=["모든 후보 운동이 DOMS 제약으로 제외되었습니다."],
-            routine_blocks=[],
-            warnings=["컨디션이 회복된 후 다시 시도해 주세요."],
-        ))
-
+        )
+        for order, plan in enumerate(fallback_plans, start=1)
+    ]
     return enforce_korean_user_text_on_response(RoutineDraftResponse(
         generation_status="fallback",
         status_reason_code=status_reason_code,

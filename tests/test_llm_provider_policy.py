@@ -24,20 +24,11 @@ class _DummyOllama:
         return other
 
 
-class _DummyGemini:
-    def __init__(self, *, model, temperature):
-        self.model = model
-        self.temperature = temperature
-
-
 @pytest.fixture
 def dummy_provider_modules(monkeypatch):
     ollama = types.ModuleType("langchain_ollama")
     ollama.ChatOllama = _DummyOllama
-    gemini = types.ModuleType("langchain_google_genai")
-    gemini.ChatGoogleGenerativeAI = _DummyGemini
     monkeypatch.setitem(sys.modules, "langchain_ollama", ollama)
-    monkeypatch.setitem(sys.modules, "langchain_google_genai", gemini)
 
 
 def _clear_provider_env(monkeypatch):
@@ -66,7 +57,7 @@ def test_non_production_local_provider_is_allowed(monkeypatch):
     assert config.blocked_reason is None
 
 
-def test_production_local_without_allow_flag_is_blocked_to_gemini(monkeypatch):
+def test_production_local_without_allow_flag_is_blocked_to_openai(monkeypatch):
     _clear_provider_env(monkeypatch)
     monkeypatch.setenv("APP_ENV", "production")
     monkeypatch.setenv("LLM_PROVIDER", "local")
@@ -74,12 +65,12 @@ def test_production_local_without_allow_flag_is_blocked_to_gemini(monkeypatch):
     config = llm_router.resolve_llm_provider()
 
     assert config.requested_provider == "local"
-    assert config.effective_provider == "gemini"
+    assert config.effective_provider == "openai"
     assert config.blocked_reason == "production_local_not_allowed"
 
 
 @pytest.mark.parametrize("value", ["true", "1", "yes", "on", " TRUE "])
-def test_production_local_allow_flag_true_variants_enable_local(monkeypatch, value):
+def test_production_local_allow_flag_cannot_reenable_local(monkeypatch, value):
     _clear_provider_env(monkeypatch)
     monkeypatch.setenv("APP_ENV", "production")
     monkeypatch.setenv("LLM_PROVIDER", "local")
@@ -87,9 +78,9 @@ def test_production_local_allow_flag_true_variants_enable_local(monkeypatch, val
 
     config = llm_router.resolve_llm_provider()
 
-    assert config.effective_provider == "local"
-    assert config.local_allowed_in_production is True
-    assert config.blocked_reason is None
+    assert config.effective_provider == "openai"
+    assert config.local_allowed_in_production is False
+    assert config.blocked_reason == "production_local_not_allowed"
 
 
 @pytest.mark.parametrize("value", ["", "false", "0", "no", "off", "maybe"])
@@ -101,19 +92,19 @@ def test_production_local_allow_flag_false_or_invalid_values_block(monkeypatch, 
 
     config = llm_router.resolve_llm_provider()
 
-    assert config.effective_provider == "gemini"
+    assert config.effective_provider == "openai"
     assert config.local_allowed_in_production is False
     assert config.blocked_reason == "production_local_not_allowed"
 
 
-def test_default_provider_uses_local_ollama(monkeypatch):
+def test_default_provider_uses_openai(monkeypatch):
     _clear_provider_env(monkeypatch)
 
     config = llm_router.resolve_llm_provider()
 
-    assert config.requested_provider == "local"
-    assert config.effective_provider == "local"
-    assert config.model_name == "gemma4:latest"
+    assert config.requested_provider == "openai"
+    assert config.effective_provider == "openai"
+    assert config.model_name == "gpt-5.4-mini"
 
 
 def test_blocked_production_log_has_no_raw_env_or_api_key(monkeypatch, caplog, dummy_provider_modules):
@@ -126,7 +117,7 @@ def test_blocked_production_log_has_no_raw_env_or_api_key(monkeypatch, caplog, d
     llm = llm_router.get_llm("routine")
     captured = "\n".join(record.getMessage() for record in caplog.records)
 
-    assert isinstance(llm, _DummyGemini)
+    assert llm.model == "gpt-5.4-mini"
     assert "local provider blocked in production" in captured
     assert "secret-google-key" not in captured
     assert "GOOGLE_API_KEY" not in captured
@@ -135,9 +126,8 @@ def test_blocked_production_log_has_no_raw_env_or_api_key(monkeypatch, caplog, d
 def test_allowed_local_log_uses_sanitized_model_name(monkeypatch, caplog, dummy_provider_modules):
     _clear_provider_env(monkeypatch)
     caplog.set_level(logging.INFO, logger="engines.llm_router")
-    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("APP_ENV", "development")
     monkeypatch.setenv("LLM_PROVIDER", "local")
-    monkeypatch.setenv("ALLOW_LOCAL_LLM_IN_PRODUCTION", "true")
     monkeypatch.setenv("LOCAL_LLM_MODEL", "gemma4:latest ; raw-token")
     monkeypatch.setenv("OLLAMA_BASE_URL", "http://user:pass@127.0.0.1:11434")
 
@@ -145,7 +135,6 @@ def test_allowed_local_log_uses_sanitized_model_name(monkeypatch, caplog, dummy_
     captured = "\n".join(record.getMessage() for record in caplog.records)
 
     assert llm.model == "gemma4:latestraw-token"
-    assert "production local provider enabled via explicit opt-in" in captured
     assert "model=gemma4:latestraw-token" in captured
     assert "gemma4:latest ; raw-token" not in captured
     assert "user:pass" not in captured
@@ -183,7 +172,7 @@ def test_invalid_local_generation_budget_env_is_ignored(monkeypatch, dummy_provi
     assert llm.options == {}
 
 
-def test_gemini_path_ignores_local_generation_budget(monkeypatch, dummy_provider_modules):
+def test_legacy_gemini_selects_openai_and_ignores_local_budget(monkeypatch, dummy_provider_modules):
     _clear_provider_env(monkeypatch)
     monkeypatch.setenv("LLM_PROVIDER", "gemini")
     monkeypatch.setenv("LOCAL_LLM_NUM_PREDICT", "4096")
@@ -191,5 +180,5 @@ def test_gemini_path_ignores_local_generation_budget(monkeypatch, dummy_provider
 
     llm = llm_router.get_llm("routine")
 
-    assert isinstance(llm, _DummyGemini)
+    assert llm.model == "gpt-5.4-mini"
     assert not hasattr(llm, "options")

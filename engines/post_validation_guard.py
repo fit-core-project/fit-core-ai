@@ -19,7 +19,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import List
 
-from .candidate_ranker import _candidate_is_safe
+from .candidate_ranker import _candidate_is_safe, pain_conflicts, pain_trigger_tokens
 from .schemas import LLMRoutineOutput, PainAreaEntry
 
 logger = logging.getLogger(__name__)
@@ -85,8 +85,7 @@ def audit_routine_output(
             {t.strip().upper() for t in str(candidate.get("equipment_req") or "").split(",") if t.strip()}
             - {"BODYWEIGHT"}
         )
-        pain_tokens = {p.body_part.lower() for p in pain_areas if p.body_part}
-        candidate_pain = str(candidate.get("pain_triggers") or "").lower()
+        matched = sorted(pain_conflicts(candidate, pain_trigger_tokens(pain_areas)))
 
         if equip_tokens & blocked:
             violations.append(Violation(
@@ -95,8 +94,7 @@ def audit_routine_output(
                 constraint="equipment",
                 detail=f"requires blocked equipment: {equip_tokens & blocked}",
             ))
-        elif any(token in candidate_pain for token in pain_tokens):
-            matched = sorted(t for t in pain_tokens if t in candidate_pain)
+        elif matched:
             violations.append(Violation(
                 exercise_id=eid,
                 exercise_name=exercise.exercise_name,
@@ -121,4 +119,4 @@ def log_guard_report(report: GuardReport) -> None:
         return
     logger.warning("[Guard] ⚠ 위반 감지 — level=%s, count=%s", report.level, len(report.violations))
     for v in report.violations:
-        logger.warning("  [%s] %s (%s): %s", v.constraint.upper(), v.exercise_id, v.exercise_name, v.detail)
+        logger.warning("[Guard] constraint=%s", v.constraint)

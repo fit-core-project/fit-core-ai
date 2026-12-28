@@ -8,7 +8,7 @@ from typing import Dict, List, Optional, Tuple
 
 from pydantic import ValidationError
 
-from .candidate_ranker import _candidate_is_safe
+from .candidate_ranker import _candidate_is_safe, movement_key, unique_movements
 from .llm_router import StatusReasonCode
 from .post_validation_guard import audit_routine_output, log_guard_report
 from .prescription.estimator import estimate_routine_time_min
@@ -563,7 +563,8 @@ def _candidate_to_plan(candidate: dict, template: LLMExercisePlan) -> LLMExercis
     return template.model_copy(update={
         "exercise_id": str(candidate["id"]),
         "exercise_name": catalog_display_name(candidate, template.exercise_name),
-        "movement_pattern": candidate.get("movement_pattern") or template.movement_pattern,
+        "movement_pattern": candidate.get("movement_pattern"),
+        "target_weight_kg": None,
         "movement_type": candidate.get("movement_type") or template.movement_type,
         "primary_muscles": [candidate["primary_muscle"]] if candidate.get("primary_muscle") else [],
         "equipment_type": candidate.get("equipment_req"),
@@ -739,7 +740,7 @@ def _align_substitutions(exercise: LLMExercisePlan, safe_by_id: Dict[str, dict])
         candidate = safe_by_id.get(sub_id)
         if candidate is None or sub_id == exercise.exercise_id or sub_id in seen:
             if candidate is None:
-                logger.info("[Guard] dropped substitution outside safe candidates: %s", sub_id)
+                logger.info("[Guard] dropped substitution outside safe candidates")
             continue
         seen.add(sub_id)
         aligned.append(substitution.model_copy(update={
@@ -809,11 +810,17 @@ def validate_and_repair_routine_output(
     safe_candidates = [
         c for c in candidates if _candidate_is_safe(c, blocked_equipment, pain_areas)
     ]
+    all_safe = {str(c["id"]): c for c in safe_candidates}
+    safe_candidates = unique_movements(safe_candidates)
     safe_by_id = {str(c["id"]): c for c in safe_candidates}
+    canonical_ids = {movement_key(c): str(c["id"]) for c in safe_candidates}
     if not safe_candidates:
         return None, "emptyCandidate"
 
     repaired = llm_output.model_copy(deep=True)
+    for exercise in repaired.exercises:
+        if exercise.exercise_id in all_safe:
+            exercise.exercise_id = canonical_ids[movement_key(all_safe[exercise.exercise_id])]
     used_ids: set[str] = set()
     violations = 0
     doms = doms_db or {}
@@ -866,12 +873,11 @@ def validate_and_repair_routine_output(
                 logger.warning("[Guard] safe candidate exhausted -> fallback")
                 return None, "emptyCandidate"
 
-            original_id = exercise.exercise_id
             repaired.exercises[index] = _candidate_to_plan(replacement, exercise)
             used_ids.add(str(replacement["id"]))
             exercise = repaired.exercises[index]
             candidate = replacement
-            logger.warning("[Guard] replaced %s -> %s", original_id, replacement["id"])
+            logger.warning("[Guard] replaced invalid candidate")
             guard_warning_messages.append(guard_replacement_warning(exercise.exercise_name))
 
         primary = str(candidate.get("primary_muscle") or "").strip()
@@ -879,7 +885,8 @@ def validate_and_repair_routine_output(
         if doms_level >= 3:
             logger.warning("[Guard] DOMS level 3 detected: %s -> fallback", primary)
             return None, "schemaError"
-        if exercise.sets < 1 or exercise.target_reps < 1 or exercise.rest_time_sec < 0:
+        if (not 1 <= exercise.sets <= 100 or exercise.target_reps < 1 or exercise.rest_time_sec < 0
+                or (exercise.target_rir is not None and not 0 <= exercise.target_rir <= 5)):
             logger.warning("[Guard] invalid set/reps/rest value: %s -> fallback", exercise.exercise_id)
             return None, "schemaError"
         if doms_level == 2:

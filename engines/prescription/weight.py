@@ -1,4 +1,4 @@
-"""목표 중량 추정 — 같은 운동 기록 > 본인 기준 > 같은 근육 기록 > 빅4 기준 > LLM 힌트."""
+"""목표 중량 추정 — 같은 운동 기록 > 본인 기준 > 같은 근육 기록 > 빅4 기준."""
 from typing import List, Optional, Tuple
 
 from ..schemas import LLMExercisePlan, RecentSetRecord, UserProfileContext
@@ -199,8 +199,9 @@ def _resolve_target_weight(
     goal: str,
     recent_sets: Optional[List[RecentSetRecord]],
     profile: Optional[UserProfileContext],
+    readiness_level: Optional[str] = None,
 ) -> Optional[float]:
-    """Order: same exercise history > own baseline > same-muscle history > big-four baseline > LLM hint.
+    """Order: same exercise history > own baseline > same-muscle history > big-four baseline.
 
     Weight is solved from an estimated 1RM for this exercise's target reps + RIR, so
     a lighter rep target never drops below what the user just lifted for those reps.
@@ -217,6 +218,8 @@ def _resolve_target_weight(
         one_rm = _estimated_1rm(exact.weight_kg, exact.reps, _record_rir(exact))
         weight = _weight_for_reps(one_rm, target_reps, target_rir)
         # Progressive overload: a clean set with reps in reserve earns a small step up.
+        if (readiness_level or "").strip().lower() == "low":
+            return _finish(min(weight, exact.weight_kg))
         if not exact.is_failure and _record_rir(exact) >= 2.0:
             weight += 2.5
         return _finish(weight)
@@ -242,6 +245,5 @@ def _resolve_target_weight(
         implement = _EQUIPMENT_LOAD_FACTOR.get(_primary_equipment(exercise.equipment_type), 1.0)
         return _finish(_weight_for_reps(_estimated_1rm(weight, reps) * ratio * implement, target_reps, target_rir))
 
-    if exercise.target_weight_kg is not None:
-        return _finish(exercise.target_weight_kg)
+    # Without personal evidence there is no defensible load to prescribe.
     return None

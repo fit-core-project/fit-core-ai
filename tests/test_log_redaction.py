@@ -224,3 +224,20 @@ def test_main_supplement_exception_logging_redacts_message(monkeypatch, caplog):
     assert "secret supplement question" not in captured
     assert "secret exception message" not in captured
     assert "RuntimeError" in captured
+
+
+def test_food_search_error_does_not_log_user_text_or_error_message(caplog):
+    from threading import Lock
+    from engines.food.food_engine import FoodSearchEngine
+
+    class OfflineStore:
+        def similarity_search_with_score(self, query, **kwargs):
+            raise RuntimeError("private failure")
+
+    engine = FoodSearchEngine.__new__(FoodSearchEngine)
+    engine.available = True
+    engine._vector_store = OfflineStore()
+    engine._lock = Lock()
+    assert engine.search("비공개식사") is None
+    assert "비공개식사" not in caplog.text
+    assert "private failure" not in caplog.text

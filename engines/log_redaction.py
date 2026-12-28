@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from typing import Any
 
 
@@ -104,3 +105,17 @@ def sanitize_dev_log_payload(payload: dict[str, Any]) -> dict[str, Any]:
         for key, value in payload.items()
         if key in SAFE_DEV_LOG_FIELDS
     }
+
+
+_CONTACT = re.compile(
+    r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"
+    r"|(?<!\d)(?:\+82[- .]?0?|0)(?:1[016789]|2|[3-6]\d)[- .]?\d{3,4}[- .]?\d{4}(?!\d)"
+    r"|(?<!\d)\d{6}[- ]?[1-8]\d{6}(?!\d)"
+    r"|(?:sk-|Bearer\s+)[A-Za-z0-9_-]{12,}",
+    re.IGNORECASE,
+)
+
+
+def redact_identifiers(text: str) -> str:
+    """Remove common contact numbers, emails, national identifiers and tokens before inference."""
+    return _CONTACT.sub(_REDACTED, text)

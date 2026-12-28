@@ -378,7 +378,10 @@ def _indexed_grams(product: IndexedProduct, food_name: str, qty: float, unit: st
         piece = food_unit_overrides(food_name).get("개")
         # an ice-cream product named after its flavour is one cup / bar: "하겐다즈 미니컵 딸기 1개" is
         # not one strawberry. A piece word that is the product itself (미니 아이스 마카롱) still counts.
-        if product.category_lv3 == "빙과류" and food_unit_override_key(food_name) in _produce_words():
+        if product.category_lv3 == "빙과류" and (
+            any(pack in food_name for pack in ("컵", "아이스바", "콘 아이스크림"))
+            or food_unit_override_key(food_name) in _produce_words()
+        ):
             piece = None
         # drinks are never counted in pieces: "덴마크 요구르트 딸기 하나" is a bottle, not a strawberry
         is_drink = product.category_lv3 in ("음료류", "유가공품류", "주류")

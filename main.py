@@ -106,7 +106,7 @@ app.add_middleware(
 
 @app.get("/api/dev/logs")
 def api_dev_logs(limit: int = 120):
-    if os.getenv("APP_ENV", "").strip().lower() == "production":
+    if resolve_llm_provider().is_production:
         raise HTTPException(status_code=404, detail="Not found")
     return dev_log_buffer.tail(limit)
 
@@ -118,15 +118,19 @@ def api_health():
     rag_ready = bool(getattr(supplement_rag, "ready", False)) if supplement_rag is not None else False
     provider_config = resolve_llm_provider()
 
-    llm_status = "down"
-    try:
-        ollama_url = os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/")
-        req = urllib.request.Request(f"{ollama_url}/api/version")
-        with urllib.request.urlopen(req, timeout=1.5) as resp:
-            if resp.status == 200:
-                llm_status = "up"
-    except Exception:
+    local = provider_config.effective_provider == "local"
+    # Configuration only. Health checks must never send a paid prompt.
+    llm_status = "up" if os.environ.get("OPENAI_API_KEY", "").strip() else "down"
+    if local:
         llm_status = "down"
+        try:
+            ollama_url = os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/")
+            req = urllib.request.Request(f"{ollama_url}/api/version")
+            with urllib.request.urlopen(req, timeout=1.5) as resp:
+                if resp.status == 200:
+                    llm_status = "up"
+        except Exception:
+            llm_status = "down"
 
     return {
         "ai": "up",
@@ -136,8 +140,8 @@ def api_health():
         "llmProviderConfigured": provider_config.requested_provider,
         "llmProviderEffective": provider_config.effective_provider,
         "allowLocalLlmInProduction": provider_config.local_allowed_in_production,
-        "localLlmModel": provider_config.model_name,
-        "ollamaBaseUrlConfigured": bool(os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434")),
+        "localLlmModel": provider_config.model_name if local else None,
+        "ollamaBaseUrlConfigured": local and bool(os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434")),
         "supplementRag": "ready" if rag_ready else "degraded_or_not_loaded",
         "whisperPreload": os.environ.get("WHISPER_PRELOAD", "false").strip().lower() == "true",
     }
@@ -166,7 +170,7 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
         return sanitized
 
     sanitized_errors = [sanitize_error(error) for error in exc.errors()]
-    logger.warning(f"[validation error] {sanitized_errors}")
+    logger.warning("[validation error] count=%d", len(sanitized_errors))
     return JSONResponse(status_code=422, content={"detail": sanitized_errors})
 
 
@@ -179,7 +183,7 @@ def api_generate_routine(req: RoutineRequest, db: Session = Depends(get_db)):
         return generate_smart_routine(req, db, profile=profile, recent_sets=recent_sets)
     except Exception as exc:
         logger.error(f"[Routine Error] {sanitize_exception_for_log(exc)}")
-        raise HTTPException(status_code=500, detail=str(exc))
+        raise HTTPException(status_code=500, detail="Routine generation unavailable") from None
 
 
 @app.post(

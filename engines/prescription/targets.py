@@ -26,7 +26,7 @@ def apply_deterministic_targets(
 ) -> LLMRoutineOutput:
     """
     LLM의 kg/reps는 hint로만 두고 최종 값은 서버가 확정한다.
-    최근 세트 > strength_baseline > LLM hint 순으로 참조한다.
+    최근 세트 > strength_baseline > 연관 운동 기록 순으로 참조한다.
     """
     adjusted = llm_output.model_copy(deep=True)
 
@@ -36,7 +36,7 @@ def apply_deterministic_targets(
         exercise.rest_time_sec = rest_sec
         _apply_readiness_to_exercise(exercise, readiness_level)
         _apply_large_muscle_volume_guard(exercise, target_split_label, target_muscles)
-        exercise.target_weight_kg = _resolve_target_weight(exercise, goal, recent_sets, profile)
+        exercise.target_weight_kg = _resolve_target_weight(exercise, goal, recent_sets, profile, readiness_level=readiness_level)
 
     if time_available_min:
         _fill_available_time(

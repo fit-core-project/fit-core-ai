@@ -6,37 +6,15 @@ FastAPI routine engine for Fit Core.
 
 - Python 3.11+
 - pip
-- Optional: Ollama for local LLM mode
-- Optional: Google Gemini API key for Gemini mode
+- A server-side OpenAI API key for generation. Offline fallbacks require no key.
 
 ## Environment
 
-Create `.env` in this directory if one does not already exist.
-
-Gemini mode:
-
-```env
-LLM_PROVIDER=gemini
-GOOGLE_API_KEY=your-google-api-key
-CORS_ALLOWED_ORIGINS=http://localhost:3000,http://localhost:3001
-```
-
-Local Ollama mode:
-
-```env
-LLM_PROVIDER=local
-LOCAL_LLM_MODEL=gemma4:latest
-OLLAMA_BASE_URL=http://localhost:11434
-CORS_ALLOWED_ORIGINS=http://localhost:3000,http://localhost:3001
-```
-
-Production guard:
-
-```env
-APP_ENV=production
-```
-
-When `APP_ENV=production`, `LLM_PROVIDER=local` is overridden to Gemini by `engines/llm_router.py`.
+Use the tracked templates and [deployment notes](docs/openai-runtime.md).
+Set APP_ENV=production, LLM_PROVIDER=openai, DATABASE_URL and AI_CORS_ALLOWED_ORIGINS externally.
+Inject OPENAI_API_KEY via the runtime secret store. Keep credentials out of logs and images.
+Production always routes to OpenAI. It never probes or starts a local model.
+The default supplement KB ships under data/documents.
 
 ## Install
 
@@ -104,7 +82,7 @@ http://localhost:8000/docs
 
 ## Local Ollama Setup
 
-If using `LLM_PROVIDER=local`, start Ollama first and make sure the configured model exists:
+For explicit development experiments only, install requirements/dev.txt and start Ollama separately.
 
 ```bash
 ollama pull gemma4:latest
@@ -137,6 +115,6 @@ uvicorn main:app --host 127.0.0.1 --port 8000 --reload
 ## Common Issues
 
 - If imports fail, confirm the virtual environment is activated and dependencies were installed from both `requirements.txt` and `requirements/dev.txt`.
-- If Gemini calls fail, confirm `GOOGLE_API_KEY` is set.
+- Check the health endpoint and application error categories without printing secrets.
 - If local LLM calls fail, confirm Ollama is running and `LOCAL_LLM_MODEL` is installed.
-- The server loads Whisper and supplement RAG resources on startup; first startup can take longer than normal.
+- Whisper is optional. The slim image supports supplement chat using the curated JSON files.

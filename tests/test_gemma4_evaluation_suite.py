@@ -606,15 +606,15 @@ def test_length_finish_warnings_added():
     assert "treatment_length_finish_spike" in report["warnings"]
 
 
-def test_provider_check_production_opt_in_true_allows_local(monkeypatch):
+def test_provider_check_production_opt_in_cannot_reenable_local(monkeypatch):
     monkeypatch.setenv("APP_ENV", "production")
     monkeypatch.setenv("LLM_PROVIDER", "local")
     monkeypatch.setenv("ALLOW_LOCAL_LLM_IN_PRODUCTION", "true")
 
     report = suite.provider_check_report(production_like=True)
 
-    assert report["effective_provider"] == "local"
-    assert report["provider_check_status"] == "pass"
+    assert report["effective_provider"] == "openai"
+    assert report["provider_check_status"] == "failed_production_local_opt_in_missing"
 
 
 def test_provider_check_production_without_opt_in_blocks_local(monkeypatch):
@@ -624,7 +624,7 @@ def test_provider_check_production_without_opt_in_blocks_local(monkeypatch):
 
     report = suite.provider_check_report(production_like=True)
 
-    assert report["effective_provider"] == "gemini"
+    assert report["effective_provider"] == "openai"
     assert report["provider_check_status"] == "failed_production_local_opt_in_missing"
     assert report["blocked_reason"] == "production_local_not_allowed"
 
