@@ -47,6 +47,10 @@ def _parser():
     i_did = rf"(?:(?:나는|내가|난|저는|제가)\s*)?(?:{all_of_it}\s*)?"
     # a part said without a verb: "내가 먹은 건 만두 4개", "내 몫은 6개", "동생 몫은 만두 6개"
     dish, share = r"[가-힣A-Za-z]+(?:\s+[가-힣A-Za-z]+){0,2}?", r"(?:거|것|꺼|몫|쪽|차지)"
+    with_whom = rf"(?<![가-힣])(?:{company}(?:{_WITH}|\s*,)\s*)*{company}{_WITH}\s+"
+    promised, did = r"기로\s*(?:하고|해서|했[가-힣]*)", r"(?:하고|해서?|했[가-힣]*|함)"
+    paid = (rf"(?:(?:내(?:고서?|서|면서|{promised})|냈[가-힣]*|낸|냄)(?![가-힣])"
+            rf"|(?:계산|결제|부담|지불)(?:(?:하(?:고|면서|{promised})|해서?|했[가-힣]*|한|함)(?![가-힣])|{ends}))")
     what_ate, my_own = r"\s*(?:먹은|마신)\s*(?:건|거는|거|것은|게)", rf"(?:내\s*|제\s+){share}"
     i_ate, i = rf"(?:내가|제가|나는|난|저는){what_ate}", r"(?:나는|난(?!\s+\d)|저는|내가|제가)"
     patterns = dict(
@@ -189,7 +193,15 @@ def _parser():
         allotted=rf"(?<![가-힣])(?:{my_own}(?:은|는|이|가)?|{i})\s+(?:{dish}\s*)?$",
         was=dp._COPULA,
         half_each=r"(?<![가-힣])(?:반반(?:씩|으로)?|반씩\s?반씩|반\s반(?:으로)?)(?=\s*(?!(?:나눠\s?)?먹는(?![가-힣]))"
-                  r"(?:(?P<split>나[눠눴누눈눌]|노나|갈[라랐]|쪼[개갰]|내[고서]|냈|계산|부담)|먹|마[시셨신심셔]|하[고자]|했|해서?(?![가-힣])))",
+                  r"(?:(?P<split>나[눠눴누눈눌]|노나|갈[라랐]|쪼[개갰])|먹|마[시셨신심셔]|하[고자]|했|해서?(?![가-힣])))",
+        # only the bill: "(친구랑) 반반 나눠 냈어", "밥값은 반씩 부담하고", "계산은 반반 했어", "계산은 내가 했어"; not "반반 나눴고 계산했어", "반반 나눠 먹고"
+        bill=rf"(?P<before>{with_whom})?(?P<bill>(?<![가-힣\d])(?:(?:(?P<dish>[가-힣]{{1,6}}?)(?:(?<![고서데어랑요])\s)?)?값|(?:음식|식사|배달|술)?비용"
+             rf"|(?:배달|식사?|음식|회|술)비|가격|금액|돈|계산|결제|\d[\d,.]*\s*[십백천만]*\s*원씩?)(?:은|는|을|를|이|가|도)?\s*)?(?P<behind>{with_whom})?"
+             r"(?:(?P<half>(?<![가-힣])(?:반반(?:씩|으로)?|절?반씩(?:\s?절?반씩)?|반\s반(?:으로)?))\s*"
+             rf"(?:(?:(?:나눠|나누어|노나)서?\s*)?(?:돈을?\s*)?{paid}"
+             rf"|(?(bill)(?:(?:나눠서?|나누고|나눴[가-힣]*|{did})(?![가-힣])(?!\s*(?:먹|마[시셨신심셔]))|{ends})|(?!)))"
+             rf"|(?(bill)(?<![가-힣])(?:내|제|{_PERSON}|[가-힣]{{2,4}}?)(?:이|가)\s*(?:다\s*)?(?:{paid}|{did}(?![가-힣]))|(?!)))",
+        bill_end=r"\s*(?:$|[!?~\n)…ㅋㅎㅠ]|\.(?!\d))",
         after_a_dish=r"(?<!은)(?<!는)(?<!을)(?<!를)(?<!랑)(?<!하고)$",
     )
     return dp, SimpleNamespace(**{name: re.compile(pattern, re.IGNORECASE) for name, pattern in patterns.items()})
@@ -226,15 +238,30 @@ def spell_out_shares(text: str) -> str:
     """"내 건 네 개" -> "내 거는 네 개", "내 몫은 다섯 조각, 하나 남겼어" -> "…, 1조각 남겼어", "반반 나눠" -> "반씩 나눠". Read from the log as it was
     written, before 하나 becomes "1개"; whose count it is and what is divided stays with the rules for the longer forms."""
     _dp, p = _parser()
-    text = p.contracted.sub(r"\g<whose> 거는", text or "")
+    text = p.bill.sub(_without_the_bill, p.contracted.sub(r"\g<whose> 거는", text or ""))
     text = p.half_each.sub(lambda m: m.group() if _is_a_half_and_half_dish(m) else "반씩", text)
     return p.bare_left.sub(_in_the_unit_of_the_share, text)
+
+
+def _without_the_bill(bill: re.Match) -> str:
+    """"친구랑 반반 나눠 내고 만두 4개" -> "친구랑 만두 4개": who paid tells nothing about who ate. The company stays, as it may share what
+    follows, unless the sentence ends here; so does the price of a dish that is named nowhere else ("만두값은 반반 내고 4개 먹었어")."""
+    text, dish = bill.string, bill["dish"]
+    if _in_the_name_of_a_chicken(text, *bill.span("half")):
+        return f"{text[bill.start():bill.end('half')]} "
+    company = "" if _parser()[1].bill_end.match(text, bill.end()) else (bill["before"] or "") + (bill["behind"] or "")
+    named = not dish or dish in ("밥", "술", "음식", "식사") or dish in text[:bill.start()] or dish in text[bill.end():]
+    return company + ("" if named else bill["bill"])
+
+
+def _in_the_name_of_a_chicken(text: str, start: int, end: int) -> bool:
+    return any(dish.start() < end and start < dish.end() for dish in _parser()[0]._HALF_HALF_CHICKEN_RE.finditer(text))
 
 
 def _is_a_half_and_half_dish(half: re.Match) -> bool:
     """"치킨 반반 먹었어": right behind the bare name of a dish 반반 is a part of its name, unless the dish is divided."""
     dp, p = _parser()
-    if any(dish.start() < half.end() and half.start() < dish.end() for dish in dp._HALF_HALF_CHICKEN_RE.finditer(half.string)):
+    if _in_the_name_of_a_chicken(half.string, *half.span()):
         return True
     before = half.string[:half.start()].rstrip()
     word = before.split()[-1] if before else ""
