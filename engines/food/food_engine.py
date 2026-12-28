@@ -1070,8 +1070,9 @@ class FoodSearchEngine:
         if (index is None or not hasattr(index, "lookup_name") or not name.endswith("말린것")
                 or _DRIED_WORDS_RE.search(food_name or "")):
             return None
-        food, state = _split_state(food_name) or ("", "")
-        if state == "말린" and food in _name_key(name):
+        # without the amount and in one spelling, as the row was found: 건병아리콩 100g, 건쭈꾸미
+        food, state = _split_state(analyze_food_query_for_search(food_name).cleaned_query) or ("", "")
+        if state == "말린" and _spelling_key(food) in _spelling_key(_name_key(name)):
             return None  # 건표고버섯 is dried 표고버섯; 건강콩 is not dried 강콩
         siblings = [index.lookup_name(name + suffix) for suffix in ("을 삶은 것", "을 삶은것")]
         # else the cooked row of a sibling variety (렌즈콩 … 갈색 말린것 -> 렌즈콩 … 빨간색 말린것을
@@ -1192,6 +1193,21 @@ class FoodSearchEngine:
         return {build_food_candidate_dedupe_key(row) for food, qualifiers in stated
                 for row in lookup.moist_cooked_rows(food, state, qualifiers)}
 
+    def _in_logged_basis(self, meta: dict, unit) -> dict:
+        """The row of the same name on the basis the unit asks for, when the one found is on the other: the
+        ranking keeps a few hits only and need not have seen both. The row itself when there is no such row,
+        it is incomplete, or the two bases describe different recipes."""
+        want = preferred_basis_unit(unit)
+        lookup = self._csv_lookup()
+        if lookup is None or (meta.get("basis_unit") or "g") == want:
+            return meta
+        rows = lookup.exact.get(_name_key(meta.get("name")), [])
+        logged = [r for r in rows if (r.metadata.get("basis_unit") or "g") == want]
+        if not logged or _bases_conflict(rows) or _conflicting_recipes(rows):
+            return meta
+        record = _consensus_row(logged)
+        return dict(record.metadata) if record is not None else meta
+
     def _settle_duplicates(self, meta: dict) -> Optional[dict]:
         """The row itself, unless other CSV rows of its name and basis contradict it: then the row most of
         them share, or None. The order they were found in does not say which was eaten."""
@@ -1286,7 +1302,7 @@ class FoodSearchEngine:
             # LLM estimate stand instead of logging another food's macros.
             logger.debug("[food_engine] 어휘 불일치: sim=%.3f", similarity)
             return None
-        meta_top = self._settle_duplicates(meta_top)
+        meta_top = self._settle_duplicates(self._in_logged_basis(meta_top, unit))
         if meta_top is None:
             return None
         return self._nutrition_result(
@@ -1304,7 +1320,8 @@ class FoodSearchEngine:
             meta = _median_density_row(meta_top, normalized_query) or meta_top
         meta = self._cooked_sibling(meta, food_name) or meta
         if meta is not meta_top:
-            meta = self._settle_duplicates(meta)  # the replacement may have conflicting duplicates too
+            # the replacement may be on the other basis, or have conflicting duplicates, too
+            meta = self._settle_duplicates(self._in_logged_basis(meta, unit))
             if meta is None:
                 return None
         protein = meta.get("protein_g")
