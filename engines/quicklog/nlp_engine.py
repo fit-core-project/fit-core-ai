@@ -602,11 +602,15 @@ _PLAIN_RECORD = re.compile(
 _PLAIN_OPENING = re.compile(rf"(?:오늘은? )?(?:(?:{_SUPERSET.pattern}) ?:? ?)?", re.I)
 _NUMBERS = ("weight_kg", "sets", "reps")
 # "5세트 중 3세트만 했어", "5세트 하려다 힘들어서 3세트만 했어": the sets reached out of a target. The verb has to follow
-# the count, since "3세트만 60kg으로 했어" and "3세트만 남았어" do not say how many were done.
+# the count, since "3세트만 60kg으로 했어" and "3세트만 남았어" do not say how many were done. In "목표는 5세트였는데
+# 3세트만 했어" the target is named first, and may hold the lift, load and repetitions as well.
 _FELL_SHORT = re.compile(
-    r"(?<![\d.])(?:총 ?)?(?P<target>\d{1,3}) ?[세셋]트[을를은는이가]? ?"
+    rf"(?:(?<![가-힣])(?P<goal>(?:목표|계획|예정)[는은이가]? )(?P<given>(?:{_PLANNED_NAME} )?"
+    rf"(?:(?:{_LOAD.pattern}|{_REPS.pattern})(?:씩|으?로)? ){{0,2}}))?"
+    r"(?<![\d.])(?:총 ?)?(?P<target>\d{1,3}) ?[세셋]트"
+    r"(?(goal)(?:(?:였|이었)(?:는데|지만|으나)|인데|이?지만)|[을를은는이가]? ?"
     r"(?:중(?:에서?)?|하려(?:고|다가?|던)(?: ?(?:걸|거|것을?|했는데|했지만|했으나))?"
-    r"|(?:목표|계획|예정)(?:였|이었|했)(?:는데|지만|으나)|(?:목표|예정)인데),? "
+    r"|(?:목표|계획|예정)(?:였|이었|했)(?:는데|지만|으나)|(?:목표|예정)인데)),? "
     r"(?:(?:(?:시간|체력|컨디션|힘|몸|허리|무릎|어깨|손목)[이가은]? )?(?!\S*(?:이서|혼자서|에서) )[가-힣]+(?:서|으로|때문에) )?"
     r"(?:(?:사실은?|실제로는?|결국|겨우|고작|딱|간신히) )?(?P<reached>\d{1,3}) ?[세셋]트"
     r"(?:(?:에서|까지만?) (?:하다가? )?(?:멈췄|그만뒀|중단했)[가-힣]*|밖에 ?(?:안|못) ?(?:했|함|하고|끝냈|채웠)[가-힣]*"
@@ -718,9 +722,15 @@ def _plan_apart(part: str) -> list[str]:
     return [part]
 
 
+def _without_goals(text: str) -> str:
+    """Write "스쿼트 목표는 5세트였는데 3세트만 했어" as "스쿼트 3세트만 했어"."""
+    return _FELL_SHORT.sub(
+        lambda match: (match["given"] or "") + match.string[match.start("reached"):match.end()], text)
+
+
 def _clauses(text: str) -> list[_Clause]:
     """Split a log so that a refusal, plan or correction only covers the movement it describes."""
-    text = _REST_BREAK.sub(", ", re.sub(r"[^\S\n]+", " ", text))
+    text = _REST_BREAK.sub(", ", _without_goals(re.sub(r"[^\S\n]+", " ", text)))
     text = _NOT_RAISED.sub(lambda match: f"{match[1]} 하고" if match[2] else match[1], text)
     text = _INSTEAD_LAST.sub(r"\g<lead>\g<instead> \g<done> ", _SOMEONE_ELSE.sub(r", \g<lift> 안 했고, ", text))
     text = _deny(_CALLED_OFF, r"\1 안 했고, ", _BROKEN_OFF.sub(r"\2까지 했", text))
@@ -933,6 +943,7 @@ def _grounded_name(name: str, clauses: list[_Clause]) -> str:
 
 def _verified_workouts(items: list[WorkoutItem], text: str) -> list[WorkoutItem]:
     """Keep performed movements, named only with what the user stated for them."""
+    text = _with_goals_in_digits(text)
     clauses = _clauses(text)
     performed = [clause for clause in clauses if clause.performed]
     if not performed:
@@ -956,7 +967,8 @@ def _verified_workouts(items: list[WorkoutItem], text: str) -> list[WorkoutItem]
             name = own_names[0]
         out.append(item if name == item.exercise_name else item.model_copy(update={"exercise_name": name}))
     out = _with_sets_reached(out, clauses, text)
-    return out if _TALLIED.search(text) else _realigned(_own_sets(_without_targets(out, clauses), clauses, text), text)
+    return out if _TALLIED.search(text) else _realigned(
+        _own_sets(_without_targets(out, clauses), clauses, _without_goals(text)), text)
 
 
 def _without_targets(items: list[WorkoutItem], clauses: list[_Clause]) -> list[WorkoutItem]:
@@ -996,8 +1008,8 @@ def _is_final(match: re.Match, name: str) -> bool:
         return False
     if _CARRIED_ON.search(before) or _TALLIED.search(after) or re.search(r"잘못|착각|헷갈|거짓", after):
         return False
-    parts = [part.strip() for sentence in _SENTENCE_SPLIT.split(after) for part in _WORKOUT_SPLIT.split(sentence)
-             if part and part.strip()]
+    parts = [part.strip() for sentence in _SENTENCE_SPLIT.split(_without_goals(after))
+             for part in _WORKOUT_SPLIT.split(sentence) if part and part.strip()]
     # "5세트 중 3세트 하고" alone may be said halfway through.
     if match["going"] and not match["only"] and not (parts and _LEFT_UNDONE.search(parts[0])):
         return False
@@ -1031,13 +1043,18 @@ def _with_sets_reached(items: list[WorkoutItem], clauses: list[_Clause], text: s
         owner = next(iter(_clauses(match.string[:match.end()])[-1:]), None)
         if not (0 < reached < target and owner and owner.performed and owner.name and _is_final(match, owner.name)):
             continue
+        # A record of what somebody else did is not the target, if there is another one that can be.
+        theirs = [_said(other["lift"]) for other in _SOMEONE_ELSE.finditer(_without_goals(text))]
+        copied = [item for item in out if any(_fits(_told(item), said) for said in theirs)]
+        if all(item in copied for item in out if item.sets == target and _mentions(item.exercise_name, [owner])):
+            copied = []
         changed: list[WorkoutItem] = []
         for item in out:
             meant = [values for clause in _mentions(item.exercise_name, clauses)
                      if clause.performed and "sets" in (values := _movement(clause.text)[1])
                      and all(getattr(item, field) in (None, values.get(field, getattr(item, field)))
                              for field in ("weight_kg", "reps"))]
-            if (item.sets == target and _mentions(item.exercise_name, [owner])
+            if (item.sets == target and item not in copied and _mentions(item.exercise_name, [owner])
                     and len(meant) == 1 and meant[0]["sets"] == reached):
                 item = item.model_copy(update={"sets": reached})
                 if item in out or item in changed:
@@ -1096,6 +1113,15 @@ def _numbers_for(field: str, text: str) -> set[float]:
 def _in_digits(text: str, units: str) -> str:
     """Write "세 세트" as "3 세트"."""
     return re.sub(rf"(?<![가-힣])({'|'.join(_COUNTS)})(?= ?(?:{units}))", lambda match: str(_COUNTS[match[1]]), text)
+
+
+def _with_goals_in_digits(text: str) -> str:
+    """Write the sets of a log in digits if it tells those reached from a target: "다섯 세트 중 세 세트만 했어".
+
+    Any other log is returned as it is. "한 세트에 10회씩" and "한 세트당" are no number of sets.
+    """
+    digits = _in_digits(re.sub(r"[^\S\n]+", " ", text), r"(?:세트|셋트)(?!에 |당|마다)")
+    return digits if _FELL_SHORT.search(digits) else text
 
 
 def _counted(clause: _Clause) -> _Clause:
@@ -1314,7 +1340,7 @@ def _realigned(items: list[WorkoutItem], text: str) -> list[WorkoutItem]:
 def _workout_records(text: str) -> list[WorkoutItem]:
     """Keep numbers scoped to a single movement. Bare 3x8 means sets by reps."""
     records = []
-    for clause in _clauses(text):
+    for clause in _clauses(_with_goals_in_digits(text)):
         name, values = clause.name, _movement(clause.text)[1]
         if not clause.performed or not values or not name or len(name) > 64:
             continue
