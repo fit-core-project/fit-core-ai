@@ -365,8 +365,8 @@ def _complete_draft(
 ) -> LLMRoutineOutput:
     """Cover requested muscles a valid draft misses, then add exercises up to the count the prompt asked for.
 
-    A missing muscle gets its own exercise or, when there is no room, the place of a repeated one. Returns the
-    same object when nothing changes. Low readiness keeps the session short on purpose, and only the model
+    A missing muscle gets its own exercise or, when there is no room, the place of a repeated one or of a
+    replacement that trains no requested muscle. Returns the same object when nothing changes. Low readiness keeps the session short on purpose, and only the model
     reads the free-text note, so such a draft may be exactly what the user asked for.
     """
     readiness = (req.readiness_level or "normal").strip().lower()
@@ -413,10 +413,19 @@ def _complete_draft(
                 or doms_db.get(muscle(candidate), 0) > (1 if missing else 0)
                 or any(doms_db.get(part.strip(), 0) >= 3 for part in secondary)):
             return False
-        # The user may have been told this one was left out. Only the server's own time trim can be undone.
-        told = [w for w in completed.warnings if name(candidate) in w]
-        may_return = missing or str(candidate["id"]) in preferred_ids
-        return not told or (may_return and told == [_LEFT_OUT_FOR_TIME.format(name(candidate))])
+        # The model may have told the user that this one was left out. The server's own notes do not keep it out: a
+        # time trim can be undone, a replacement was put in, and either may be about an exercise with a longer name.
+        return not any(name(candidate) in w for w in completed.warnings if w not in server_notes)
+
+    def is_trimmed(candidate: dict) -> bool:
+        """The user was told that this one was left out for time, and did not ask for it."""
+        return (str(candidate["id"]) not in preferred_ids
+                and _LEFT_OUT_FOR_TIME.format(name(candidate)) in completed.warnings)
+
+    def is_stand_in(exercise: LLMExercisePlan) -> bool:
+        """The validator put it in for an invalid pick, although it trains none of the requested muscles."""
+        return (trained(exercise) not in db_target_muscles
+                and guard_replacement_warning(exercise.exercise_name) in completed.warnings)
 
     def plan(candidate: dict) -> LLMExercisePlan:
         return LLMExercisePlan(
@@ -459,19 +468,25 @@ def _complete_draft(
         has_room = len(exercises) < target_count
         if has_room:
             yield from ((c, len(exercises)) for c in missing)
-        # Swap from the most repeated muscle, accessory work before compound lifts, the last one first.
-        repeats = sorted(
-            (i for i, e in enumerate(exercises) if counts[trained(e)] > 1 and e.exercise_id not in preferred_ids),
+        # Swap out a stand-in for another muscle first, then from the most repeated muscle, accessory work before
+        # compound lifts, the last one first.
+        replaceable = sorted(
+            (i for i, e in enumerate(exercises)
+             if (counts[trained(e)] > 1 or is_stand_in(e)) and e.exercise_id not in preferred_ids),
             key=lambda i: (
-                counts[trained(exercises[i])], (exercises[i].movement_type or "").upper() != "COMPOUND", i),
+                is_stand_in(exercises[i]), counts[trained(exercises[i])],
+                (exercises[i].movement_type or "").upper() != "COMPOUND", i),
             reverse=True,
         )
-        yield from ((c, i) for c in missing for i in repeats)
+        yield from ((c, i) for c in missing for i in replaceable)
         if has_room:
-            yield from ((c, len(exercises)) for c in options if not is_missing(c))
+            # What the user was told is left out for time comes back only when nothing else fits.
+            yield from ((c, len(exercises)) for c in sorted(options, key=is_trimmed) if not is_missing(c))
 
     safe = [c for c in ranked_candidates if _candidate_is_safe(c, req.equipment, req.pain_areas)]
     spare = [c for c in unique_movements(safe) if str(c["id"]) not in kept_sets]
+    server_notes = {
+        note for c in safe for note in (_LEFT_OUT_FOR_TIME.format(name(c)), guard_replacement_warning(name(c)))}
     former_sets: Dict[str, int] = {}
     changes = 0
     while True:
@@ -645,7 +660,8 @@ def _deterministic_or_fallback(
         prescribe,
     )
     deterministic = prescribe(draft)
-    if draft is not validated:
+    # Filling the time can also push a routine over the set cap, which then takes a whole exercise out again.
+    if draft is not validated or len(deterministic.exercises) < len(draft.exercises):
         planned = prescribe(draft, fill_time=False)
         _raise_planned_sets(planned, deterministic, req.time_available_min, max_total_sets)
         deterministic = planned
@@ -666,6 +682,8 @@ def _deterministic_or_fallback(
                 recent_sets,
                 profile,
             )
+        # The trim takes out whole exercises, so it can free more time than it had to.
+        _raise_planned_sets(deterministic, prescribe(deterministic), req.time_available_min, max_total_sets)
     _refresh_summary(deterministic, model_output)
     return _finalize_success(deterministic, draft_label)
 
@@ -891,17 +909,15 @@ def generate_smart_routine(
     local_llm_num_predict = _safe_positive_int_env("LOCAL_LLM_NUM_PREDICT")
     local_llm_num_ctx = _safe_positive_int_env("LOCAL_LLM_NUM_CTX")
 
-    # The prompt pool only guarantees room for major muscles. Keep the best candidate for every other muscle
-    # the user picked directly. Only the completion may use it, because repair does not know about the note.
+    # The prompt pool only guarantees room for major muscles. Keep the candidates for every other muscle the user
+    # picked directly, best first: the best one may be too long or also load a sore muscle. Only the completion may
+    # use them, because repair does not know about the note.
     extra_candidates: List[dict] = []
     unpooled = set() if split_muscles else (
         set(db_target_muscles) - {str(c.get("primary_muscle") or "").strip() for c in ranked_candidates})
     if ranked_candidates and unpooled:
-        for candidate in rank(len(candidates)):
-            muscle = str(candidate.get("primary_muscle") or "").strip()
-            if muscle in unpooled:
-                unpooled.remove(muscle)
-                extra_candidates.append(candidate)
+        extra_candidates = [
+            c for c in rank(len(candidates)) if str(c.get("primary_muscle") or "").strip() in unpooled]
     # The ranker keeps one spelling of a movement, so a preference may name a row that is no longer listed.
     preferred = {eid.strip().lower() for eid in req.preferred_exercise_ids}
     preferred_moves = {movement_key(c) for c in candidates if _identity_keys(c) & preferred}
