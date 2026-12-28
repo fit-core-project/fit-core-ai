@@ -95,10 +95,17 @@ class OpenAIChat(Runnable):
         else:
             roles = {"human": "user", "system": "system", "ai": "assistant"}
             messages = [{"role": roles[m.type], "content": m.content} for m in input.to_messages()]
-        if sum(len(m["content"]) for m in messages) > self.settings.input_chars:
-            raise ValueError("OpenAI prompt limit exceeded")
+        if not all(isinstance(m["content"], str) for m in messages):
+            raise ValueError("OpenAI prompt must be plain text")  # len() of a part list is not its size.
+
+        def check_size():
+            if sum(len(m["content"]) for m in messages) > self.settings.input_chars:
+                raise ValueError("OpenAI prompt limit exceeded")
+
+        check_size()  # Bounds the redaction work.
         for message in messages:
             message["content"] = redact_identifiers(message["content"])
+        check_size()  # Bounds what is sent: a marker can be longer than the text it replaces.
         body = dict(model=self.model, messages=messages, store=False, reasoning_effort="none",
                     max_completion_tokens=self.settings.max_tokens)
         if self.schema:
