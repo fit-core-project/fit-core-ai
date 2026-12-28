@@ -45,6 +45,10 @@ def _parser():
     ordered = (r"(?:(?:시켰|시킴|주문(?:했|함)|포장(?:했|해\s?왔)|사\s?왔|샀)[가-힣]*"
                rf"|(?:시킨|주문한|포장한|사\s?온|산)\s*(?:거|것){is_it})")
     i_did = rf"(?:(?:나는|내가|난|저는|제가)\s*)?(?:{all_of_it}\s*)?"
+    # a part said without a verb: "내가 먹은 건 만두 4개", "내 몫은 6개", "동생 몫은 만두 6개"
+    dish, share = r"[가-힣A-Za-z]+(?:\s+[가-힣A-Za-z]+){0,2}?", r"(?:거|것|꺼|몫|쪽|차지)"
+    what_ate, my_own = r"\s*(?:먹은|마신)\s*(?:건|거는|거|것은|게)", rf"(?:내\s*|제\s+){share}"
+    i_ate, i = rf"(?:내가|제가|나는|난|저는){what_ate}", r"(?:나는|난(?!\s+\d)|저는|내가|제가)"
     patterns = dict(
         # what a count tells: "(10개) 시켜서", "(4개) 먹고", "(3개) 남겼어", and the same of a count said again behind a marker
         told=rf"\s*(?:만|정도|쯤)?\s*(?:을|를|은|는)?\s*{i_did}(?:(?P<ordered>{dp._ORDER_VERB_RE.pattern})|(?P<left>{left})"
@@ -166,6 +170,19 @@ def _parser():
                    r"|(?:나는|내가|난|저는|제가)\s*(?:(?:제일|가장|훨씬|좀|조금|더|덜|많이|적게)\s+)+(?:먹어|마셔)서\s*)",
         got=rf"(?:\s*(?:만|정도|쯤|뿐))?(?:을|를|이|가)?\s*"
             rf"(?:{is_it}|(?:(?:담|덜|놓|놔|왔|올라|받|먹|마[셨시])[가-힣]*\s*){{1,3}}){ends}",
+        # the eater's and another diner's count in a clause that may have no verb (`_say_whose_count`)
+        my_count=rf"(?<![가-힣])(?:(?P<said>{i_ate}|{my_own}(?:은|는|이|가)?)|{i})\s+(?=(?P<food>{dish}\s*)?{qty})",
+        their_count=rf"(?<![가-힣])(?:(?P<known>{_PERSON}들?)(?:\s*{share}(?:은|는|이|가)?|(?=[은는이가도]))"
+                    r"|(?P<name>(?!우리|저희|가족|나머지|모두|전부|다들|각자|서비스|사이드|추가|후식|디저트|안주|먹은|마신)"
+                    rf"[가-힣]{{2,4}}?(?<![있없같하되먹에로때서]))(?:\s*(?:몫|차지)(?:은|는|이|가)?|(?=[은는이가도])))(?:(?:이|가){what_ate}|은|는|이|가|도)?\s+"
+                    rf"(?:(?P<food>(?!외계인){dish})\s*)??(?P<qty>{qty})(?:\s*{_WITH}\s*{dish}\s*{qty})*(?P<verb>(?:{dp._COPULA}|\s*(?:{all_of_it}\s*)?{ate})(?![가-힣]))?"
+                    rf"(?=\s*(?:$|[,.!?~)])|(?<=[고데])\s|\s+(?:{my_own}|{i}|{_PERSON}들?(?:은|는|이|가|도|\s*{share}))(?![가-힣]))[\s,]*",
+        left_of_mine=rf"(?<![가-힣])(?:(?P<ate>{i_ate})|{my_own}(?:은|는|이|가)?|(?P<me>{i}))\s+(?:(?P<food>{dish})\s*)??(?P<got>{qty})"
+                     rf"(?:(?P<took>\s*(?:을|를)?\s*(?:받|가져|챙|덜|담|집|얻)[가-힣]*(?:서|는데|고|지만)|\s*중(?:에서?)?|(?:이었|였)는데)|{dp._COPULA})?"
+                     rf"(?:[\s,.]*(?P<of>(?:그\s*중|거기|{my_own})(?:\s*중)?(?:에서?|서)?)\s+|[\s,]*)(?:(?P=food)\s*)?(?P<left>{qty})"
+                     rf"\s*(?:만|정도|쯤)?\s*(?:을|를|은|는)?\s*(?P<verb>{dp._LEFT_SOME})(?:\s*(?:{i}\s*)?(?P<rest>{qty})\s*만?\s*{ate})?",
+        a_clause_in_it=r"(?:[서고데]|니까|지만|다가)\s",  # "동생이 안 먹어서 만두 (6개)"
+        listed_next=rf"(?P<food>{dish})\s*(?P<qty>{qty})[\s,]*",
     )
     return dp, SimpleNamespace(**{name: re.compile(pattern, re.IGNORECASE) for name, pattern in patterns.items()})
 
@@ -202,7 +219,10 @@ def restate_people(text: str, names=()) -> str:
     With the logged `names`, "아니 3개 만두" is put in the usual order too."""
     dp, p = _parser()
     names = [name for name in names if not p.gift_talk.search(name)]  # the regex parse lists "동생한테", "줬어"
-    text = p.persons.sub(lambda m: _together(dp._people_count(m["n"])), text or "")
+    text = text or ""
+    if not dp._RETRACTION_RE.search(text):  # "동생은 만두 6개 아니 5개": first the correction, then `restate_portions`
+        text = _say_whose_count(text)
+    text = p.persons.sub(lambda m: _together(dp._people_count(m["n"])), text)
     text = p.respectively.sub(r"\g<people> 각자", text)
     text = _count_company(_one_each(_without_sums(p.per_head.sub("1인당 ", text))))
     if not dp._RETRACTION_RE.search(text):
@@ -213,6 +233,68 @@ def restate_people(text: str, names=()) -> str:
         if text == before:
             break
     return _say_my_part(_correct_the_count_told(_count_behind_corrected_food(text, foods), foods, _bodies(dp, names)), names)
+
+
+def _say_whose_count(text: str) -> str:
+    """The eater's part said without a verb, in the words the other rules read: "내가 먹은 건 만두 4개, 동생은 만두 6개" -> "나는
+    만두 4개, ", "내 몫은 6개, 2개 남겼어" -> "내가 4개 먹었어"."""
+    said = _parser()[0]._normalize_number_words(text)
+    now = _without_their_counts(_without_what_i_left(said))
+    return text if now == said else now
+
+
+def _without_what_i_left(text: str) -> str:
+    """The leftover is taken off a part that was only allotted ("내 몫은 6개, 2개 남겼어", "나는 6개, 그중 2개 남겼어"), never off one that
+    was eaten ("내가 먹은 건 6개, 2개 남겼어"). "나는 6개, 2개 남겼어" may be either and stays as it is."""
+    dp, p = _parser()
+
+    def restated(part: re.Match) -> str:
+        food, got, left, rest = part["food"] or "", part["got"], part["left"], part["rest"]
+        if p.asked.match(text, part.end()) or p.not_who_ate.search(food) or part["me"] and not (part["took"] or part["of"]):
+            return part.group()
+        if part["ate"]:
+            return part.group() if rest else f"나는 {food} {got} 먹고 {left} {part['verb']}"
+        eaten = _number(got) - _number(left)
+        if dp._unit_of(got) != dp._unit_of(left) or eaten <= 0 or rest and abs(_number(rest) - eaten) > 0.01:
+            return part.group()  # what they say they ate does not add up either
+        return dp._i_ate(food, eaten, re.sub(r"^[\d.\s]+", "", got), part.group())
+
+    return p.left_of_mine.sub(restated, text)
+
+
+def _without_their_counts(text: str) -> str:
+    """Next to a count of the eater, "동생은 만두 6개" or "언니 몫은 약과 7개" is no intake, with or without a verb. A bare "나는 만두 4개"
+    counts only when the log has no verb of eating, or one at its end; the parser's rules read the others."""
+    dp, p = _parser()
+    out, end, ate = [], 0, list(dp._ATE_RE.finditer(text))
+    one_verb = not ate or len(ate) == 1 and p.after_it.fullmatch(text, ate[0].end())
+    mine = [m for m in p.my_count.finditer(text) if m["said"] or one_verb]
+    for theirs in p.their_count.finditer(text) if mine else ():
+        food, unit, verb = theirs["food"] or "", dp._unit_of(theirs["qty"]), theirs["verb"] or ""
+        rest = f"{text[:theirs.start()]}\n{text[theirs.end():]}"
+        if theirs["name"]:  # any other name only with the eater's dish, or with what is left of the order: it may be a food
+            counts = set() if food else {_number(qty.group()) for qty in p.count.finditer(rest) if dp._unit_of(qty.group()) == unit}
+            is_theirs = ((_counts_dish(rest, food, unit) or counts & {_number(theirs["qty"]) + count for count in counts})
+                         and not (dp._is_known_food(theirs["name"]) or dp._names_no_food(theirs["name"]) or dp._MEAL_TIME_RE.search(theirs["name"])))
+        else:  # not "동생이 사준 만두 6개"
+            is_theirs = _counts_dish(rest, food, unit) or not (
+                " " in food and ((ord(food.split()[0][-1]) - 0xAC00) % 28 in (4, 8) or p.a_clause_in_it.search(food)))
+        if (is_theirs and p.my_count.search(rest) and not dp._MEAL_WORD_RE.search(food)
+                and not p.asked.match(text, theirs.end()) and not p.unclear.search(verb)):
+            out.append(text[end:theirs.start()])
+            end = theirs.end()
+            while (not verb or verb.endswith("고")) and (more := p.listed_next.match(text, end)) and _counts_dish(
+                    text[:theirs.start()], more["food"], dp._unit_of(more["qty"])):
+                end = more.end()  # "나는 만두 4개, 김밥 1줄, 동생은 만두 6개, 김밥 2줄"
+    # "내가 먹은 건 만두 4개" alone leaves the regex parse a food called "먹 건 만두"
+    return p.my_count.sub(lambda m: "나는 " if out or m["said"] and m["food"] and not p.a_clause_in_it.search(m["food"]) else m.group(),
+                          "".join([*out, text[end:]]))
+
+
+def _counts_dish(text: str, food: str, unit: str) -> bool:
+    """`text` counts that very dish in `unit`."""
+    body = r"\s*".join(map(re.escape, _parser()[0]._compact_name(food)))
+    return bool(food) and bool(re.search(rf"(?<![가-힣A-Za-z]){body}\s*\d[\d.]*\s*{re.escape(unit)}", text, re.IGNORECASE))
 
 
 def _together(people: int) -> str:
@@ -770,7 +852,7 @@ def restate_portions(text: str, names) -> str:
     dp, p = _parser()
     said = dp._normalize_number_words(text or "")
     foods, bodies = _any_food(dp, names), _bodies(dp, names)
-    out = _without_workout_company(said, foods, bodies)
+    out = _without_workout_company(_say_whose_count(said), foods, bodies)
     if dp._share_divisor(out) != 1.0:  # the count of a shared dish is not read from a sentence with a run in it
         out = p.workout_done.sub("", out)
     out = _own_part_first(_own_dishes(out, foods), foods)
