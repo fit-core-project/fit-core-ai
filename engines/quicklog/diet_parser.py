@@ -860,6 +860,8 @@ _WORKOUT_WORD = (rf"(?:{_MOVEMENT}|벤치|데드|스쾃|덤벨|바벨|케틀벨|
                  r"|(?<![가-힣])들고|들었|뛰|달리|달렸|걸었|걷고|걸어|체중|몸무게|인바디|감량|증량|빠졌)")
 # Where a clause ends, kept in the text while the verbs and meal words are taken out of it.
 _VERB_END, _MEAL_START = "\x00", "\x01"
+# In front of a word that tells what was done with a dish and names none (`_mark_role_words`); the second one marks the verb.
+_ROLE, _PUT_AWAY = _ROLE_MARKS = "\x03\x04"
 _WORKOUT_WORD_RE = re.compile(  # with its "후": behind "1kg" any word left over would hide the amount
     rf"(?<![^\s{_VERB_END}{_MEAL_START}])[^\s{_VERB_END}{_MEAL_START}]*{_WORKOUT_WORD}[^\s{_VERB_END}{_MEAL_START}]*"
     r"(?:\s+[전후뒤]에?(?![가-힣]))?", re.IGNORECASE)
@@ -930,7 +932,7 @@ def _drop_chatter(part: str) -> str:
     """Keep only food-looking tokens from a free-text fragment."""
     kept = []
     for token in part.split():
-        if token in _CHATTER_WORDS or token in _NON_FOOD_WORDS or _ORDER_TALK_RE.search(token):
+        if token[0] in _ROLE_MARKS or token in _CHATTER_WORDS or token in _NON_FOOD_WORDS or _ORDER_TALK_RE.search(token):
             continue
         if token not in _PARTICLE_PROTECTED_WORDS and _PREDICATE_END_RE.search(token):
             continue
@@ -1284,6 +1286,98 @@ def _foods_after_quantities(segment: str) -> list[tuple[str, float, str]] | None
     return out
 
 
+# ---------- what was done with a dish, not another dish ----------
+# "나눴고", "냉장고에 넣었어" and "나머지는" are a verb, a place and a word for the dish named before. Without its particle the
+# place looks like a food, so these roles are read from the whole clause, before `_strip_context_words`. A word is taken out for
+# its role only, never because it is unknown: "콜라는 냉장고에 넣고" loses the place and keeps 콜라.
+_NOT_EATING = r"(?:(?!먹|마[시셨셔신심])[가-힣])*"  # the end of a verb, up to a glued "먹었어"
+_SHARED_OUT_RE = re.compile(
+    r"(?<![가-힣A-Za-z0-9])(?:(?:(?:반|절반|\d+\s?등분)으로|[가-힣]{1,4}하게|똑같이|사이좋게|골고루)\s+)*"
+    rf"(?:나(?:눠|눴|누[어었고며면]){_NOT_EATING}|나[눈눌]\s+(?:뒤|다음|후)에?|노나서?|노났{_NOT_EATING}|쪼개[서고]?|쪼갰{_NOT_EATING}"
+    rf"|갈라서|갈랐{_NOT_EATING}|덜(?:어서?|고)|덜었{_NOT_EATING}|(?:공유|분배|배분|[셰쉐]어)(?:하고|해서?|했[가-힣]*|함))"
+    r"(?:\s+(?:가[졌져][가-힣]*|가지고|담(?:아서?|고|았[가-힣]*)|[줬뒀놨][가-힣]*|[주두놓]고))?"
+    r"(?:(?![가-힣A-Za-z])|(?=먹[었음고어은]|마(?:셨|신|심|시고)))")
+_STOWED = (
+    rf"(?:(?:넣[어었고음]|담[아았고]|옮(?:겨|겼|기고|김)|놔|놨|놓[아았고]|뒀|두[고었]|둠|얼(?:려|렸|리고|림)|치(?:워|웠|우고)|챙(?:겨|겼|기고)"
+    rf"|싸[서고]|쌌){_NOT_EATING}|(?:(?:냉장|냉동|상온|실온)\s*)?보관(?:하고|[해했][가-힣]*|함|\s?중)?|(?:냉장|냉동)(?:하고|해서?|했[가-힣]*|함))"
+    r"(?:\s+(?:두(?:고|었[가-힣]*)|[뒀놔놨][가-힣]*|놓(?:고|았[가-힣]*)|둠))?"
+    r"(?<![둔은던린긴는])(?![가-힣A-Za-z])")  # not "냉장고에 넣어둔 (피자)"
+_LEFT_OR_GIVEN = rf"(?:버(?:려|렸|리고|림)|남(?:겨|겼|기고)|줬|주고|줌|드렸|드리고){_NOT_EATING}(?![가-힣A-Za-z])"
+_IN_CLAUSE = r"(?!\S*(?:랑|하고|과|와|,)\s)(?!\S*(?:먹(?!으려|을)|마[셨신심]))[^\s,.!?~]+\s+"  # a word that joins no food and ends no meal
+_STOWED_RE = re.compile(rf"(?<![가-힣A-Za-z]){_STOWED}")
+_REST_STOWED_RE = re.compile(  # "나머지는 (회사 냉장고에) 넣었어"
+    r"(?<![가-힣])(?:나머지|나머진|남은\s*[거것건걸게])(?:는|은|를|을|도|만)?\s+"
+    rf"(?P<lead>(?:{_IN_CLAUSE}){{0,6}}?)(?P<verb>{_STOWED}|{_LEFT_OR_GIVEN})")
+_PLACE_RE = re.compile(  # "냉동실에 (교자 7개) 넣고": the last place before the verb
+    r"(?<![가-힣A-Za-z])(?P<place>[가-힣A-Za-z]+)(?P<to>에(?:다가?)?|으?로)\s+"
+    rf"(?P<between>(?:(?!\S*에(?:다가?)?\s){_IN_CLAUSE}){{0,3}}?)(?P<verb>{_STOWED}|버(?:려|렸|리고|림){_NOT_EATING}(?![가-힣A-Za-z]))")
+_PART_OF_A_PLACE = frozenset({"안", "속", "위", "밑", "아래", "옆", "칸", "한쪽"})  # "냉장고 안에"
+_PUT_IN_AND_EATEN_RE = re.compile(r"넣(?:어서?|고)\s+(?:(?:같이|함께|다|잘|[가-힣]+게)\s+)?(?:먹|마[시셨셔신심])")  # "라면에 넣어 먹었어"
+_CLAUSE_WORD_RE = re.compile(r"[^\s,.!?~]+")
+_WORDS_AHEAD_RE = re.compile(r"(?<![가-힣A-Za-z\d])(?:[가-힣A-Za-z]+\s+){0,3}[가-힣A-Za-z]+\s*$")
+_COUNT_AHEAD_RE = re.compile(  # "7개 ", "7개는 (회사) "
+    rf"{_QTY_PLAIN}(?:만|정도|쯤)?(?:(?:은|는|을|를|도)\s+(?:(?!\S*(?:먹|마[시셨신심]))[가-힣A-Za-z]+(?<![고서데])\s+){{0,2}}|\s+)$", re.IGNORECASE)
+
+
+def _mark_role_words(text: str) -> str:
+    """`text` with a mark in front of every word that only tells where a dish went; every verb of sharing becomes 나눠서, which
+    is known to be no food."""
+    text = _SHARED_OUT_RE.sub(" 나눠서 ", text)
+    words: list[tuple[int, int]] = []
+    verbs: list[tuple[int, int]] = []
+    for rest in _REST_STOWED_RE.finditer(text):
+        place = re.search(r"([가-힣A-Za-z]+)에(?:다가?)?\s+$", rest["lead"][-40:])
+        if not (place and _is_known_food(place[1])) and not _PUT_IN_AND_EATEN_RE.match(text, rest.start("verb")):
+            words.append((rest.start(), rest.start("verb")))
+            verbs.append(rest.span("verb"))
+    for m in _PLACE_RE.finditer(text):
+        begin, place = m.start(), m["place"]
+        if place in _PART_OF_A_PLACE and (inside := re.search(r"([가-힣A-Za-z]+)\s+$", text[max(0, begin - 20):begin])):
+            begin, place = begin - len(inside.group()), inside[1]
+        if (_is_known_food(place) or place in _CHATTER_WORDS or _MEAL_WORD_RE.fullmatch(place) or _PUT_IN_AND_EATEN_RE.match(text, m.start("verb"))
+                or m["to"].endswith("로") and not m["verb"].startswith("옮")):
+            continue  # it may be a dish, or a time
+        words += [(_same_dish_ahead(text, 0, begin), m.end("to")),
+                  (_same_dish_ahead(text, m.start("between"), m.end("between")), m.end("between"))]
+        verbs.append(m.span("verb"))
+    for m in _STOWED_RE.finditer(text):  # "7개는 얼렸어"
+        begin = _same_dish_ahead(text, 0, m.start())
+        if begin < m.start() and not _PUT_IN_AND_EATEN_RE.match(text, m.start()):
+            words.append((begin, m.start()))
+            verbs.append(m.span())
+    marks = {word.start(): mark for spans, mark in ((words, _ROLE), (verbs, _PUT_AWAY)) for start, end in spans
+             for word in _CLAUSE_WORD_RE.finditer(text, start, end)}
+    out, last = [], 0
+    for at in sorted(marks):
+        out += [text[last:at], marks[at]]
+        last = at
+    return "".join([*out, text[last:]])
+
+
+def _same_dish_ahead(text: str, floor: int, end: int) -> int:
+    """Where the words right before `end` begin that name a dish of the log again ("남은 교자 7개는 ") or only count it ("7개는 ").
+    `end` when there are none or when they may be another food."""
+    floor = max(floor, end - 60)
+    count = _COUNT_AHEAD_RE.search(text, floor, end)
+    stop = count.start() if count else end
+    ahead = _WORDS_AHEAD_RE.search(text, floor, stop)
+    for word in _CLAUSE_WORD_RE.finditer(text, ahead.start(), stop) if ahead else ():
+        name = re.sub(r"^(?:남은|나머지)\s+", "", text[word.start():stop].strip())
+        for called in (name, re.sub(r"(?:은|는|을|를|도|만)$", "", name)):
+            if (called and not _ATE_RE.search(called) and not _names_no_food(called)
+                    and re.search(rf"(?<![가-힣A-Za-z]){re.escape(called)}", text[:word.start()])):
+                return word.start()
+    before = text[floor:stop].split()[-1:]
+    return stop if count and (not before or _names_no_food(_ATE_RE.sub(" ", before[0])) or before[0].endswith("고")) else end
+
+
+def _without_role_words(part: str) -> list[str]:
+    """`part` without the marked words, cut where something was put away: no name goes on over that verb. A count behind it
+    keeps a word in front that is no food, or its unit would be read as the beginning of the next name."""
+    first, *others = re.split(rf"{_PUT_AWAY}[^\s,{_VERB_END}{_MEAL_START}]*", part)
+    return [re.sub(rf"{_ROLE}[^\s,{_VERB_END}{_MEAL_START}]*", " ", piece) for piece in (first, *(f"또 {other}" for other in others))]
+
+
 def _deterministic_diet_parse(user_text: str) -> ParsedDietLog:
     text = (user_text or "").strip()
     if not text:
@@ -1304,10 +1398,11 @@ def _deterministic_diet_parse(user_text: str) -> ParsedDietLog:
     clean = _PER_HEAD_RE.sub(" ", _HALF_WORD_RE.sub(" ", clean))
     clean = _without_measurements(clean)  # before "118/76 모" could be read as a fraction of a 모
     clean = _COPULA_AFTER_QTY_RE.sub(r"\g<qty> ", _normalize_number_words(clean))
-    clean = _strip_context_words(_MEAL_WORD_RE.sub(f" {_MEAL_START} ", clean))
+    clean = _strip_context_words(_MEAL_WORD_RE.sub(f" {_MEAL_START} ", _mark_role_words(clean)))
     text_for_food = _FILLER_RE.sub(lambda m: " " if _BEFORE_NOUN_RE.search(m.group()) else _VERB_END, clean)
     text_for_food = re.sub(r"\([^)]*\)", " ", text_for_food)          # "(라떼는 안 마심)"
-    for segment in (clause for part in _CONNECTOR_RE.split(text_for_food) for clause in _food_clauses(_without_workout(part))):
+    for segment in (clause for part in _CONNECTOR_RE.split(text_for_food)
+                    for piece in _without_role_words(_without_workout(part)) for clause in _food_clauses(piece)):
         if not segment:
             continue
         quantity_first = _foods_after_quantities(segment)
