@@ -28,6 +28,7 @@ except Exception:  # pragma: no cover - food engine optional
         return None
 from engines.food.food_units import (
     FOOD_UNIT_GRAMS as _SHARED_FOOD_UNIT_GRAMS,
+    GRAM_UNITS as _G_OR_ML_SPELLINGS,
     MEASURE_OR_SPOON_PATTERN,
     MEASURE_UNIT_PATTERN,
     UNIT_DEFAULT_GRAMS as _SHARED_UNIT_DEFAULT_GRAMS,
@@ -1449,7 +1450,8 @@ _ZERO_KCAL_CALORIC_HEAD_RE = re.compile(r"라떼|latte|아이스크림|케이크
 _MIN_LLM_KCAL = 5.0
 _MIN_LLM_DENSITY = 15.0           # kcal per 100 g: below this only water-like foods
 _MAX_DRINK_DENSITY = 150.0        # kcal per 100 ml for a non-alcoholic drink (shakes ~120)
-_DRINK_UNITS = frozenset({"잔", "캔", "병", "ml", "밀리리터", "l", "리터", "cc"})  # 컵 also measures 닭강정 / 밥
+# poured, but no drink: such a food may be denser than any drink when its volume was measured
+_THICK_POURED_RE = re.compile(r"(?:소스|드레싱|시럽|오일|기름|조청)$")
 _MILK_DRINK_RE = re.compile(r"우유|두유|요구르트|식혜|드링크|milk|drink", re.IGNORECASE)  # drinks _DRINK_NAME_RE leaves out
 _ALCOHOL_RE = re.compile(r"소주|위스키|양주|보드카|데킬라|럼$|진$|리큐르|고량주|사케|청주|와인|하이볼|칵테일|whisk|vodka|liquor|wine")
 _CONCENTRATE_RATIO = 10.0
@@ -1476,8 +1478,9 @@ def _deterministic_grams(item: DietParseItem) -> float | None:
 
 
 def _is_drink_item(item: DietParseItem) -> bool:
-    unit = (item.unit or "").strip().lower()
-    return unit in _DRINK_UNITS or bool(_DRINK_NAME_RE.search(item.food_name or ""))
+    """Counted in 잔 / 캔 / 병 or a volume in any spelling (미리 as well as ml), or named like a drink. 컵 also
+    measures 닭강정 / 밥."""
+    return preferred_basis_unit(item.unit) == "ml" or bool(_DRINK_NAME_RE.search(item.food_name or ""))
 
 
 def _llm_macros_implausible(item: DietParseItem) -> bool:
@@ -1503,7 +1506,11 @@ def _category_density_implausible(item: DietParseItem, category: dict) -> bool:
     if grams <= 0 or category.get("kcal") is None:
         return False
     density = category["kcal"] / grams * 100.0
-    return density > _MAX_DRINK_DENSITY and _is_drink_item(item) and not _ALCOHOL_RE.search(item.food_name or "")
+    name = (item.food_name or "").strip()
+    # 30 ml of a dressing is no drink. Any other name stays refused by volume: 190 ml of "언스위트" may well be one
+    thick = (portion_confidence(name, item.amount, item.unit) == "explicit" and bool(_THICK_POURED_RE.search(name))
+             and not _DRINK_NAME_RE.search(name) and not _MILK_DRINK_RE.search(name))
+    return density > _MAX_DRINK_DENSITY and _is_drink_item(item) and not thick and not _ALCOHOL_RE.search(name)
 
 
 def _density_macros(per100: dict, grams: float) -> dict:
@@ -1530,7 +1537,7 @@ def _replace_implausible_llm_macros(item: DietParseItem) -> DietParseItem:
             grams = det_grams  # a weight, or a known dish / drink serving (광어회 한 접시, 보쌈 1인분)
         elif unit_g:
             grams = count * unit_g  # one package / piece of that product line
-        if not (unit_g and det_grams and det_grams > _CONCENTRATE_RATIO * unit_g and unit not in GRAM_LIKE_UNITS):
+        if not (unit_g and det_grams and det_grams > _CONCENTRATE_RATIO * unit_g and confidence != "explicit"):
             # (a 12 g freeze-dried soup block is not a bowl of soup)
             per100 = {"kcal": family["kcal_100"], "protein_g": family["protein_100"],
                       "carbs_g": family["carbs_100"], "fat_g": family["fat_100"]}
@@ -2127,12 +2134,15 @@ def _normalize_llm_units(parsed: ParsedDietLog) -> ParsedDietLog:
     return ParsedDietLog(items=fixed)
 
 
-_PLACEHOLDER_AMOUNT_RE = re.compile(r"100|백\s*(?:g|그램|ml|미리)")
+# every spelling of g and ml: "백 cc" and "백 밀리리터" are amounts the user wrote, like "백 ml"
+_PLACEHOLDER_AMOUNT_RE = re.compile(
+    rf"100|백\s*(?:{'|'.join(sorted(map(re.escape, _G_OR_ML_SPELLINGS), key=lambda u: (-len(u), u)))})(?![A-Za-z])",
+    re.IGNORECASE)
 
 
 def _is_placeholder_weight(item: DietParseItem) -> bool:
     """The 100 g / ml an LLM writes for a portion it did not weigh: its macros are per 100 g."""
-    return item.amount == 100 and (item.unit or "").strip().lower() in {"g", "ml", "그램"}
+    return item.amount == 100 and (item.unit or "").strip().lower() in _G_OR_ML_SPELLINGS
 
 
 def _drop_placeholder_amounts(parsed: ParsedDietLog, user_text: str) -> ParsedDietLog:
