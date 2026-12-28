@@ -55,6 +55,10 @@ class ComposedSupplementResponse:
 _DOCUMENT_LEAD = "등록된 문서에 있는 내용만 안내하며, 개인별 복용 가능 여부는 판단하지 않습니다."
 # Does not tell anyone to stop a prescribed medicine.
 _SYMPTOM_NOTICE = "불편한 증상이 심하거나 계속되면 진료를 받으세요."
+# The matched documents hold no sentence that speaks to the question. Names no ingredient and claims nothing about one.
+_WITHHELD_ANSWER = (
+    "확보된 근거 문서에서 이 질문에 답할 내용을 확인할 수 없어 답변을 보류합니다. 복용 여부는 의사 또는 약사와 상담하세요."
+)
 _SYMPTOM_AFTER_INTAKE_ANSWER = (
     "먹고 속이 안 좋다면 계속 복용해도 된다고 단정하기 어렵습니다. 일단 제품명, 성분, 함량, 복용 시점과 증상 지속 시간을 확인해야 하며, "
     "증상이 심하거나 지속되거나 알레르기 의심 증상이 있으면 복용을 중단하고 의료진과 상담하세요."
@@ -217,9 +221,13 @@ def compose_supplement_response(
     generated_caution: str | None,
     selected_docs: list[Any],
     llm_refused: bool = False,
+    *,
+    source_bound: bool = False,
 ) -> ComposedSupplementResponse:
     """Add coverage notes, the caution and formatting to an answer. It shows what it is given and does not judge it:
-    the engine passes only text built from documents (`document_answer`), never a model's reply."""
+    the engine passes only text built from documents (`document_answer`), never a model's reply.
+
+    `source_bound` says so: such a text is never replaced by the general advice below, and an empty one is withheld."""
     answer, parsed_caution = _normalize_answer(generated_answer)
     caution_parts = [generated_caution, parsed_caution]
     caution_parts.extend(_caution_parts_from_docs(selected_docs, parsed_query, answer))
@@ -236,7 +244,11 @@ def compose_supplement_response(
         answer = _soften_unsafe_answer(answer)
 
     used_kb_fallback = False
-    if _is_weak_answer(answer, selected_docs):
+    if source_bound:
+        if not answer:
+            symptom = set(parsed_query.intents) & {IntentType.SYMPTOM_AFTER_INTAKE, IntentType.SIDE_EFFECT}
+            answer = f"{_WITHHELD_ANSWER} {_SYMPTOM_NOTICE}" if symptom else _WITHHELD_ANSWER
+    elif _is_weak_answer(answer, selected_docs):
         answer = _fallback_answer_from_docs(selected_docs, parsed_query, question)
         # KB text phrases recommendations as "...것이 안전합니다"; keep the advice, drop the safety claim.
         answer = _soften_recommendation_phrasing(answer)
@@ -1281,23 +1293,13 @@ def _soften_recommendation_phrasing(text: str) -> str:
 
 
 def _soften_unsafe_caution(caution: str) -> str:
+    """Replace a safety claim with the consultation notice, whatever it is about: a sentence that only mentions an
+    interval or bleeding is no evidence about the medicines that usually go with those words."""
     sentences = _split_caution_sentences([_soften_recommendation_phrasing(caution)])
-    softened_sentences: list[str] = []
-    for sentence in sentences:
-        if not any(phrase in sentence for phrase in _UNSAFE_PHRASES):
-            softened_sentences.append(sentence)
-            continue
-        category = _caution_category(sentence)
-        if category == "spacing":
-            softened_sentences.append(
-                "\uac11\uc0c1\uc120\uc57d\uc774\ub098 \uc77c\ubd80 \ud56d\uc0dd\uc81c\ub97c \ubcf5\uc6a9 \uc911\uc774\uba74 \ud761\uc218\uc5d0 \uc601\ud5a5\uc744 \uc904 \uc218 \uc788\uc73c\ubbc0\ub85c \ubcf5\uc6a9 \uac04\uaca9\uc744 \uc758\uc0ac \ub610\ub294 \uc57d\uc0ac\uc5d0\uac8c \ud655\uc778\ud558\uc138\uc694."
-            )
-        elif category in {"anticoagulant", "bleeding"}:
-            softened_sentences.append(
-                "\ud56d\uc751\uace0\uc81c\ub098 \uc640\ud30c\ub9b0\uc744 \ubcf5\uc6a9 \uc911\uc774\uba74 \ucd9c\ud608 \uc704\ud5d8\uc774 \ub2ec\ub77c\uc9c8 \uc218 \uc788\uc73c\ubbc0\ub85c \ubcf5\uc6a9 \uc804 \uc758\uc0ac \ub610\ub294 \uc57d\uc0ac\uc640 \uc0c1\ub2f4\ud558\uc138\uc694."
-            )
-        else:
-            softened_sentences.append(_COMPACT_CONSULT_TEXT)
+    softened_sentences = [
+        _COMPACT_CONSULT_TEXT if any(phrase in sentence for phrase in _UNSAFE_PHRASES) else sentence
+        for sentence in sentences
+    ]
     return _truncate_by_sentence(" ".join(_dedupe_caution_sentences(softened_sentences)).strip(), _MAX_CAUTION_CHARS)
 
 
