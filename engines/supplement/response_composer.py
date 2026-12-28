@@ -660,7 +660,24 @@ _TIMING_LABEL_KEYS = (
 )
 _MEAL_NEEDLES = ("공복", "식후", "식전", "식사", "밥")
 _EXERCISE_NEEDLES = ("운동",)
-_BEDTIME_NEEDLES = ("자기 전", "저녁", "밤", "수면", "잠")
+_BEDTIME_NEEDLES = ("저녁", "밤", "수면", "잠")
+# How a question may space an explicit timing cue, and how it rules one out. Read only to pick profile timing lines:
+# _caution_keywords reads the plain needles on the whole question, so nothing here can drop a warning.
+_LEAD_TIME = r"(?:(?:\d+|한|두|세)\s*(?:시간|분)\s*)?"
+_BEFORE_SLEEP = rf"(?:잠자기|잠들기|(?<!갑)자기|취침|수면)\s*{_LEAD_TIME}직?전"  # not "갑자기 전보다", "취침약"
+_EMPTY_STOMACH = r"(?<![가-힣])빈\s*속"  # not "헤모글로빈 속"
+_MEAL_CUE_RE = re.compile("|".join([*_MEAL_NEEDLES, _EMPTY_STOMACH, r"(?<![가-힣])식\s+[전후]"]))
+_BEDTIME_CUE_RE = re.compile("|".join([*_BEDTIME_NEEDLES, _BEFORE_SLEEP]))
+_TIME_CUE = (
+    rf"(?:(?:(?:아침|점심|저녁|밤)\s*)?(?:(?:식사?|운동)\s*(?:전후|[전후])|공복|{_EMPTY_STOMACH}|{_BEFORE_SLEEP})|저녁|밤)"
+)
+# "식후 말고", "식후에 먹지 말고", "식후나 운동 후 대신", "식후가 아니라". Not "말고도" (as well), "말고는 안 되나요" (only then?)
+# or "운동 전 말고 후에", where what follows still leans on the excluded word.
+_EXCLUDED_CUE_RE = re.compile(
+    rf"{_TIME_CUE}(?:\s*(?:이나|나|이랑|랑|하고|와|과)\s*{_TIME_CUE})*"
+    r"(?:에는|에|엔|은|는|이|가)?\s*(?:(?:먹|복용하)지\s*)?(?:말고(?!도|는)|대신|아니라(?!도|면))"
+    rf"(?!\s*{_LEAD_TIME}직?[전후])"
+)
 _PAIRING_NEEDLES = ("같이", "함께", "병용", "동시에", "한번에", "간격")
 _DAILY_NEEDLES = ("매일", "장기", "계속", "오래")
 _COMPARISON_NEEDLES = ("중 뭐", "중에 뭐", "뭐가 나아", "뭘 봐야", "비교", "어떤 게 나")
@@ -747,13 +764,14 @@ def _profile_timing(text: str) -> dict[str, str]:
 
 
 def _select_timing_lines(question: str, timing: dict[str, str]) -> list[str]:
-    """The general line and one line for each context the question names, as far as the profile documents it."""
+    """The general line and one line for each context the question asks about, as far as the profile documents it."""
+    asked = _EXCLUDED_CUE_RE.sub(" ", question)
     keys: list[str] = []
-    if any(needle in question for needle in _MEAL_NEEDLES):
+    if _MEAL_CUE_RE.search(asked):
         keys.extend(["general", "with_food"])
-    if any(needle in question for needle in _EXERCISE_NEEDLES):
+    if any(needle in asked for needle in _EXERCISE_NEEDLES):
         keys.extend(["exercise_related", "general"])
-    if any(needle in question for needle in _BEDTIME_NEEDLES):
+    if _BEDTIME_CUE_RE.search(asked):
         keys.extend(["general", "before_bed"])
     if not keys:
         keys.append("general")
@@ -838,7 +856,7 @@ def _grounded_answer_from_entity_docs(question: str, parsed_query: ParsedSupplem
         text = getattr(profile, "page_content", "") or ""
         lines = _select_timing_lines(question, _profile_timing(text))
         matched_cautions = [item for item in _list_items(text, "Cautions") if keywords and _contains_any(item, keywords)]
-        lines.extend(matched_cautions[: 2 if len(lines) < 2 else 1])
+        lines.extend(matched_cautions[:2])  # however many timing lines there are: a recognised cue costs no warning
         if wants_spacing:
             lines.extend(_list_items(text, "Spacing")[:1])
         lines = [_as_sentence(line) for line in dict.fromkeys(lines) if line]
