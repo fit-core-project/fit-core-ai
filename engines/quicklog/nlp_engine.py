@@ -4,7 +4,7 @@ import logging
 import os
 import re
 from dataclasses import dataclass
-from typing import List, Optional
+from typing import Callable, List, Optional
 
 from dotenv import load_dotenv
 from langchain_core.prompts import ChatPromptTemplate
@@ -408,6 +408,54 @@ _EQUIPMENT = tuple(re.compile(pattern, re.I) for pattern in (
 ))
 _PARENTHETICAL = re.compile(r"\s*[(（\[]([^)）\]]*)[)）\]]")
 
+# Spellings and names of one and the same movement, for logs and models that use different ones.
+_ALIASES = tuple((re.compile(pattern, re.I), standard) for pattern, standard in (
+    (r"푸쉬\s*업|팔\s*굽혀\s*펴기|(?<![a-z])push[\s-]*ups?(?![a-z])", "푸시업"),
+    (r"턱걸이|(?<![a-z])pull[\s-]*ups?(?![a-z])", "풀업"),
+    (r"스쾃|(?<![a-z])squats?(?![a-z])", "스쿼트"),
+    (r"(?<![a-z])bench\s*press(?![a-z])", "벤치프레스"),
+    (r"(?<![a-z])dead\s*lifts?(?![a-z])", "데드리프트"),
+    (r"(?<![a-z])rdls?(?![a-z])", "루마니안 데드리프트"),
+    (r"윗몸\s*일으키기|(?<![a-z])sit[\s-]*ups?(?![a-z])", "싯업"),
+))
+_SUPERSET = re.compile(r"(?:슈퍼|수퍼|컴파운드)\s?세트(?:으?로)?|(?<![a-z])super\s?sets?(?![a-z])", re.I)
+# The next lift of a log without punctuation: " 스쿼트 80kg" after "벤치 60kg 3세트".
+_NEXT_RECORD = re.compile(
+    rf"(?:씩|정도)?(?:이?랑|[와과])?(?: (?:완료|성공|함))?(?: (?:이?후|뒤|다음)에?)? "
+    rf"(?=(?:(?!\S*(?:[가서고데만다어요에뒤후음]|없이) )[^\s\d,.]+ ){{0,2}}[^\s\d,.]*{_LIFT}(?: ?머신)?[은는을를만]? ?"
+    rf"(?:\d+(?:\.\d+)? ?{_UNIT}|\d+ ?[x×*] ?\d))", re.I)
+_DOUBTED = re.compile(r"(?:못 ?할|못 ?들|안 ?될|실패할|포기할) ?(?:것|거|꺼|줄|까|뻔)")
+# "했다가 실패했어" and "성공할 뻔했지만" are not a success.
+_MANAGED = re.compile(
+    r"(?:(?:결국|그래도|다행히|겨우|드디어|끝내|오늘은?|다|전부|모두) ?)*"
+    r"(?:해냈\S*|성공(?:했(?!으면|어야)\S*|함)?|했(?:어요?|다|습니다|음))[\Wㄱ-ㅣ]*")
+# Totals, additions and per-side loads, where a model may rightly differ from any single number in the log.
+_TALLIED = re.compile(
+    rf"추가|{_COUNTED}\S{{0,2}} ?[더또](?= |$)|총 ?\d+ ?{_UNIT}|합(?:쳐|해|계)|[한양] ?[쪽손]", re.I)
+# One to three numbers with their units. "3x8" is left out because users write it in either order.
+_STATED = "(?:" + "|".join(p.pattern for p in (_LOAD, _REPS, _SETS)) + ")"
+_STATED_RUN = rf"{_STATED}(?:(?:씩|으?로)? ?[x×*]? ?{_STATED}){{0,2}}"
+# "벤치 60kg 3세트 함 내일 스쿼트 80kg 5세트": a finished lift, then nothing but a planned one.
+_FINISHED = re.compile(
+    rf"{_COUNTED}[은는을를도만씩]? ?(?:함|완료(?:함|했음)?|했(?:네요?|지요?|당|슴|으니까?)) ", re.I)
+_COMING_DAY = r"(?:내일|모레|다음 ?주(?:에|부터))(?:은|는|엔|에는)?"
+# Only known describing words, so that "내일 쉬니까 스쿼트 80kg" is not read as a plan to squat.
+_PLANNED_NAME = (r"(?:(?:덤벨|바벨|케이블|머신|스미스|케틀벨|인클라인|디클라인|프론트|백|벤치|레그|숄더|체스트|힙|랫"
+                 rf"|레터럴|루마니안|불가리안|사이드|오버헤드|밀리터리) ){{0,2}}[^\s\d,.]*{_LIFT}(?: ?머신)?[은는을를도]?")
+_INTENTION = (r"(?:할 ?(?:예정|계획|생각|거)|예정|계획)(?:이야|이다|이에요|입니다|임|야|예요|에요)?"
+              r"|하기로 ?(?:함|했어요?|했음|했다|했습니다)|하려고 ?(?:함|해요?|합니다)?")
+_ONLY_PLANNED = re.compile(
+    rf"(?:(?:{_COMING_DAY} {_PLANNED_NAME}|{_PLANNED_NAME} {_COMING_DAY})(?: {_STATED_RUN}씩?[은는을를도]?)?(?: ?(?:{_INTENTION}))?"
+    rf"|{_PLANNED_NAME} {_STATED_RUN}씩?[은는을를도]? ?(?:{_INTENTION}))[\Wㄱ-ㅣ]*", re.I)
+# One record of a log without prose: a name, then its numbers, then its outcome.
+_PLAIN_RECORD = re.compile(
+    rf"(?P<name>[^\W\d]+(?: [^\W\d]+){{0,3}}) ?:? ?(?P<numbers>{_STATED_RUN})씩?"
+    r"(?:(?P<refused>[은는을를]? ?(?:못|안) ?(?:했(?:고|어요?|다|습니다|음|지만|는데)|함|하고))"
+    r"| ?(?:했(?:고|어요?|다|습니다|음)|함|완료|하고))?"
+    r"(?:\s*[,/;+.!\n]\s*|\s+|$)", re.I)
+_PLAIN_OPENING = re.compile(rf"(?:오늘은? )?(?:(?:{_SUPERSET.pattern}) ?:? ?)?", re.I)
+_NUMBERS = ("weight_kg", "sets", "reps")
+
 
 @dataclass
 class _Clause:
@@ -415,10 +463,11 @@ class _Clause:
     name: Optional[str]
     performed: bool
     settled: bool
+    run: int  # Lifts reported in one run-on clause share this, so that a later "취소" covers them all.
 
 
 def _clean_name(text: str) -> str:
-    name = text.strip(" :-")
+    name = _SUPERSET.sub(" ", text).strip(" :-")
     context = _CONTEXT.match(name)
     if context and not any(pattern.search(context[0]) for pattern in _EQUIPMENT):
         name = name[context.end():]
@@ -462,6 +511,35 @@ def _deny(pattern: re.Pattern, replacement: str, text: str) -> str:
     return pattern.sub(replace, text)
 
 
+def _run_on(part: str) -> list[str]:
+    """Split "벤치 60kg 3세트 스쿼트 80kg 5세트" so that neither lift takes the other's numbers."""
+    pieces, start = [], 0
+    for quantity in _QUANTITY.finditer(part):
+        piece, following = part[start:quantity.end()], _NEXT_RECORD.match(part, quantity.end())
+        # In "3세트 스쿼트 80kg" the count comes first and belongs to the lift after it.
+        if following and re.match(rf"\D*{_LIFT}", piece, re.I) and not _SEVERAL.search(piece):
+            pieces.append(piece)
+            start = following.end()
+    pieces.append(part[start:])
+    rounds = _SETS.search(pieces[-1])
+    if rounds and _SUPERSET.search(part) and not any(_SETS.search(piece) for piece in pieces[:-1]):
+        # The lifts of a superset alternate, so a single set count at the end is that of each.
+        pieces[:-1] = [f"{piece} {rounds[0]}" for piece in pieces[:-1]]
+    return pieces
+
+
+def _plan_apart(part: str) -> list[str]:
+    """Split a planned lift from the finished one before it, so that neither decides for the other.
+
+    All that follows must be the plan. In "함 스쿼트 80kg 5세트 내일은 휴식" the second lift was done too.
+    """
+    for finished in _FINISHED.finditer(part):
+        told, rest = part[:finished.end()], part[finished.end():]
+        if _ONLY_PLANNED.fullmatch(rest) and not (_PLANNED.search(told) or _REFUSED.search(told)):
+            return [told, rest]
+    return [part]
+
+
 def _clauses(text: str) -> list[_Clause]:
     """Split a log so that a refusal, plan or correction only covers the movement it describes."""
     text = _REST_BREAK.sub(", ", re.sub(r"[^\S\n]+", " ", text))
@@ -474,7 +552,7 @@ def _clauses(text: str) -> list[_Clause]:
     start, previous = 0, ""
     for sentence in _SENTENCE_SPLIT.split(text):
         before, start, future = start, len(clauses), False
-        for part in _WORKOUT_SPLIT.split(sentence):
+        for part in (half for part in _WORKOUT_SPLIT.split(sentence) for half in _plan_apart(part)):
             part = " ".join(_NOT_REFUSAL.sub(" ", part).split())
             if not part:
                 continue
@@ -494,7 +572,20 @@ def _clauses(text: str) -> list[_Clause]:
             performed = not (refused or planned)
             last = next((clause for clause in reversed(clauses) if clause.name), None)
             if refused and last and not last.settled and _TAKE_BACK.fullmatch(part):
-                last.performed = False
+                for clause in clauses:
+                    clause.performed = clause.performed and clause.run != last.run
+                continue
+            # "스쿼트 100kg 못할 것 같았는데 성공했어": the doubted attempt was made after all.
+            doubted = bool(performed and last and not last.performed and _DOUBTED.search(last.text)
+                           and not _FUTURE.search(last.text) and not _REFUSED.search(_DOUBTED.sub(" ", last.text)))
+            if doubted and _MANAGED.fullmatch(part):
+                last.performed = last.settled = True
+                continue
+            settled = (done or part.endswith(("하고", "했고"))) and not part.endswith("다가")
+            pieces = _run_on(part) if performed and not _PLANNED.search(part) else [part]
+            if len(pieces) > 1:
+                run, future = len(clauses), future and not (done or today)
+                clauses += [_Clause(piece, _movement(piece)[0], True, settled, run) for piece in pieces]
                 continue
             if refused and _ALL_OF.search(part):
                 # "스쿼트랑 런지 둘 다 못 했다" covers only the movements it lists itself.
@@ -504,7 +595,8 @@ def _clauses(text: str) -> list[_Clause]:
                         clause.performed = clause.performed and clause.settled
 
             stated = part[:undone.start(undone.lastindex)] if undone else part
-            name, values = _movement(part if performed else _PLANNED.sub("|", _REFUSED.sub("|", stated)))
+            name, values = _movement(
+                part if performed else _PLANNED.sub("|", _REFUSED.sub("|", _DOUBTED.sub("|", stated))))
             known = _movement(last.text)[1] if last else {}
             equipment = re.sub(r"으?로$", "", name) if _is_equipment(name) else ""
             # "바벨 대신 덤벨로 20kg" or "런지 20회, 덤벨 10kg" adds equipment to the movement before it.
@@ -518,6 +610,8 @@ def _clauses(text: str) -> list[_Clause]:
             if performed and name == "":
                 if not values:
                     continue
+                if doubted and done and known.keys().isdisjoint(values):
+                    last.performed = True
                 if last and not (today and values.keys() == {"weight_kg"}):
                     if last.performed and known.keys().isdisjoint(values):
                         last.text += f" {part}"
@@ -531,8 +625,7 @@ def _clauses(text: str) -> list[_Clause]:
                     if last.performed or done or "만" in part or replaced:
                         base = _clean_name(_strip_equipment(last.name)) if equipment else last.name
                         part, name = f"{base} {part}", f"{equipment} {base}".strip()
-            settled = (done or part.endswith(("하고", "했고"))) and not part.endswith("다가")
-            clauses.append(_Clause(part, name or (equipment if performed else name), performed, settled))
+            clauses.append(_Clause(part, name or (equipment if performed else name), performed, settled, len(clauses)))
     return clauses
 
 
@@ -555,25 +648,37 @@ def _strip_equipment(name: str) -> str:
     return bare if _compact(bare) else name
 
 
+def _canonical(text: str) -> str:
+    for pattern, standard in _ALIASES:
+        text = pattern.sub(standard, text)
+    return text
+
+
 def _mentions(name: str, clauses: list[_Clause]) -> list[_Clause]:
-    """Find clauses naming a movement; short forms such as 벤치 for 벤치프레스 count too."""
-    full, core = _compact(name), _compact(_strip_equipment(name))
+    """Find clauses naming a movement, by another name such as 턱걸이 for 풀업 only if its own is absent."""
+    return _named(name, clauses, str) or _named(name, clauses, _canonical)
+
+
+def _named(name: str, clauses: list[_Clause], read: Callable[[str], str]) -> list[_Clause]:
+    """Find clauses naming a movement as read; short forms such as 벤치 for 벤치프레스 count too."""
+    full, core = _compact(read(name)), _compact(_strip_equipment(read(name)))
     for wanted in (full, core):
-        if any(wanted in _compact(clause.text) for clause in clauses):
+        if any(wanted in _compact(read(clause.text)) for clause in clauses):
             # "벤치프레스는 못 하고 덤벨 프레스" did the lift a model calls 덤벨 벤치프레스.
-            return [clause for clause in clauses if wanted in _compact(clause.text)
-                    or (len(_compact(clause.name)) > 1 and wanted.startswith(_compact(clause.name)))
+            return [clause for clause in clauses if wanted in _compact(read(clause.text))
+                    or (len(_compact(read(clause.name or ""))) > 1
+                        and wanted.startswith(_compact(read(clause.name or ""))))
                     or (wanted != full and clause.performed and len((clause.name or "").split()) > 1
-                        and all(_compact(word) in full for word in clause.name.split()))]
+                        and all(_compact(word) in full for word in read(clause.name).split()))]
     found = []
     for clause in clauses:
         if clause.performed:
-            words = [re.sub(r"[은는을를이가도만]$", "", word) for word in clause.text.lower().split()]
+            words = [re.sub(r"[은는을를이가도만]$", "", word) for word in read(clause.text).lower().split()]
             matched = any(len(word) >= (3 if word.isascii() else 2) and (core.startswith(word) or core.endswith(word))
                           for word in words)
         else:
             # Sharing a last word such as 프레스 does not make a different movement refused.
-            own_name = _compact(_strip_equipment(clause.name or ""))
+            own_name = _compact(_strip_equipment(read(clause.name or "")))
             matched = len(own_name) > 1 and core.startswith(own_name)
         if matched:
             found.append(clause)
@@ -638,6 +743,80 @@ def _verified_workouts(items: list[WorkoutItem], text: str) -> list[WorkoutItem]
                 _compact(_strip_equipment(own_names[0])) == key):
             name = own_names[0]
         out.append(item if name == item.exercise_name else item.model_copy(update={"exercise_name": name}))
+    return out if _TALLIED.search(text) else _realigned(out, text)
+
+
+def _movement_key(name: str) -> tuple[str, frozenset[int]]:
+    """Identify a movement by its full name and equipment; only 벤치 and 데드 are read as short forms."""
+    gear = frozenset(index for index, pattern in enumerate(_EQUIPMENT) if pattern.search(name))
+    bare = _compact(_canonical(re.sub(r" 으?로(?= |$)", "", _strip_equipment(name))))
+    return re.sub(r"데드$", "데드리프트", re.sub(r"벤치$", "벤치프레스", bare)), gear
+
+
+def _plain_records(text: str) -> list[tuple[tuple[str, frozenset[int]], dict[str, float], bool]]:
+    """Read a log made up of nothing but names, each followed by its own numbers and whether it was done.
+
+    Any other word, a movement named twice or a repeated unit gives no records at all, since free prose
+    may add to, correct or share the numbers in ways that cannot be told from here.
+    """
+    text = re.sub(r"[^\S\n]+", " ", text).strip()
+    records, position, loose = [], _PLAIN_OPENING.match(text).end(), set()
+    while position < len(text):
+        record = _PLAIN_RECORD.match(text, position)
+        if not record:
+            return []
+        values, quantities = _movement(record["numbers"])[1], [m[0] for m in _QUANTITY.finditer(record["numbers"])]
+        if len(values) != len(quantities) or not loose <= values.keys():
+            return []
+        records.append((_movement_key(re.sub(r"[은는을를]$", "", record["name"])), values, not record["refused"]))
+        # In "풀업 10회 3세트 60kg 벤치 8회" the load may be that of 벤치, unless 벤치 has one of its own.
+        adjoining = re.fullmatch("씩? ", text[record.end("numbers"):record.end()])
+        loose = set(_movement(quantities[-1])[1]) if adjoining else set()
+        position = record.end()
+    return records if len({key for key, _, _ in records}) == len(records) else []
+
+
+def _exchanged(told: dict, own: dict[str, float], other_told: dict, other_own: dict[str, float]) -> list[str]:
+    """List the numbers two records hold of each other, or nothing unless that explains both completely."""
+    fields = []
+    for field in _NUMBERS:
+        mine, theirs = own.get(field), other_own.get(field)
+        if mine in (None, told[field]) and theirs in (None, other_told[field]):
+            continue
+        # Sets or reps stated only once may be shared; a load may belong to one of the two alone.
+        if (told[field], other_told[field]) != (theirs, mine) or (field != "weight_kg" and None in (mine, theirs)):
+            return []
+        fields.append(field)
+    return fields if any(field in own and field in other_own for field in fields) else []
+
+
+def _realigned(items: list[WorkoutItem], text: str) -> list[WorkoutItem]:
+    """Give movements their own numbers back where the model demonstrably mixed them up.
+
+    This needs a plain log whose movements are exactly the reported ones. Every record that differs from it
+    must have exchanged numbers with one other, or be a full copy of another. Otherwise nothing is changed.
+    """
+    records = _plain_records(text)
+    stated = {key: values for key, values, done in records if done}
+    keys = [_movement_key(item.exercise_name) for item in items]
+    if len(keys) != len(stated) or set(keys) != set(stated):
+        return items
+    own = [stated[key] for key in keys]
+    told = [{field: getattr(item, field) for field in _NUMBERS} for item in items]
+    wrong = [index for index, numbers in enumerate(told)
+             if any(numbers[field] != value for field, value in own[index].items())]
+    out = list(items)
+    for index in wrong:
+        mine = own[index]
+        exchanges = [fields for other in wrong if other != index
+                     and (fields := _exchanged(told[index], mine, told[other], own[other]))]
+        copies = [values for _, values, _ in records if values is not mine and values.keys() == mine.keys()
+                  and told[index] == {**dict.fromkeys(_NUMBERS), **values}
+                  and sum(values[field] != mine[field] for field in mine) > 1]
+        if len(exchanges) != 1 and (exchanges or len(copies) != 1):
+            return items
+        fields = exchanges[0] if exchanges else list(mine)
+        out[index] = items[index].model_copy(update={field: mine.get(field) for field in fields})
     return out
 
 

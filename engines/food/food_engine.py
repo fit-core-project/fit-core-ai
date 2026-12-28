@@ -22,7 +22,7 @@ import re
 import os
 import threading
 from pathlib import Path
-from typing import Optional
+from typing import NamedTuple, Optional
 
 from engines.food.catalog import CATALOG
 from engines.log_redaction import sanitize_exception_for_log
@@ -30,6 +30,7 @@ from engines.food.food_canonical_index import (
     FoodCanonicalIndex,
     FoodCanonicalRecord,
     _EATEN_RAW_CATEGORIES,
+    _VARIETY_QUALIFIER_RE,
     clean_food_index_key,
     load_food_canonical_index,
 )
@@ -228,7 +229,8 @@ def category_nutrition(food_name: str, amount=None, unit=None) -> dict | None:
     rows = by_suffix.get(best) if best else None
     if not rows:
         return None
-    if any(_name_key(query) in _searchable_names(FOOD_CSV_PATH) for query in build_food_search_queries(food_name)):
+    known = _searchable_names(FOOD_CSV_PATH)
+    if any(not known.isdisjoint(_query_keys(query)) for query in build_food_search_queries(food_name)):
         # The CSV names this very food, so its rows were refused: they conflict, lack a macro or do not
         # fit the logged unit. The median of other dishes cannot settle that; the estimate stands.
         return None
@@ -262,8 +264,9 @@ def category_nutrition(food_name: str, amount=None, unit=None) -> dict | None:
 def _searchable_names(csv_path: Path) -> frozenset[str]:
     """Every whole name under which the CSV search looks a row up, whether or not it accepts the row."""
     lookup = _CsvNameLookup(load_food_canonical_index(csv_path))
-    return frozenset().union(lookup.exact, lookup.plain, lookup.variant, lookup.produce,
-                             map(_name_key, lookup.index.reordered))
+    in_state = (f"{food}{state}것" for food in lookup.ingredients for state in _STATES)
+    return frozenset(in_state).union(lookup.exact, lookup.plain, lookup.variant, lookup.produce, lookup.refused,
+                                     lookup.spellings, map(_name_key, lookup.index.reordered))
 
 
 def _median_density_row(meta_top: dict, query: str) -> dict | None:
@@ -316,13 +319,39 @@ def _median_density_row(meta_top: dict, query: str) -> dict | None:
 # keeps the LLM's own estimate instead of another food's macros.
 
 _PAREN_RE = re.compile(r"\(([^()]*)\)")
-# "삶은 감자" is the row "감자 삶은것"
-_STATE_FIRST_RE = re.compile(r"^(삶은|구운|찐|볶은|튀긴|말린|데친)\s*(\S.*)$")
+# "삶은 감자", "군고구마" and "감자 삶은것" name a food and its state ("감자 삶은것" in the table)
+_STATES = ("생", "삶은", "구운", "찐", "볶은", "튀긴", "말린", "데친")
+_PLAIN_COOKING = frozenset({"삶은", "구운", "찐", "데친"})  # heat and water only, no batter or oil
+_SPOKEN_STATES = {"날": "생", "군": "구운", "건": "말린", "마른": "말린"}
+# Single syllables that also begin other foods' names: 생강, 날치, 군소, 건빵. 찐 is a verb form.
+_WEAK_PREFIXES = ("생", "날", "군", "건")
+_STATE_FIRST_RE = re.compile(rf"^({'|'.join((*_STATES, *_SPOKEN_STATES))})\s*(\S.*)$")
+_STATE_LAST_RE = re.compile(rf"^(\S.*?)\s*({'|'.join(_STATES)})\s*것$")
 _SOAKED_STATE_RE = re.compile(r"\s말린것을\s*삶은\s*것$")
+# Seafood rows: "고등어류 고등어 육 구운것 수입 평균" = group, species, flesh or whole, state, origin, period
+_SEAFOOD_CATEGORY = "어패류 및 기타 수산물"
+_SEAFOOD_NAME_RE = re.compile(
+    rf"^(?:\S+류 )?(\S+) (육|전체) (?:말린것을 ?(?=삶은))?({'|'.join(_STATES)}) ?것(?=[ (]|$)")
+# Other ingredients: "<food> <variety> <state>"; a dried one may be boiled again
+_INGREDIENT_STATE_RE = re.compile(
+    rf"^(?:(.+?) )??(?:(?:삶아서 )?말린것을 ?(?=삶은))?({'|'.join(_STATES)}) ?것$")
+_PREPARED_FIRST_RE = re.compile(r"(?:[아어여워]서|절여|넣고|[가-힣]{2,}[을를]|반정도)$")  # 소금에 절여 말린것
+_NOT_A_NAME_RE = re.compile(r"[^가-힣]|(?:용|산|등급|제거|포함)$")  # (수육용), (미국산), (껍질 제거)
+# Words that leave the food what it is: where it was grown, or that all of it was measured (표고버섯 전체)
+_SAME_FOOD_WORDS = frozenset({"수입산", "국내산", "국산", "수입", "자연산", "양식산", "전체"})
+_SHOOT_WORDS = frozenset({"잎", "어린잎", "순", "싹", "줄기", "잎줄기", "꽃"})
+_PULSE_CATEGORY = "두류"
+_PLANT_CATEGORIES = _EATEN_RAW_CATEGORIES | {"곡류", _PULSE_CATEGORY, "감자 및 전분류", "버섯류", "견과 및 종실류"}
+# Common spellings of one word. Both the table and the user may write either.
+_SPELLINGS = (("까스", "가스"), ("까쓰", "가스"), ("쥬스", "주스"), ("찌게", "찌개"), ("볶기", "볶이"),
+              ("쭈꾸미", "주꾸미"), ("아구", "아귀"), ("쏘세지", "소시지"), ("소세지", "소시지"), ("자장", "짜장"),
+              ("도너츠", "도넛"), ("케익", "케이크"), ("라테", "라떼"), ("오뎅", "어묵"))
+_LINKING_S_RE = re.compile(r"[가-힣](?=국)")  # 북엇국 = 북어국, 만둣국 = 만두국
 # Dried / fried rows do not stand for the bare food name (고추 말린것 is not 고추), except nuts,
 # which are eaten roasted or dried.
 _ALTERED_STATES = frozenset({"말린것", "튀긴것", "볶은것", "후라이"})
 _NUT_CATEGORY = "견과 및 종실류"
+_MIN_VARIETY_LEN = 2
 # Category words a dish name may end with when its rep_name spells the category differently.
 _REP_HEAD_WORDS = {"햄버거": ("버거",), "닭튀김": ("치킨",), "스파게티": ("파스타",)}
 _MEAT_WORD_RE = re.compile(r"^(?:소|돼지|닭|오리|양)고기$")
@@ -336,6 +365,74 @@ _SMALL_MACRO_KCAL = 5.0  # per 100: about 1 g of protein or carbs, normal variat
 
 def _name_key(value: str | None) -> str:
     return "".join(clean_food_index_key(value).split()).casefold()
+
+
+def _spelling_key(key: str) -> str:
+    """The key shared by the spellings of one name: 북엇국 / 북어국, 치즈돈까스 / 치즈돈가스."""
+    for variant, standard in _SPELLINGS:
+        key = key.replace(variant, standard)
+    # drop a final ㅅ (jongseong 19 of 28) before 국
+    return _LINKING_S_RE.sub(lambda m: chr(ord(m[0]) - 19) if (ord(m[0]) - 0xAC00) % 28 == 19 else m[0], key)
+
+
+def _split_state(query: str | None) -> tuple[str, str] | None:
+    """The food key and the state a query names: 삶은 감자, 삶은감자, 감자 삶은것 -> (감자, 삶은)."""
+    text = _PAREN_RE.sub(" ", query or "").strip()
+    match = _STATE_LAST_RE.match(text)
+    if match:
+        return _name_key(match[1]), match[2]
+    match = _STATE_FIRST_RE.match(text)
+    return (_name_key(match[2]), _SPOKEN_STATES.get(match[1], match[1])) if match else None
+
+
+def _query_keys(query: str) -> set[str]:
+    """Every key under which the CSV search may look the query up."""
+    key, stated = _name_key(query), _split_state(query)
+    return {key, _spelling_key(key), *([f"{stated[0]}{stated[1]}것"] if stated else [])}
+
+
+class _Ingredient(NamedTuple):
+    """A raw-ingredient row name taken apart."""
+    foods: tuple[str, ...]  # the food and its other listed name: 렌즈콩(렌틸콩)
+    varieties: tuple[str, ...]  # what follows it, as one word: 찰옥수수, 한우등심; () for the food itself
+    words: frozenset[str]  # the single words of the varieties
+    state: str
+    whole: bool = False  # seafood: the whole animal or plant, not its flesh
+
+
+def _food_names(text: str) -> tuple[str, ...]:
+    other = [note for note in _PAREN_RE.findall(text) if not _NOT_A_NAME_RE.search(note)]
+    return tuple(dict.fromkeys(filter(None, map(_name_key, [_PAREN_RE.sub("", text), *other]))))
+
+
+def _parse_ingredient(meta: dict) -> _Ingredient | None:
+    """None for a dish, and for an ingredient whose name does not end in a plain state."""
+    if not (meta.get("data_type") or "").startswith("원재료"):
+        return None
+    name, rep, category = clean_food_index_key(meta.get("name")), meta.get("rep_name") or "", meta.get("major_category")
+    if category == _SEAFOOD_CATEGORY:
+        match = _SEAFOOD_NAME_RE.match(name)
+        return match and _Ingredient(_food_names(match[1]), (), frozenset(), match[3], match[2] == "전체")
+
+    def named(note_wins):
+        # "삼겹살(갈매기살)" is the cut 갈매기살; "안심(안심살)" is known by both names
+        def pick(m):
+            note_is_name = not (m[1].endswith("것") or _NOT_A_NAME_RE.search(m[2]))
+            return m[2] if note_is_name and (note_wins or not m[2].startswith(m[1])) else m[1]
+        return re.sub(r"([^\s()]+)\(([^()]*)\)", pick, tail)
+    tail = name[len(rep):].strip() if rep and name.startswith(rep) else name
+    varieties, words, state = [], set(), None
+    for text in (named(False), named(True)):
+        match = _INGREDIENT_STATE_RE.match(" ".join(text.split()))
+        if not match or _PREPARED_FIRST_RE.search(match[1] or ""):
+            return None
+        state = match[2]
+        # 한우 and 수입산 beef differ; an imported pulse is the same pulse
+        kept = [w for w in (match[1] or "").split() if category == "육류" or w not in _SAME_FOOD_WORDS]
+        words.update(kept)
+        if kept:
+            varieties.append(_name_key("".join(kept)))
+    return _Ingredient(_food_names(rep or name), tuple(dict.fromkeys(varieties)), frozenset(words), state)
 
 
 def _usable_nutrition(meta: dict) -> bool:
@@ -357,6 +454,11 @@ def _energy_profile(meta: dict) -> list[float | None]:
     if meta.get("kcal") is not None:
         return [meta["kcal"] * scale, *parts]
     return [None if None in parts else sum(parts) or None, *parts]
+
+
+def _carb_share(record: FoodCanonicalRecord) -> float | None:
+    kcal, _, carbs, _ = _energy_profile(record.metadata)
+    return carbs / kcal if kcal and carbs is not None else None
 
 
 def _profile_gap(a: list[float | None], b: list[float | None]) -> float:
@@ -381,6 +483,9 @@ def _conflicting_recipes(rows: list[FoodCanonicalRecord]) -> bool:
     """
     if len({row.metadata.get("basis_unit") for row in rows}) < 2:
         return False
+    if all((_energy_profile(row.metadata)[0] or 0.0) <= _NEAR_ZERO_KCAL and row.metadata.get("kcal") is not None
+           for row in rows):
+        return False  # black coffee, plain tea
     for key in ("kcal", *_MACRO_KEYS):
         values = [
             row.metadata[key] * 100.0 / (row.metadata.get("basis_value") or 100.0)
@@ -399,6 +504,22 @@ def _same_macros(a: list[float | None], b: list[float | None]) -> bool:
         return True
     a_parts, b_parts = ([None if part is None else part * energy / (p[0] or energy) for part in p[1:]] for p in (a, b))
     return _profile_gap(a_parts, b_parts) <= max(_SMALL_MACRO_KCAL, energy * _RECIPE_MAX_MACRO_SHIFT)
+
+
+def _bases_conflict(rows: list[FoodCanonicalRecord]) -> bool:
+    """Whether the rows of one name per 100 g and per 100 ml get their energy from different macros, or
+    are further apart than two rows of one basis may be. This compares shares of the energy, so it finds
+    the thin soup whose fat became protein within 1 g. It does not replace `_conflicting_recipes`: in an
+    energy-rich dish a third less protein is a small share."""
+    by_basis: dict[str, list[list[float | None]]] = {}
+    for row in rows:
+        by_basis.setdefault(row.metadata.get("basis_unit") or "g", []).append(_energy_profile(row.metadata))
+
+    def one_dish(a, b):
+        energy = max(a[0] or 0.0, b[0] or 0.0)
+        return (_profile_gap(a, b) <= max(_NEAR_ZERO_KCAL, energy * _MEDIAN_MAX_DEVIATION)
+                and _same_macros(a, b))
+    return not all(one_dish(a, b) for a in by_basis.get("g", ()) for b in by_basis.get("ml", ()))
 
 
 def _agreeing_rows(records: list[FoodCanonicalRecord]) -> list[tuple[list[float | None], FoodCanonicalRecord]]:
@@ -430,7 +551,7 @@ def _consensus_row(records: list[FoodCanonicalRecord]) -> FoodCanonicalRecord | 
     if not complete:
         return None
     return min(complete, key=lambda pair: (
-        not pair[1].metadata["name"].endswith("생것"),
+        "생것" not in pair[1].metadata["name"].split(),
         pair[1].metadata.get("kcal") is None,
         sum(_profile_gap(pair[0], other) for other, _ in agreeing)))[1]
 
@@ -455,7 +576,15 @@ class _CsvNameLookup:
     plain:   the name without parentheticals, cooking state and size words (바나나 생것 -> 바나나)
     variant: "<rep> <dish>" rows whose second part is a dish of that category by itself
              (떡볶이 치즈떡볶이 -> 치즈떡볶이); 햄버거 치킨 is not 치킨, 주스 오렌지 is not 오렌지
-    produce: raw variety rows by their food (사과 부사 생것 -> 사과)
+    produce: variety rows by their food, in the state it is eaten (사과 부사 생것 -> 사과)
+
+    Ingredients in a named state, by (food, state):
+    in_state: the food itself (감자 삶은것, 고등어류 고등어 육 구운것 -> 고등어)
+    pooled:   its varieties (감자 수미 삶은것 -> 감자)
+    variety:  the variety or cut by itself (돼지고기 삼겹살 구운것 -> 삼겹살)
+
+    spellings: every name above by its spelling key
+    refused:   names the table has, but not for what the bare name means
     """
 
     def __init__(self, index: FoodCanonicalIndex):
@@ -464,13 +593,98 @@ class _CsvNameLookup:
         self.plain: dict[str, list[FoodCanonicalRecord]] = {}
         self.variant: dict[str, list[FoodCanonicalRecord]] = {}
         self.produce: dict[str, list[FoodCanonicalRecord]] = {}
+        self.in_state: dict[tuple[str, str], list[FoodCanonicalRecord]] = {}
+        self.pooled: dict[tuple[str, str], list[FoodCanonicalRecord]] = {}
+        self.variety: dict[tuple[str, str], list[FoodCanonicalRecord]] = {}
         self.reps: set[str] = set()
-        for name in index.by_name:
-            for record in index.lookup(name, limit=None):
-                if record.metadata.get("name") == name:
-                    self._add(record)
+        self.refused: set[str] = set()
+        rows = [(record, _parse_ingredient(record.metadata)) for name in index.by_name
+                for record in index.lookup(name, limit=None) if record.metadata.get("name") == name]
+        self._foods: set[str] = set()
+        self._foods_of: dict[str, set[str]] = {}  # variety word -> foods that have it: 등심 of pork and beef
+        self._own_categories: dict[str, set[str]] = {}  # categories of the plant food itself, not of its shoots
+        self._dried_whole: set[str] = set()  # seafood sold dried whole as well as fresh: 멸치, 김, 미역
+        for record, item in rows:
+            if item is None:
+                continue
+            self._foods.update(item.foods)
+            for word in (*item.words, *item.varieties):
+                self._foods_of.setdefault(_name_key(word), set()).add(item.foods[0])
+            if not item.words & _SHOOT_WORDS:
+                for food in item.foods:
+                    self._own_categories.setdefault(food, set()).add(record.metadata.get("major_category") or "")
+            if item.whole and item.state == "말린":
+                self._dried_whole.update(item.foods)
+        self.ingredients = self._foods | self._foods_of.keys()
+        for record, item in rows:
+            self._add(record, item)
+        self.spellings: dict[str, set[str]] = {}
+        for key in (*self.exact, *self.plain, *self.variant, *map(_name_key, index.reordered)):
+            self.spellings.setdefault(_spelling_key(key), set()).add(key)
 
-    def _add(self, record: FoodCanonicalRecord):
+    @staticmethod
+    def _put(table: dict, key, record: FoodCanonicalRecord):
+        rows = table.setdefault(key, [])
+        if not rows or rows[-1] is not record:  # one record counts once under a key
+            rows.append(record)
+
+    def _add_ingredient(self, record: FoodCanonicalRecord, item: _Ingredient):
+        category = record.metadata.get("major_category") or ""
+        names = [food + variety for food in item.foods for variety in item.varieties or ("",)]
+        for name in names:
+            self._put(self.in_state, (name, item.state), record)
+        for variety in item.varieties:
+            if (len(variety) >= _MIN_VARIETY_LEN and variety not in self._foods
+                    and not _VARIETY_QUALIFIER_RE.match(variety)):
+                self._put(self.variety, (variety, item.state), record)
+        eaten_as_named = f"{item.state}것" not in _ALTERED_STATES or category == _NUT_CATEGORY
+        if category == _SEAFOOD_CATEGORY:
+            if self._dried_whole.intersection(item.foods):
+                self.refused.update(item.foods)
+                eaten_as_named = False
+        if eaten_as_named:
+            for name in names:
+                self._put(self.plain, name, record)
+        if category not in _PLANT_CATEGORIES:
+            return
+        shoot = bool(item.words & _SHOOT_WORDS)
+        eaten_raw = category in _EATEN_RAW_CATEGORIES or category.startswith("감자")
+        for food in item.foods:
+            own = self._own_categories.get(food, set())
+            if not (shoot and own):
+                self._put(self.pooled, (food, item.state), record)
+            if item.state == ("생" if eaten_raw else "삶은" if category == _PULSE_CATEGORY else None):
+                if shoot and own - {category}:
+                    self.refused.add(food)  # 옥수수 순 is not 옥수수, a grain
+                else:
+                    self._put(self.produce, food, record)
+
+    def split_state(self, query: str) -> tuple[str, str] | None:
+        """The food and the state a query names; None when it is the whole name of a food that only
+        begins like one (군소 is not grilled 소), even if no row answers for that food."""
+        text = _PAREN_RE.sub(" ", query).strip()
+        if text.startswith(_WEAK_PREFIXES):
+            key = _name_key(text)
+            if key in self.reps or key in self._foods or _spelling_key(key) in self.spellings:
+                return None
+        return _split_state(query)
+
+    def rows_in_state(self, food: str, state: str) -> list[FoodCanonicalRecord] | None:
+        """The rows of a food in a state; [] when the name fits several foods (구운 등심) or no row is
+        that plain food, None when no row has the name."""
+        rows = self.in_state.get((food, state))
+        if rows and rows[0].metadata.get("major_category") == _SEAFOOD_CATEGORY and state in _PLAIN_COOKING:
+            # heat adds no carbohydrate: a grilled fish with a third of its energy from it was coated
+            raw = [_carb_share(r) for r in self.in_state.get((food, "생"), ())]
+            limit = max((share for share in raw if share is not None), default=1.0) + _RECIPE_MAX_MACRO_SHIFT
+            return [r for r in rows if (_carb_share(r) or 0.0) <= limit]
+        rows = rows or self.pooled.get((food, state))
+        if rows:
+            return rows
+        rows = self.variety.get((food, state))
+        return [] if rows and len(self._foods_of[food]) > 1 else rows
+
+    def _add(self, record: FoodCanonicalRecord, item: _Ingredient | None):
         meta = record.metadata
         rep_words = _name_words(meta.get("rep_name") or "")
         rep = "".join(rep_words)
@@ -480,6 +694,10 @@ class _CsvNameLookup:
             return
         name = clean_food_index_key(meta["name"])
         self.exact.setdefault(_name_key(name), []).append(record)
+        if item is not None:
+            self._add_ingredient(record, item)
+            if meta.get("major_category") == _SEAFOOD_CATEGORY:
+                return  # origin and season are not part of the food's name
 
         spoken = _PAREN_RE.sub(" ", _SOAKED_STATE_RE.sub(" 삶은것", name)).strip()
         words = _name_words(spoken)
@@ -488,11 +706,10 @@ class _CsvNameLookup:
             return  # a leading 아이스 / 핫 is part of the name: 아이스 홍시 is not 홍시
         if _ALTERED_STATES.intersection(spoken.split()) and category != _NUT_CATEGORY:
             return
-        self.plain.setdefault(_name_key("".join(words)), []).append(record)
+        plain = self.plain.setdefault(_name_key("".join(words)), [])
+        if all(known is not record for known in plain[-1:]):
+            plain.append(record)
         if (meta.get("data_type") or "").startswith("원재료"):
-            if rep and spoken.endswith("생것") and (
-                    category in _EATEN_RAW_CATEGORIES or category.startswith("감자")):
-                self.produce.setdefault(_name_key(rep), []).append(record)
             return
         dish = "".join(words[len(rep_words):])
         if rep and dish and words[:len(rep_words)] == rep_words and (
@@ -716,6 +933,9 @@ class FoodSearchEngine:
         if (index is None or not hasattr(index, "lookup_name") or not name.endswith("말린것")
                 or _DRIED_WORDS_RE.search(food_name or "")):
             return None
+        food, state = _split_state(food_name) or ("", "")
+        if state == "말린" and food in _name_key(name):
+            return None  # 건표고버섯 is dried 표고버섯; 건강콩 is not dried 강콩
         siblings = [index.lookup_name(name + suffix) for suffix in ("을 삶은 것", "을 삶은것")]
         # else the cooked row of a sibling variety (렌즈콩 … 갈색 말린것 -> 렌즈콩 … 빨간색 말린것을
         # 삶은 것): same first word and word count, one word different
@@ -752,31 +972,38 @@ class FoodSearchEngine:
             lookup = self._csv_names = _CsvNameLookup(index)
         return lookup
 
-    def _match_csv_row(self, analysis, queries, unit) -> Optional[FoodCanonicalRecord]:
+    def _match_csv_row(self, analysis, queries, unit, respelled: bool = False) -> Optional[FoodCanonicalRecord]:
         """The CSV row that names the food, strongest evidence first: the exact name (of the alias
         target, then of the user's words, then in the DB's word order), the name without its state /
-        size, the dish under its category, a raw variety, a listed synonym. A name that is known but
-        ambiguous ends the search: weaker evidence must not decide it."""
+        size, the dish under its category, a raw variety, an ingredient in the state the user named, a
+        listed synonym, another spelling. A name that is known but ambiguous ends the search: weaker
+        evidence must not decide it."""
         lookup = self._csv_lookup()
         if lookup is None:
             return None
         index = lookup.index
         keys = [_name_key(query) for query in queries]
+        stated = [pair for pair in map(lookup.split_state, queries) if pair is not None]
         reordered = [index.lookup_reordered(query) for query in queries]
         for key in [
             *keys,
-            *(_name_key(_STATE_FIRST_RE.sub(r"\2 \1것", query)) for query in queries),
+            # through the alias rules again: "구운닭가슴살" is their "닭가슴살 구운것"
+            *(_name_key(analyze_food_query_for_search(f"{food} {state}것").normalized_query) for food, state in stated),
             *(_name_key(record.metadata.get("name")) for record in reordered if record is not None),
         ]:
             if key in lookup.exact:
                 rows = lookup.exact[key]
-                if _conflicting_recipes(rows):
-                    return None
+                if _bases_conflict(rows) or _conflicting_recipes(rows):
+                    return None  # each finds conflicts the other one lets through
                 return _consensus_row(_rows_for_unit(rows, unit))
         for table in (lookup.plain, lookup.variant, lookup.produce):
             for key in keys:
                 if key in table:
                     return _consensus_row(_rows_for_unit(table[key], unit))
+        for food, state in stated:
+            rows = lookup.rows_in_state(food, state)
+            if rows is not None:
+                return _consensus_row(_rows_for_unit(rows, unit)) if rows else None
         if analysis.protected:
             return None
         for query, key in zip(queries, keys):
@@ -787,7 +1014,10 @@ class FoodSearchEngine:
             if len(foods) > 1 or key in lookup.reps or not _names_the_same_food(rows[0].metadata, key):
                 return None
             return _consensus_row(_rows_for_unit(rows, unit))
-        return None
+        if respelled:
+            return None  # one respelling only: the others would lead back to the names already tried
+        listed = set().union(*(lookup.spellings.get(_spelling_key(key), ()) for key in keys)).difference(keys)
+        return self._match_csv_row(analysis, list(listed), unit, respelled=True) if len(listed) == 1 else None
 
     def _settle_duplicates(self, meta: dict) -> Optional[dict]:
         """The row itself, unless other CSV rows of its name and basis contradict it: then the row most of
