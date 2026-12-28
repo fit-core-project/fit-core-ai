@@ -254,16 +254,23 @@ _SETS = re.compile(r"(?<!\d)(\d{1,3})\s*(?:세트|셋트|sets?\b)", re.I)
 _SET_REP = re.compile(r"(?<![\d.])(\d{1,3})\s*[x×*]\s*(\d{1,4})(?!\d)", re.I)
 _QUANTITY = re.compile("|".join(p.pattern for p in (_SET_REP, _LOAD, _REPS, _SETS)), re.I)
 
-_COUNTED = r"\d ?(?:세트|셋트|회|번|kg|키로|킬로)"
+_UNIT = r"(?:세트|셋트|회|번|kg|키로|킬로)"
+_COUNTED = rf"\d ?{_UNIT}"
 # Common lift endings, used to tell "하려던 걸 벤치 60kg" from "하려던 걸 무릎 때문에 60kg".
 # A sentence that moves on to an unlisted lift is left unsplit, which may keep the earlier lift.
 _LIFT = (r"(?:프레스|벤치|스쿼트|데드리프트|데드|런지|풀업|친업|턱걸이|푸[시쉬]업|팔굽혀펴기|딥스|로우|컬|레이즈|레터럴"
          r"|플라이|익스텐션|풀다운|풀오버|플랭크|버피|크런치|싯업|윗몸일으키기|스내치|클린|저크|스윙|[쓰스]러스트|킥백|슈러그"
-         r"|크로스오버|스텝업|브[릿리]지|rdl|ohp)")
+         r"|크로스오버|스텝업|브[릿리]지|어덕션|업덕션|어브덕션|이너 ?타이|아웃 ?타이|페이스 ?풀|rdl|ohp)")
 # Another lift directly before a number, with nothing in between saying the earlier one was finished.
 _TO_LIFT = (rf"(?:(?!완료|성공|달성|끝[냈내났]|마[쳤치]|했|하고|다가?\s)[^\d,.\n])*"
             rf"{_LIFT}(?: ?머신)?(?:으?로|[은는을를만도])? ?\d")
 _WAS_NOT = r"아니(?:다|에요|예요|었(?:고|다|어요?|는데|지만|습니다))"
+# "스쿼트도 했어" or "그 전에 스쿼트 했어" adds a lift instead of replacing the one before it.
+_NOT_ADDED = (r"(?!(?:[^,.\n]|\.\d)*(?:(?<!정)도(?=[\s,.]|$)|까지|추가|전에|먼저|마지막|이어|나중|다음"
+              r"|(?<=\s)[또더](?=[\s했하한])))")
+# The next lift with at most two describing words, none of them a connective: "레그 프레스", not "싶어서 스쿼트".
+_NEXT_LIFT = (rf"(?:(?!싶|\S*[가서고데만다어요에뒤후음]\s)[^\s\d,.]+ ){{0,2}}[^\s\d,.]*{_LIFT}(?: ?머신)?")
+_REASON = r"[은는] (?:(?![고데만] )[^\d,.\n]){1,20}(?:서|때문에)"
 
 _SENTENCE_SPLIT = re.compile(r"[.!?](?=\s|$)|\n")
 # Connectives stay on the left clause so that "안 하고" keeps its negation.
@@ -276,6 +283,9 @@ _WORKOUT_SPLIT = re.compile(
     rf"|(?:(?<=[^가-힣]할 수 없어서)|(?<=[^가-힣]할 수 없고))\s+(?=\d|{_TO_LIFT})"
     rf"|(?:(?<=려던걸|려던거)|(?<=려던 걸|려던 거)|(?<=려던 것을))\s+(?={_TO_LIFT})"
     r"|(?:(?<=취소|생략|스킵|보류|포기)|(?<=패스)(?<!체스트패스)(?<!체스트 패스))\s+(?!없이|로프|안 |못 )"
+    # "스쿼트 5세트 후 무릎이 아파서 런지는 할 수 없었어": the refusal is about what follows only.
+    rf"|(?:(?<=[트회번한] [후뒤])|(?<=[트회번한] [후뒤]에))\s+(?=(?:[^\d,.\n]*{_LIFT}|\d+(?:\.\d+)? ?{_UNIT})"
+    rf"(?:[은는을를도]|{_REASON})? ?(?:할 수 없|못 ?[했함하해]|안 ?[했함하해]|하지 ?(?:못|않)))"
     r"|\s+(?=다음\s?(?:엔|에는|번엔|번에는) (?:\d|\S*(?:증량|무게|올려)))", re.I)
 # A pause between sets is not a skipped workout.
 _REST_BREAK = re.compile(
@@ -300,14 +310,42 @@ _TRADED = re.compile(
     rf"({_COUNTED}|{_LIFT})[을를]\s+(?={_TO_LIFT}(?:[^,.\n]|\.\d){{0,40}}?로\s*"
     r"(?:바꿨|바꾸었|바꿈|바꿔서|(?:대체|변경|교체)(?:[했함]|하였)))", re.I)
 _CANNOT = re.compile(r"(?<![가-힣])할\s?수[가는도]?\s?없")
+# "스쿼트 못할 것 같아서 벤치 60kg": given up beforehand, unless "더" or a reason alone says it was under way.
+_GAVE_UP = re.compile(
+    rf"((?:{_COUNTED}|{_LIFT})(?:[은는을를도]|{_REASON})?) ?(?:(?<=[은는] )(?:도저히|오늘은?) )?"
+    rf"못 ?(?:할 ?[것거꺼] ?같아서?|하겠어서)(?=\s+(?:\d|{_TO_LIFT}))", re.I)
+# "스쿼트 없이 벤치 60kg". Swinging or bridging is form, and a bench may be the missing equipment.
+_LEFT_OUT = re.compile(
+    rf"(?!벤치 ?없이[^\d,.\n]*(?:프레스|플라이|풀오버))({_LIFT})(?<!스윙)(?<!브[릿리]지) ?없이\s+(?={_TO_LIFT})", re.I)
+# "벤치 60kg 3세트라고 적었는데 사실 스쿼트 60kg 3세트였어"; "3세트로 했는데" was really done.
+_MISREPORTED = re.compile(
+    rf"({_COUNTED}|{_LIFT})(?:이?라고 했|(?:이?라고|으?로| ?했다고) (?:적었|썼|기록했|입력했|말했))(?:는데|지만|으나),?\s+"
+    rf"(?:(?:사실은?|실은|실제로는?),?\s+(?={_NOT_ADDED}{_TO_LIFT}(?:[^,.\n]|\.\d){{0,40}}?"
+    rf"{_UNIT}만?(?:였|이었| ?했(?!으면|어야)))"
+    rf"|(?={_NOT_ADDED}{_TO_LIFT}(?:[^,.\n]|\.\d){{0,40}}?{_UNIT}(?:였|이었)))", re.I)
+# "스쿼트를 벤치로 바꿔서 60kg 3세트 했어"
+_SWITCHED = re.compile(
+    rf"({_LIFT})[을를] ({_NEXT_LIFT})으?로 (?:바꿔서?|(?:대체|변경|교체)해서?) (?=\d)", re.I)
+# "벤치 3세트 했어, 아니다 스쿼트 80kg 5세트 했어"
+_TAKEN_BACK = re.compile(
+    rf"(?:(?<![가-힣])(?<![가-힣] )|(?<=했어 ))(?:(?:아|앗|어|참|아참),? )?아니(?:다|야|에요|예요)[,.]? "
+    rf"(?={_NOT_ADDED}{_NEXT_LIFT}[은는을를만]? ?\d)", re.I)
+_REPORTED = re.compile(
+    rf"(?:{_LIFT}|{_COUNTED})[을를만씩]? ?(?:(?:다|모두|전부|정도) )?(?:했(?:어요?|다|습니다|음)|함|완료)$", re.I)
+# A run-on clause such as "벤치 60kg 3세트 스쿼트 80kg 5세트" reports more than one lift or attempt.
+_SEVERAL = re.compile(
+    rf"\d ?(세트|셋트|회|번|kg|키로|킬로).*\d ?\1|[^\W\d].*{_COUNTED}.*{_LIFT}", re.I)
 # A denial counts only when attached to a lift or its count: "3세트 많이 할 수 없었어" was still done.
 # Each group starts where the denial does, so the text before it still names the lift.
 _UNDONE = re.compile(
     rf"(?:{_COUNTED}|^\S+?|^\D*{_LIFT})([이가]?\s*(?:{_WAS_NOT}|아님)[\Wㄱ-ㅣ]*$)"
-    rf"|(?:{_COUNTED}(?:[은는을를도]|[은는] \D*서)? ?|^\D*)"
+    rf"|(?:{_COUNTED}(?:[은는을를도]|[은는] \D*(?:서|때문에))? ?|^\D*)"
     r"(?<!게 |로 |잘 |히 |더 |상 )(?<!많이 |오래 |깊이 |게는 |로는 |더는 |상은 |밖에 )"
     r"((?<![가-힣])할 수 없(?:었\S{0,3}|어서|어요?|다|음|고|습니다)[\Wㄱ-ㅣ]*$)"
-    rf"|(?:{_COUNTED}|^\S+|^\D*{_LIFT})(?<![다자라냐])[은는]\s*(생각만\s*(?:했|하고))", re.I)
+    rf"|(?:{_COUNTED}|^\S+|^\D*{_LIFT})(?<![다자라냐])[은는]\s*(생각만\s*(?:했|하고))"
+    # "피곤해서 스쿼트 없이" leaves out the squat, but "스쿼트 후에 런지 없이" still did it.
+    rf"|^(?:(?!{_LIFT}(?:으?로|만|[은는을를])?\s(?!{_LIFT} ?없이)|{_LIFT}(?:하고|해서|하며)|[후뒤음]에? |고 )\D)*"
+    rf"{_LIFT}( 없이)$", re.I)
 _NOT_REFUSAL = re.compile(
     r"(?:쉬|멈추|포기하|무리하|과하|심하|피곤하|빼먹|거르|미루|건너뛰|스킵하|생략하|취소하)지도?\s*(?:않|못)\S*"
     r"|(?<!동)안\s*쉬\S*|쉼\s*없이|쉬었(?:으니|더니)\S*|장난\s*아니\S*|뿐만?\s*아니라|말고도|못\s*해도(?=\s*\d)"
@@ -414,18 +452,41 @@ def _movement(clause: str) -> tuple[Optional[str], dict[str, float]]:
     return equipment, values
 
 
+def _deny(pattern: re.Pattern, replacement: str, text: str) -> str:
+    """Mark a lift as not done, unless the same run-on clause also reports another one that was."""
+    def replace(match: re.Match) -> str:
+        run = _SENTENCE_SPLIT.split(text[max(0, match.end(1) - 200):match.end(1)])[-1]
+        run = re.split(r"[트회번한] [후뒤]에? ", _WORKOUT_SPLIT.split(run)[-1])[-1]
+        return match[0] if _SEVERAL.search(run) else match.expand(replacement)
+
+    return pattern.sub(replace, text)
+
+
 def _clauses(text: str) -> list[_Clause]:
     """Split a log so that a refusal, plan or correction only covers the movement it describes."""
     text = _REST_BREAK.sub(", ", re.sub(r"[^\S\n]+", " ", text))
-    text = _SWAPPED.sub(r"\1 아니고 ", _REVISED.sub("", _CANNOT.sub("할 수 없", text)))
-    text = _TRADED.sub(r"\1 대신 ", _CORRECTED.sub(r"\1 아니고 ", text))
+    text = _deny(_GAVE_UP, r"\1 할 수 없어서", _CANNOT.sub("할 수 없", text))
+    text = _SWAPPED.sub(r"\1 아니고 ", _REVISED.sub("", text))
+    text = _CORRECTED.sub(r"\1 아니고 ", _deny(_MISREPORTED, r"\1 아니고 ", text))
+    text = _deny(_SWITCHED, r"\1 대신 \2 ", _TRADED.sub(r"\1 대신 ", text))
+    text = _TAKEN_BACK.sub("아니다 ", _LEFT_OUT.sub(r"\1 없이, ", text))
     clauses: list[_Clause] = []
+    start, previous = 0, ""
     for sentence in _SENTENCE_SPLIT.split(text):
-        start, future = len(clauses), False
+        before, start, future = start, len(clauses), False
         for part in _WORKOUT_SPLIT.split(sentence):
             part = " ".join(_NOT_REFUSAL.sub(" ", part).split())
             if not part:
                 continue
+            taken_back = _TAKEN_BACK.match(part)
+            if taken_back:
+                part = part[taken_back.end():]
+                # With several lifts reported just before, it is unclear which one is meant: keep them all.
+                told = clauses[start:] or clauses[before:start]
+                if (len(told) == 1 and told[0].text.endswith(previous) and _REPORTED.search(previous)
+                        and not (_SEVERAL.search(told[0].text) or _REFUSED.search(part) or _PLANNED.search(part))):
+                    told[0].performed = False
+            previous = part
             done, today = bool(_DONE.search(part)), bool(_TODAY.search(part))
             undone = _UNDONE.search(part)
             refused = bool(undone or _REFUSED.search(part))
@@ -496,11 +557,14 @@ def _strip_equipment(name: str) -> str:
 
 def _mentions(name: str, clauses: list[_Clause]) -> list[_Clause]:
     """Find clauses naming a movement; short forms such as 벤치 for 벤치프레스 count too."""
-    core = _compact(_strip_equipment(name))
-    for wanted in (_compact(name), core):
+    full, core = _compact(name), _compact(_strip_equipment(name))
+    for wanted in (full, core):
         if any(wanted in _compact(clause.text) for clause in clauses):
+            # "벤치프레스는 못 하고 덤벨 프레스" did the lift a model calls 덤벨 벤치프레스.
             return [clause for clause in clauses if wanted in _compact(clause.text)
-                    or (len(_compact(clause.name)) > 1 and wanted.startswith(_compact(clause.name)))]
+                    or (len(_compact(clause.name)) > 1 and wanted.startswith(_compact(clause.name)))
+                    or (wanted != full and clause.performed and len((clause.name or "").split()) > 1
+                        and all(_compact(word) in full for word in clause.name.split()))]
     found = []
     for clause in clauses:
         if clause.performed:

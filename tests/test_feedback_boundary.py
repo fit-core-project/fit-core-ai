@@ -41,8 +41,8 @@ REFUSED = {
 @pytest.fixture(autouse=True)
 def spending(monkeypatch):
     """Record every step towards a paid call. Start from an environment with nothing configured."""
-    for name in ("APP_ENV", "LLM_PROVIDER", "OPENAI_API_KEY", "OPENAI_NLP_MODEL", "OPENAI_NLP_MAX_TOKENS",
-                 "FITCORE_AI_INTERNAL_TOKEN", "FITCORE_AI_PAID_ENABLED"):
+    for name in ("APP_ENV", "LLM_PROVIDER", "OPENAI_API_KEY", "FITCORE_AI_INTERNAL_TOKEN", "FITCORE_AI_PAID_ENABLED",
+                 *(f"OPENAI_{f.upper()}_{key}" for f in PAID.values() for key in ("MODEL", "MAX_TOKENS"))):
         monkeypatch.delenv(name, raising=False)
     steps, real_hold = [], ai_budget._hold
 

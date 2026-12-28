@@ -233,6 +233,10 @@ _UNIT_WORDS = (
     "g|그램|ml|공기|개|알|인분|스쿱|조각|캔|병|그릇|봉지|팩|컵|잔|장|모|줄|쪽|"
     "줌|접시|마리|판|송이|통|봉|입|사발|대접|리터"
 )
+# A count may end the sentence as its predicate: "1개였어", "6개야" ("1줄이었어" is covered by 이).
+_COPULA_START = r"였|야(?![가-힣])|예요|입니다|임(?![가-힣])"
+_COPULA = r"(?:(?:이?였|이었)[가-힣]*|이?야|이?에요|예요|입니다|임)"
+_CHANGED_TO_AHEAD = r"(?:으로|로)(?=\s*(?:정정|수정|변경|바꿔|고쳐))"  # "한 줄로 정정"
 _AMOUNT_UNIT_RE = re.compile(
     r"(?P<food>[가-힣A-Za-z][가-힣A-Za-z0-9\s]{0,20}?)"
     # digits glued to a name are part of it ("오메가3", "비타민D3", "B12"), not an amount
@@ -240,13 +244,17 @@ _AMOUNT_UNIT_RE = re.compile(
     rf"(?P<unit>{_UNIT_WORDS})?"
     # a particle may follow the unit ("반공기에", "1/3공기만", "2개씩"); a dot only ends the number
     # when no digit follows ("우유 0.5L" is not 0)
-    r"(?=[\s,!?~)]|\.(?!\d)|$|만|씩|정도|쯤|이랑|랑|에|을|를|은|는|도|하고|과|와|이|가|의|밖에|나(?![가-힣]))",
+    r"(?=[\s,!?~)]|\.(?!\d)|$|만|씩|정도|쯤|이랑|랑|에|을|를|은|는|도|하고|과|와|이|가|의|밖에|나(?![가-힣])"
+    rf"|{_COPULA_START})",
     re.IGNORECASE,
 )
 # A written quantity ("2조각") and what may follow its unit.
 _QTY_PLAIN = rf"(?<![A-Za-z\d.])\d+(?:\.\d+)?\s*(?:{_UNIT_WORDS})"
 _UNIT_END = (r"(?=[\s,.!?~/()]|$|만|씩|정도|쯤|이랑|랑|에|을|를|은|는|도|하고|과|와|이|가|의|밖에|까지|짜리"
-             r"|(?:나|로)(?![가-힣]))")
+             rf"|(?:나|로)(?![가-힣])|{_COPULA_START})")
+_COPULA_AFTER_QTY_RE = re.compile(rf"(?P<qty>{_QTY_PLAIN}){_COPULA}(?![가-힣])", re.IGNORECASE)
+# "1인당", "한 사람당": the counts that follow are for each person.
+_PER_HEAD_RE = re.compile(r"(?:(?:\d+|한)\s*)?(?:인|명|사람)당(?![가-힣])")
 
 # Korean number words before a unit ("한 공기", "두 조각", "반 팩", "열댓 개").
 _KOREAN_NUMBERS = {
@@ -257,7 +265,8 @@ _KOREAN_NUMBERS = {
 _KOREAN_NUMBER_UNIT_RE = re.compile(
     r"(?<![가-힣])(?P<num>열댓|다섯|여섯|일곱|여덟|아홉|하나|스무|한|두|둘|세|셋|석|네|넷|넉|열|반)"
     rf"\s*(?P<unit>{_UNIT_WORDS})"
-    r"(?=[\s,.!?~)(]|$|만|씩|정도|쯤|이랑|랑|에|을|를|은|는|도|하고|과|와|이|가|의|밖에|나(?![가-힣]))"
+    r"(?=[\s,.!?~)(]|$|만|씩|정도|쯤|이랑|랑|에|을|를|은|는|도|하고|과|와|이|가|의|밖에|나(?![가-힣])"
+    rf"|{_COPULA_START}|{_CHANGED_TO_AHEAD})"
 )
 # "한 열댓개" / "한 3개": 한 = "about", not one.
 _APPROX_HAN_RE = re.compile(r"(?<![가-힣])한\s+(?=\d|열댓|다섯|여섯|일곱|여덟|아홉|스무|열)")
@@ -275,7 +284,8 @@ def _normalize_number_words(text: str) -> str:
     """Rewrite Korean number words / fractions before a unit as digits for the regex parser."""
     text = _APPROX_HAN_RE.sub("", text)
     # Bare counting words without a unit ("햄버거 하나", "사과 둘") are pieces.
-    text = re.sub(r"(?<![가-힣])(하나|둘|셋|넷)(?=[\s,.!?~)]|$|랑|이랑|하고|만|씩|도|를|을|는|은|와|과|에|만)",
+    text = re.sub(r"(?<![가-힣])(하나|둘|셋|넷)(?=[\s,.!?~)]|$|랑|이랑|하고|만|씩|도|를|을|는|은|와|과|에|만|였|야(?![가-힣])|예요"
+                  rf"|{_CHANGED_TO_AHEAD})",
                   lambda m: f"{_KOREAN_NUMBERS[m.group(1)]}개", text)
     text = _FRACTION_UNIT_RE.sub(
         lambda m: f"{_fmt_number(int(m['a']) / max(1, int(m['b'])))}{m['unit']}", text)
@@ -296,8 +306,9 @@ _SPOKEN_SEP = r"[\s,.!?~…:;ㅋㅎㅠ(]*"
 # go on with something else
 _EATEN_TAIL = r"(?:(?:먹|마[시셨신심]|드[셨심]|시[켜켰킴])[가-힣]*(?<![고서]))?"
 _RETRACTED_TAIL = r"\s*(?:이|가|은|는|을|를|도|만|정도|쯤)?\s*" + _EATEN_TAIL + _SPOKEN_SEP
-# "아 1공기 더", "아 2조각 남겼어": more food or a leftover, not a new count
-_NOT_RESTATED = r"(?!\s*(?:은|는|을|를|만|정도|쯤)?\s*(?:더|또|추가|남|버[리림렸]|줬|주고|줌))"
+# "아 1공기 더", "아 2조각 남겼어", "아니 1줄에 5천원": more food, a leftover or a price, not a new count
+_NOT_RESTATED = (r"(?!\s*(?:은|는|을|를|만|정도|쯤)?\s*(?:더|또|추가|남|버[리림렸]|줬|주고|줌)"
+                 r"|에\s*(?:\d|[가-힣]{0,3}원))")
 _PEOPLE_WORD = r"(?<![가-힣0-9])(?:[둘셋넷]|(?:\d{1,2}|두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s*명)이서?"
 _PART_WORD = (r"(?:(?<![\d./])\d{1,2}\s*/\s*\d{1,2}(?![\d/])|\d{1,2}\s*분의\s*\d{1,2}"
               r"|(?<![가-힣])(?:절반|반)(?![가-힣]*(?:찬|죽|숙)))")
@@ -321,25 +332,136 @@ def _unit_of(quantity: str) -> str:
     return re.sub(r"[\d.\s]", "", quantity).lower()
 
 
+def _food_bodies(names) -> dict[str, str]:
+    """Compact food name -> a pattern that finds it however it is spaced."""
+    return {key: r"\s*".join(map(re.escape, key)) for key in map(_compact_name, names) if key}
+
+
+def _counted_foods(said: str, bodies: dict[str, str]) -> list[tuple[re.Match, Optional[str]]]:
+    """Every written count with the food named last before it."""
+    spots = [(hit.end(), -hit.start(), key) for key, body in bodies.items()
+             for hit in re.finditer(body, said, re.IGNORECASE)]
+    return [(qty, max((s for s in spots if s[0] <= qty.start()), default=(0, 0, None))[2])
+            for qty in re.finditer(_QTY_PLAIN, said, re.IGNORECASE)]
+
+
+def _retracted_count(text: str, counts: list, key: str, new: str, meal: str | None, until: int,
+                     explicit: bool = False) -> re.Match | None:
+    """The count of food `key` that `new` replaces: its last one, in the same unit when there is one.
+    A meal named with the correction selects that meal; without one it does not reach an earlier meal,
+    unless the wording is an `explicit` correction and the food was counted only once."""
+    mine = [qty for qty, food in counts if food == key
+            and (not meal or _meal_before(text, qty.start()) == _extract_meal_type(meal))]
+    old = next((q for q in reversed(mine) if _unit_of(q.group()) == _unit_of(new)), mine[-1] if mine else None)
+    if old is None or meal or (explicit and len(mine) == 1):
+        return old
+    return None if _MEAL_WORD_RE.search(text, old.end(), until) else old
+
+
+_COUNT_TAIL_RE = re.compile(rf"(?:만|정도|쯤)?(?:을|를|은|는)?(?:{_COPULA})?(?![가-힣])")
+
+
+def _with_counts(text: str, swaps: list[tuple[re.Match, str]], cut_start: int, cut_end: int) -> str:
+    """`text` with every (old count, new count) swapped in place and the spoken correction cut out."""
+    said = text[:cut_start]
+    for old, new in sorted(swaps, key=lambda swap: -swap[0].start()):
+        said = f"{said[:old.start()]}{new}{said[old.end():]}"
+    tail = _COUNT_TAIL_RE.match(text, cut_end)
+    return f"{said} {text[tail.end() if tail else cut_end:]}"
+
+
 def _replace_restated_food(text: str, names) -> str:
-    """"스콘 1개랑 라떼 1잔 아 아니다 스콘 2개" -> "스콘 2개랑 라떼 1잔"."""
-    bodies = {key: r"\s*".join(map(re.escape, key)) for key in ("".join((n or "").split()) for n in names) if key}
+    """"스콘 1개랑 라떼 1잔 아 아니다 스콘 2개" -> "스콘 2개랑 라떼 1잔". Several foods may be said again
+    ("아니 김밥 1줄이랑 라면 2개"), and a meal may say which count is meant ("아니 아침에 계란 1개")."""
+    bodies = _food_bodies(names)
     for marker in _RETRACTION_RE.finditer(text):
-        said = text[:marker.start()]
-        for key, body in bodies.items():
-            new = re.compile(rf"{_SPOKEN_SEP}(?:(?:다시|그게|사실|참)\s*)?{body}\s*(?:은|는|을|를)?\s*"
-                             rf"(?P<qty>{_QTY_PLAIN}){_UNIT_END}{_NOT_RESTATED}", re.IGNORECASE).match(text, marker.end())
-            if new is None:
+        counts = _counted_foods(text[:marker.start()], bodies)
+        swaps: dict[int, tuple[re.Match, str]] = {}
+        end, lead = marker.end(), rf"{_SPOKEN_SEP}(?:(?:다시|그게|사실|참)\s*)?"
+        for _ in bodies:
+            said_again = ((key, re.compile(
+                rf"{lead}(?P<meal>{_MEAL_WORD_RE.pattern}\s*)?{body}\s*(?:은|는|을|를)?\s*"
+                rf"(?P<qty>{_QTY_PLAIN}){_UNIT_END}{_NOT_RESTATED}", re.IGNORECASE).match(text, end))
+                for key, body in bodies.items())
+            key, new = next((hit for hit in said_again if hit[1]), (None, None))
+            old = _retracted_count(text, counts, key, new["qty"], new["meal"], marker.start()) if new else None
+            if old is None or old.start() in swaps:
+                break
+            swaps[old.start()] = (old, new["qty"])
+            end, lead = new.end(), r"\s*(?:이랑|랑|하고|과|와|,|(?:먹|마시)고)?\s*"
+        if swaps:
+            return _with_counts(text, list(swaps.values()), marker.start(), end)
+    return text
+
+
+# "정정할게", "바꿔줘": a request about the log. "바꿔야지", "내일부터는 … 변경": a plan about the next meal.
+_CHANGE_REQUEST = (r"(?:(?:정정|수정|변경)(?![가-힣\s]*(?:야지|야겠|려고|까))[가-힣]*(?:\s*(?:줘|주세요|할게|부탁)[가-힣]*)?"
+                   r"|(?:바꿔|고쳐)\s*(?:줘|주세요|주라|줄래)[가-힣]*)")
+_FROM_NOW_ON_RE = re.compile(r"내일|모레|앞으로|이제부터|다음\s*(?:에|엔|번|부터|주)")
+
+
+def _replace_corrected_topic(text: str, names) -> str:
+    """A food named again to correct its earlier count: "김밥 2줄이랑 라면 1개 … 김밥은 2줄이 아니라 1줄",
+    "… 김밥은 1줄로 정정할게". Otherwise the retracted count would stay next to the new one."""
+    bodies = _food_bodies(names)
+    for key, body in bodies.items():
+        named = (rf"(?:(?:{_RETRACTION}){_SPOKEN_SEP})?(?P<meal>{_MEAL_WORD_RE.pattern}\s*)?"
+                 rf"(?<![가-힣A-Za-z0-9]){body}\s*")
+        not_but = (rf"{named}(?:은|는|이|가)\s*(?P<was>{_QTY_PLAIN})\s*(?:이|가)?\s*(?:{_RETRACTION}){_SPOKEN_SEP}"
+                   rf"(?P<qty>{_QTY_PLAIN}){_UNIT_END}{_NOT_RESTATED}")
+        moved = rf"{named}(?:은|는|을|를)?\s*(?P<qty>{_QTY_PLAIN})\s*(?:으로|로)\s*{_CHANGE_REQUEST}"
+        for hit in [*re.finditer(not_but, text, re.IGNORECASE), *re.finditer(moved, text, re.IGNORECASE)]:
+            if _FROM_NOW_ON_RE.search(re.split(r"[.!?\n]", text[:hit.start()])[-1]):
                 continue
-            spots = [(hit.end(), -hit.start(), other) for other, other_body in bodies.items()
-                     for hit in re.finditer(other_body, said, re.IGNORECASE)]
-            counts = [qty for qty in re.finditer(_QTY_PLAIN, said, re.IGNORECASE)
-                      if max((s for s in spots if s[0] <= qty.start()), default=(0, 0, None))[2] == key]
-            old = next((q for q in reversed(counts) if _unit_of(q.group()) == _unit_of(new["qty"])),
-                       counts[-1] if counts else None)
-            if old is None or _MEAL_WORD_RE.search(text, old.end(), marker.start()):
-                continue
-            return f"{text[:old.start()]}{new['qty']}{text[old.end():marker.start()]} {text[new.end():]}"
+            counts = _counted_foods(text[:hit.start()], bodies)
+            was = _compact_name(hit.groupdict().get("was"))
+            if was:  # only the very count that is taken back
+                counts = [(qty, food) for qty, food in counts if _compact_name(qty.group()).lower() == was.lower()]
+            old = _retracted_count(text, counts, key, hit["qty"], hit["meal"], hit.start(), explicit=True)
+            if old is not None:
+                return _with_counts(text, [(old, hit["qty"])], hit.start(), hit.end())
+    return text
+
+
+# Units that may measure the same food in turn ("떡볶이 1접시 아니 2인분", "주스 1병 아니 1잔").
+_ALIKE_SERVINGS = frozenset({"인분", "그릇", "접시", "대접", "사발"})
+_ALIKE_UNITS = (_ALIKE_SERVINGS, frozenset({"잔", "컵", "캔", "병", "팩"}), frozenset({"개", "조각", "알", "쪽", "장"}))
+_WHOLE_UNITS = frozenset({"판", "마리", "통", "모", "송이", "줄"})  # eaten in parts: "피자 1판 아니 2조각"
+
+
+def _may_be_counted_in(food: str, said: str, unit: str) -> bool:
+    """`food`, just counted in `said`, may as well be counted in `unit`. A unit of another kind is not
+    enough: whoever says "만두 5개랑 라면 1봉지 … 아니 6개" keeps counting each food the same way."""
+    known = food_unit_overrides(food)
+    if said in GRAM_LIKE_UNITS or said in _WHOLE_UNITS:
+        return unit in known or (said in GRAM_LIKE_UNITS and unit in _ALIKE_SERVINGS)
+    alike = any(said in units and unit in units for units in _ALIKE_UNITS)
+    return alike and (not known or unit in known or unit in _ALIKE_SERVINGS)
+
+
+def _replace_count_by_unit(text: str, names) -> str:
+    """"김밥 2줄이랑 라면 1개 먹었어 아니 1줄" -> "김밥 1줄이랑 라면 1개": an earlier food was just counted in that
+    unit and the one right before the marker was not, so the correction is about the earlier one."""
+    bodies = _food_bodies(names)
+    for hit in _RETRACTED_RES[0].finditer(text):
+        new = re.compile(_QTY_PLAIN, re.IGNORECASE).match(text, hit.end())
+        marker = _RETRACTION_RE.search(text, hit.start(), hit.end())
+        if new is None or marker is None:
+            continue
+        counts = _counted_foods(text[:marker.start()], bodies)
+        said, last = next(((qty, food) for qty, food in counts if qty.start() == hit.start()), (None, None))
+        unit = _unit_of(new.group())
+        if last is None or unit == _unit_of(said.group()) or _may_be_counted_in(last, _unit_of(said.group()), unit):
+            continue
+        old = next((qty for qty, food in reversed(counts) if food not in (None, last) and _unit_of(qty.group()) == unit), None)
+        # the amount it already had is no correction of it
+        if old is None or _compact_name(old.group()).lower() == _compact_name(new.group()).lower():
+            continue
+        # to reach a food of another meal the unit must clearly rule out the last food
+        if _MEAL_WORD_RE.search(text, old.end(), hit.start()) and (
+                unit in GRAM_LIKE_UNITS or unit in _ALIKE_SERVINGS or not food_unit_overrides(last)):
+            continue
+        return _with_counts(text, [(old, new.group())], marker.start(), new.end())
     return text
 
 
@@ -348,6 +470,8 @@ def _corrected_text(user_text: str, names=()) -> str:
     original = text = _normalize_number_words(user_text or "")
     for _ in range(4):  # "1개 아니 2개 아니 3개"
         before = text
+        # first the corrections that say which food they are about; the patterns read the last count only
+        text = _replace_count_by_unit(_replace_corrected_topic(text, names), names)
         for pattern in _RETRACTED_RES:
             text = pattern.sub("", text)
         text = _replace_restated_food(text, names)
@@ -454,7 +578,7 @@ _CHATTER_WORDS = frozenset({
     "만", "씩", "정도", "쯤", "의",
     "내일", "모레", "이따", "이따가", "나중에", "결국", "전혀", "아예", "절대", "일부러", "딱", "겨우",
     "참고", "참다가", "남김없이", "나눠", "나눠서", "노나", "반띵", "반씩", "사둔", "사온", "그중", "그중에",
-    "각자", "각각",
+    "각자", "각각", "아니", "아니다", "아니야", "정정", "중", "중에", "중에서",
 })
 # Order / leftover verbs and "who ate" words: never food names.
 _ORDER_TALK_RE = re.compile(
@@ -535,8 +659,9 @@ def _deterministic_diet_parse(user_text: str) -> ParsedDietLog:
     # `_drop_negated_items` below removes that food by reading the original text.
     clean = _UNEATEN_RE.sub(", ", text)
     clean = _EXCLUDING_WORD_RE.sub(", ", _LONE_NEGATION_MARK_RE.sub(", ", clean))
-    clean = _HALF_WORD_RE.sub(" ", clean)
-    text_for_food = _FILLER_RE.sub(" ", _strip_context_words(_normalize_number_words(clean)))
+    clean = _PER_HEAD_RE.sub(" ", _HALF_WORD_RE.sub(" ", clean))
+    clean = _COPULA_AFTER_QTY_RE.sub(r"\g<qty> ", _normalize_number_words(clean))
+    text_for_food = _FILLER_RE.sub(" ", _strip_context_words(clean))
     text_for_food = re.sub(r"\([^)]*\)", " ", text_for_food)          # "(라떼는 안 마심)"
     for segment in _CONNECTOR_RE.split(text_for_food):
         segment = segment.strip(" :;.!?~")
@@ -582,7 +707,7 @@ def _deterministic_diet_parse(user_text: str) -> ParsedDietLog:
                 **macros,
             ))
 
-    return _drop_negated_items(ParsedDietLog(items=items), text)
+    return _drop_negated_items(ParsedDietLog(items=_without_left_items(items, text)), text)
 
 
 def _deterministic_corrected_parse(user_text: str) -> tuple[ParsedDietLog, str]:
@@ -940,8 +1065,11 @@ def _apply_spoken_correction(parsed: ParsedDietLog, user_text: str) -> ParsedDie
     tail = _normalize_number_words(text[m.end():])
     tail_items = _deterministic_diet_parse(tail).items
     out = []
-    for item in parsed.items:
-        name = "".join((item.food_name or "").split())
+    logged = [_compact_name(item.food_name) for item in parsed.items]
+    for item, name in zip(parsed.items, logged):
+        if logged.count(name) > 1:
+            out.append(item)  # eaten at several meals: `_corrected_text` decides which one was meant
+            continue
         hit = next((t for t in reversed(tail_items) if t.amount is not None and (
             name and ("".join(t.food_name.split()) in name or name in "".join(t.food_name.split())))), None)
         if hit is None and len(parsed.items) == 1:
@@ -1240,7 +1368,7 @@ def _drop_placeholder_amounts(parsed: ParsedDietLog, user_text: str) -> ParsedDi
 _EATER_MARKER_RE = re.compile(r"(?:나는|내가|내꺼|내\s*꺼|내\s*몫|그\s*중(?:에)?|먹은\s*건|저는)\s")
 # The text before the marker must read as an order / receipt / shared table, not an earlier meal.
 _ORDER_CUE_RE = re.compile(
-    r"영수증|결제|주문|계산|시킴|시켰|시킨|세트|나눠|[둘셋넷]이(?:서)?|\d+\s*명|[두세네]\s*명|다\s*같이|같이\s*먹")
+    r"영수증|결제|주문|계산|시킴|시켰|시킨|시켜(?!서?\s*(?:먹|마시|마셨)[가-힣]*고)|세트|나눠|[둘셋넷]이(?:서)?|\d+\s*명|[두세네]\s*명|다\s*같이|같이\s*먹")
 # The later clause adds to the earlier eating ("우유 1잔 더", "또 커피") or is another meal / time.
 _ADDITIVE_RE = re.compile(r"더|또|추가|한\s*번\s*더")
 _MEAL_TIME_RE = re.compile(r"아침|점심|저녁|밤|새벽|오전|오후|야식|간식|자기\s*전|자기전|후식|디저트|다음")
@@ -1300,7 +1428,7 @@ def _reconcile_amounts_with_text(parsed: ParsedDietLog, user_text: str) -> Parse
         return _reconcile_with_literal_amounts(parsed, text)
     repeated = [_mentions_food(ordered_text, item.food_name) and any(
         _names_ordered_food(item.food_name, later.food_name) and _mentions_food(eaten_text, later.food_name)
-        and _not_more_than(item, later)
+        and _not_more_than(item, later) and (item.meal_type or later.meal_type) == (later.meal_type or item.meal_type)
         for later in items[i + 1:]) for i, item in enumerate(items)]
     if not any(repeated):
         return _reconcile_with_literal_amounts(parsed, text)
@@ -1318,11 +1446,12 @@ def _reconcile_amounts_with_text(parsed: ParsedDietLog, user_text: str) -> Parse
 def _reconcile_with_literal_amounts(parsed: ParsedDietLog, user_text: str) -> ParsedDietLog:
     """LLM 이 "계란 2개" 를 200 g 처럼 임의 환산한 경우 사용자가 쓴 수량/단위로 되돌린다."""
     literal: dict[str, list[DietParseItem]] = {}
-    for item in _deterministic_diet_parse(user_text).items:
-        if item.amount:
-            literal.setdefault("".join(item.food_name.split()), []).append(item)
+    written = [item for item in _deterministic_diet_parse(user_text).items if item.amount]
+    for item in written:
+        literal.setdefault("".join(item.food_name.split()), []).append(item)
     if not literal:
         return parsed
+    logged = {_compact_name(item.food_name) for item in parsed.items}
     fixed = []
     seen: dict[str, int] = {}
     for item in parsed.items:
@@ -1331,6 +1460,10 @@ def _reconcile_with_literal_amounts(parsed: ParsedDietLog, user_text: str) -> Pa
         if sources is None and len(name_key) >= 2:
             # "중국집 고량주 세 잔": the deterministic name keeps leading words
             sources = next((v for k, v in literal.items() if k.endswith(name_key)), None)
+        elif len(name_key) >= 2:
+            # "김밥 2줄 … 내가 싼 김밥 1줄": the second one is 김밥 too, unless the longer name is logged itself
+            sources = [s for s in written if (key := _compact_name(s.food_name)) == name_key
+                       or (key.endswith(name_key) and key not in logged)]
         nth = seen.get(name_key, 0)
         seen[name_key] = nth + 1
         # the same food written twice (two meals): an item matching either amount is right as it is
@@ -1593,7 +1726,9 @@ _HALF_WORD_RE = re.compile(
     r"(?<![가-힣])(?:(?:절반|반)\s*(?:정도만|정도|쯤|만|은)(?![가-힣])|(?:절반|반)(?=\s*(?:남[기김겼긴]|버[리림렸])))")
 # "반만 먹은 피자", "반 남긴 라면": the food stands after its fraction.
 _ADNOMINAL_RE = re.compile(r"(?:(?<=긴)|은|던|었던|겼던)\s+")
-_LEFT_AFTER_RE = re.compile(r"\s*(?:만|정도|쯤|을|를|은|는)?\s*(?:남[기김겼긴]|버[리림렸])")
+# "3개 남겼어", "2개 빼고 다 먹었어", "2개는 못 먹었어"
+_LEFT_AFTER_RE = re.compile(
+    r"\s*(?:만|정도|쯤|을|를|은|는)?\s*(?:남[기김겼긴]|버[리림렸]|빼고|(?:안|못)\s*(?:먹|마[시셨신심]))")
 _GAVE_ONE_AWAY_RE = re.compile(r"(?:하나|한\s*개|1\s*개)는\s*(?:\S+\s*){0,2}?(?:줌|줬|주고|줘|드림|드렸)")
 _OTHER_ATE_HALF_RE = re.compile(
     r"반(?:은|이나)?\s*(?:동생|형|언니|오빠|누나|남편|아내|와이프|친구|엄마|아빠|애|아이|딸|아들)\S{0,2}\s*(?:이|가)?\s*(?:먹|줬|주)")
@@ -1633,14 +1768,50 @@ def _text_fractions(view: "_TextView") -> dict[int, tuple[float, bool]]:
         found.setdefault(index, (1.0 - value if left else value, not left))
     for qty in _QTY_RE.finditer(view.text):  # "만두 10개 시켜서 3개 남겼어": 7 of the 10 were eaten
         before = [n for n, (_start, end, _key) in enumerate(view.mentions) if end <= qty.start()]
-        ordered = view.quantity_after(before[-1]) if before and _LEFT_AFTER_RE.match(view.text, qty.end()) else None
-        if (ordered is None or ordered.end() > qty.start() or not _same_unit(ordered["unit"], qty["unit"])
-                or not 0 < float(qty["n"]) < float(ordered["n"])
-                or _ATE_AFTER_RE.match(view.text, ordered.end())  # "3개 먹고 1개 남김": 3 were eaten
-                or not _names_no_food(_FILLER_RE.sub(" ", view.text[ordered.end():qty.start()]))):
+        if not before or not _LEFT_AFTER_RE.match(view.text, qty.end()):
             continue
-        found.setdefault(view.owners[before[-1]], (1.0 - float(qty["n"]) / float(ordered["n"]), False))
+        n = before[-1]
+        ordered = view.quantity_after(n)
+        if ordered is not None and ordered.start() == qty.start():  # "만두 10개랑 김밥 2줄 …, 만두는 3개 남겼어"
+            earlier = _order_named_before(view, n, qty)
+            if earlier is None or _PERSON_JUST_BEFORE_RE.search(view.text[:view.mentions[n][0]]):
+                continue  # "동생은 만두 3개 남겼어"
+            n, ordered = earlier
+            ate = next((m for m in view.ate if ordered.end() <= m.start() < qty.start()), None)
+            already_eaten = ate is not None and ate.group().endswith("고")
+        else:
+            already_eaten = (ordered is None or ordered.end() > qty.start()
+                             or not _names_no_food(_FILLER_RE.sub(" ", view.text[ordered.end():qty.start()]))
+                             or _ATE_AFTER_RE.match(view.text, ordered.end()))
+        # "3개 먹고 1개 남김": 3 were eaten
+        if (already_eaten or not _same_unit(ordered["unit"], qty["unit"])
+                or not 0 < float(qty["n"]) < float(ordered["n"])):
+            continue
+        found.setdefault(view.owners[n], (1.0 - float(qty["n"]) / float(ordered["n"]), False))
     return found
+
+
+def _order_named_before(view: "_TextView", n: int, left: re.Match) -> tuple[int, re.Match] | None:
+    """(mention, count) of the larger count the same meal gave the food of mention `n` before."""
+    for earlier in range(n - 1, -1, -1):
+        qty = view.quantity_after(earlier)
+        if (view.mentions[earlier][2] == view.mentions[n][2] and view.meals[earlier] == view.meals[n]
+                and qty and _same_unit(qty["unit"], left["unit"]) and float(qty["n"]) > float(left["n"])):
+            return earlier, qty
+    return None
+
+
+def _without_left_items(items: list[DietParseItem], user_text: str) -> list[DietParseItem]:
+    """The regex parse reads "만두 10개랑 김밥 2줄 …, 만두는 3개 남겼어" as 13 pieces: the 3 left are no food."""
+    view = _TextView(items, user_text)
+    left = set()
+    for n, owner in enumerate(view.owners):
+        qty = view.quantity_after(n)
+        if qty and _LEFT_AFTER_RE.match(view.text, qty.end()):
+            earlier = _order_named_before(view, n, qty)
+            if earlier is not None and view.owners[earlier[0]] != owner:
+                left.add(owner)
+    return [item for index, item in enumerate(items) if index not in left]
 
 
 def _eaten_fractions(items: list[DietParseItem], user_text: str) -> dict[int, tuple[float, bool]]:
@@ -1904,8 +2075,9 @@ _GOT_AFTER_RE = re.compile(_ATE_AFTER + r"|\s*(?:을|를|만)?\s*(?:시켰|시�
 _LEADS_TO_EATING_RE = re.compile(r"(?:서|다가|(?<![었셨])는데)$")  # "먹고 싶어서 (먹었어)"
 _OTHER_PERSON_RE = re.compile(
     r"친구|동생|언니|오빠|누나|남편|아내|와이프|엄마|아빠|부모|애인|여친|남친|동료|아들|딸(?!기)|형(?:이|은|님)|아이(?!스)|애(?:가|는|들)")
+_PERSON_JUST_BEFORE_RE = re.compile(rf"(?:{_OTHER_PERSON_RE.pattern})[가-힣]*\s*$")
 _PLAIN_WORDS = frozenset({"은", "는", "이", "가", "을", "를", "도", "과", "와", "랑", "이랑", "하고", "중", "중에", "중에서",
-                          "나만", "반", "반만", "절반", "까지", "짜리", "각자", "각각"})
+                          "나만", "반", "반만", "절반", "까지", "짜리", "각자", "각각", "한"})
 _NOT_A_FOOD_WORD_RE = re.compile(r"^\d+$|^(?:배달|포장)|(?:서|는데|은데|니까|지만)$")
 
 
@@ -2042,12 +2214,51 @@ def _unconsumed_mentions(view: _TextView) -> set[int]:
             continue  # "김밥 1줄 떡볶이는 안 먹었어": the refused food is one that is not logged
         if _MEAL_WORD_RE.search(gap) and not re.match(r"\s*(?:은|는|도|만)", gap):
             continue  # "김밥 1줄 저녁은 안 먹음": the refused thing is the meal
-        if _eaten_after_all(view, m):
+        if _eaten_after_all(view, m) or _refuses_only_a_part(view, n, m.start()):
             continue
         out.add(n)
         while n - 1 in inside and _AND_GAP_RE.fullmatch(text[mentions[n - 1][1]:mentions[n][0]]):
             n -= 1  # "콜라랑 사이다는 안 마셨어"
             out.add(n)
+    return out | _taken_back_mentions(view, out)
+
+
+def _refuses_only_a_part(view: _TextView, n: int, refusal: int) -> bool:
+    """"만두 10개 시켜서 2개는 못 먹었어": two were left, the other eight were eaten ("1개도" = none was)."""
+    ordered = view.quantity_after(n)
+    part = next(reversed(list(_QTY_RE.finditer(view.text, view.mentions[n][1], refusal))), None)
+    return (ordered is not None and part is not None and part.start() > ordered.start()
+            and _same_unit(part["unit"], ordered["unit"]) and float(part["n"]) < float(ordered["n"])
+            and not view.text.startswith("도", part.end()))
+
+
+# No sentence end before the marker: "라면 1개. 아니 만두가 …" starts a new remark.
+_TAKEN_BACK_AFTER_RE = re.compile(
+    rf"\s*(?P<qty>{_QTY_PLAIN})?\s*(?:이|가|은|는)?[ ,~…ㅋㅎㅠ]*(?:{_RETRACTION}){_SPOKEN_SEP}", re.IGNORECASE)
+_MARKER_JUST_BEFORE_RE = re.compile(rf"(?:{_RETRACTION}){_SPOKEN_SEP}$")
+_ADDED_AFTER_RE = re.compile(rf"\s*(?:{_QTY_PLAIN})?\s*(?:(?:도|까지)(?![가-힣])|이?나(?![가-힣])|더|또|추가)", re.IGNORECASE)
+# What did not happen, not a wish, complaint or regret ("라면은 못 먹겠다 / 먹지 말걸").
+_NOT_EATEN_AFTER_RE = re.compile(
+    r"\s*(?:은|는|을|를)?\s*(?:(?:안|못)\s*(?:먹었|먹음|먹은|마셨|마심|마신)(?!어야)"
+    r"|(?:먹|마시)지(?:는|도)?\s*(?:않았|않음|못했|못함)|말고(?!도)|대신)")
+
+
+def _taken_back_mentions(view: _TextView, refused: set[int]) -> set[int]:
+    """Mentions a spoken correction takes back: a food swapped for a new one ("라면 1개 아니 우동 1그릇",
+    "라면이 아니라 우동") and the earlier mention of a food refused right after the marker ("라면 1개 먹었어
+    아니 라면은 안 먹었어"). A verb before the marker ("먹었어 아니 우동 …") may be mere chat: nothing is dropped."""
+    text, mentions, out = view.text, view.mentions, set()
+    for n, (start, end, key) in enumerate(mentions):
+        before = [k for k in range(n) if mentions[k][2] == key]
+        same_meal = [k for k in before if view.meals[k] == view.meals[n]]
+        marker = _TAKEN_BACK_AFTER_RE.match(text, end)
+        other = view.mention_at(marker.end()) if marker else None
+        if (other is not None and all(mentions[k][2] != mentions[other][2] for k in range(other))
+                and not _ADDED_AFTER_RE.match(text, mentions[other][1])):
+            out.add(n)
+            out.update(same_meal if marker["qty"] is None else ())
+        elif n in refused and _MARKER_JUST_BEFORE_RE.search(text[:start]) and _NOT_EATEN_AFTER_RE.match(text, end):
+            out.update(same_meal or (before if len(before) == 1 else ()))
     return out
 
 
@@ -2071,6 +2282,25 @@ def _drop_negated_items(parsed: ParsedDietLog, user_text: str) -> ParsedDietLog:
     return ParsedDietLog(items=kept)
 
 
+def _drop_retracted_items(parsed: ParsedDietLog, text: str) -> ParsedDietLog:
+    """The LLM listed the amount taken back next to the final one ("김밥 2줄 … 아니 김밥 1줄" as two items).
+    `text` is the log without the correction: a food it names once is logged once, in its written amount."""
+    view = _TextView(parsed.items, text)
+    items: list[DietParseItem | None] = list(parsed.items)
+    for index in dict.fromkeys(view.owners):
+        item = parsed.items[index]
+        same = [n for n, other in enumerate(parsed.items) if other.meal_type == item.meal_type
+                and _compact_name(other.food_name) == _compact_name(item.food_name)]
+        if len(same) < 2 or any(n != index and n in view.owners for n in same):
+            continue
+        written = view.ordered_quantity(index)
+        final = next((parsed.items[n] for n in same if written and parsed.items[n].amount == written[0]
+                      and _same_unit(parsed.items[n].unit, written[1])), item)
+        for n in same:
+            items[n] = final if n == index else None
+    return ParsedDietLog(items=[item for item in items if item is not None])
+
+
 def _nothing_eaten(user_text: str) -> bool:
     """"그냥 굶음" with no other eating in the text ("아침은 굶고 점심에 김밥 1줄" has one)."""
     if not _NOTHING_EATEN_RE.search(user_text):
@@ -2082,7 +2312,8 @@ def _nothing_eaten(user_text: str) -> bool:
 # ---------- the eater's own amount out of an order ----------
 
 _EATER_RE = re.compile(
-    r"(?<![가-힣])(?:나는|난|내가|저는|제가|나만|나\s*혼자|혼자|각자|내\s*(?:꺼|거|몫)(?:는|은)?|그\s*중(?:에서|에)?"
+    rf"(?<![가-힣])(?:나는|난|내가|저는|제가|나만|나\s*혼자|나(?=\s+{_QTY_PLAIN}{_UNIT_END})|혼자|각자"
+    r"|내\s*(?:꺼|거|몫)(?:는|은)?|그\s*중(?:에서|에)?"
     r"|먹은\s*(?:건|거는?|것은))(?=\s)")
 # "냉면은 내가 (다) 먹었어": the eater named after the dish.
 _EATER_AFTER_DISH_RE = re.compile(
@@ -2090,7 +2321,8 @@ _EATER_AFTER_DISH_RE = re.compile(
 _PART_STATED_RE = re.compile(rf"{_PART_WORD}|%|퍼센트|프로(?!틴)")
 # "둘이서 1개씩", "각자 1인분씩": a count per person, already the eater's own.
 _EACH_AFTER_RE = re.compile(r"\s*씩")
-_EACH_WORD_RE = re.compile(r"각자|각각|인당|명당")
+_EACH_WORD_RE = re.compile(r"각자|각각|인당|명당|사람당")
+_OUT_OF_RE = re.compile(rf"{_QTY_PLAIN}\s*중(?:에서?)?\s*$", re.IGNORECASE)  # "만두 10개 중 (4개)"
 _EQUAL_SHARE_TOLERANCE = 0.02  # 0.33 for a third
 _ORDER_VERB_RE = re.compile(r"(?:시키|시켜|시켰|시킨|시킴|주문|배달|포장|사서|사와|사왔|샀)[가-힣]*")
 _TOGETHER_RE = re.compile(r"나눠|나누|노나|같이|함께|반띵|반씩|(?:둘|셋|넷|명)이")
@@ -2101,7 +2333,25 @@ _ONE_MORE_RE = re.compile(r"(?<![가-힣])(?:더|또|추가로?)(?![가-힣])")
 # A quantity that was ordered, left, given away or is the whole of a fraction: not the eaten amount.
 _NOT_EATEN_QTY_RE = re.compile(
     r"\s*(?:만|정도|을|를|은|는|이랑|랑|하고)?\s*(?:시키|시켜|시켰|시킨|시킴|주문|배달|포장|사서|사와|사왔|샀"
-    r"|남[기김겼긴]|버[리림렸]|줬|주고|줌|중(?:에|\s))|의\s*(?:\d|절반|반)")
+    r"|남[기김겼긴]|버[리림렸]|줬|주고|줌|중(?:에|\s)|빼고|(?:안|못)\s*(?:먹|마))|의\s*(?:\d|절반|반)")
+_EATEN_OR_JOINED_RE = re.compile(_ATE_AFTER + r"|\s*(?:만|정도|쯤)?\s*(?:이랑|랑|하고|과|와|,)")
+_SHARED_JUST_AFTER_RE = re.compile(rf"\s*(?:은|는|을|를)?\s*(?:{_TOGETHER_RE.pattern})")
+
+
+def _counted_per_head(view: "_TextView", markers: list[re.Match], qty: re.Match) -> bool:
+    """`qty` belongs to the list a "1인당" opens ("1인당 피자 3조각이랑 콜라 1캔씩"). The list ends at 씩, at the
+    eater's own count, at a verb or at anything that is no food ("1인당 5천원 내고 만두 9개")."""
+    text, pos = view.text, qty.start()
+    head = next(reversed(list(_PER_HEAD_RE.finditer(text, 0, pos))), None)
+    if head is None or qty["unit"] in _TABLE_UNITS or _SHARED_JUST_AFTER_RE.match(text, qty.end()):
+        return False
+    listed = text[head.end():pos]
+    if "씩" in listed or _ORDER_VERB_RE.search(listed) or any(head.end() <= m.start() < pos for m in markers):
+        return False
+    for start, end, _key in view.mentions:
+        if head.end() <= start and end <= pos:
+            listed = listed.replace(text[start:end], " ")
+    return _names_no_food(listed)
 
 
 def _eaten_together(text: str, start: int, end: int) -> bool:
@@ -2118,6 +2368,7 @@ def _personal_target(view: _TextView, markers: list[re.Match], qty: re.Match) ->
         return None
     each = bool(_EACH_AFTER_RE.match(text, qty.end())) and (
         _share_divisor(view.source) != 1.0 or bool(_EACH_WORD_RE.search(text)))
+    each = each or _counted_per_head(view, markers, qty)
     # "콜라 1캔이랑 2조각 피자": a quantity in front of the food the LLM read it for
     following = view.mention_at(re.compile(r"(?:씩|의|짜리|정도)?\s*").match(text, qty.end()).end())
     behind = any(view.quantity_after(n) and view.quantity_after(n).start() == pos for n in range(len(view.mentions)))
@@ -2133,7 +2384,7 @@ def _personal_target(view: _TextView, markers: list[re.Match], qty: re.Match) ->
     start = max([view.clause_start(pos)] + [m.end() for m in markers + view.uneaten if m.end() <= pos]
                 + [m.end() for regex in (_ORDER_VERB_RE, _QTY_RE) for m in regex.finditer(text, 0, pos)])
     named = [n for n, mention in enumerate(view.mentions) if mention[0] >= start and mention[1] <= pos]
-    prefix = text[start:pos]
+    prefix = _PER_HEAD_RE.sub(" ", text[start:pos])
 
     if named or not _names_no_food(prefix):
         if named:
@@ -2172,6 +2423,10 @@ def _personal_target(view: _TextView, markers: list[re.Match], qty: re.Match) ->
     if _ONE_MORE_RE.search(text[named_end:end]):
         return None
     if each:
+        return owner
+    if (_OUT_OF_RE.search(text, named_end, pos) and _EATEN_OR_JOINED_RE.match(text, qty.end())
+            and (marker is not None or _share_divisor(view.source) == 1.0)  # else what the whole table ate
+            and not _OTHER_PERSON_RE.search(text, qty.end(), end)):
         return owner
     if marker is not None:
         return owner if fitting & names or _ORDER_CONTEXT_RE.search(text, 0, pos) else None
@@ -2247,10 +2502,16 @@ def _settle_personal_amounts(parsed: ParsedDietLog, user_text: str) -> ParsedDie
             own.add(owners[inside[-1]])
 
     portions: dict[int, list[tuple[float, str]]] = {}
+    per_person: dict[int, int] = {}  # item -> where its last "N개씩" ends
     for qty in _QTY_RE.finditer(text):
         target = _personal_target(view, markers, qty)
         if target is not None:
             unit = "g" if qty["unit"] == "그램" else qty["unit"]
+            if _EACH_AFTER_RE.match(text, qty.end()):
+                per_person[target] = qty.end()
+            elif target in per_person and not _MEAL_TIME_RE.search(text, per_person[target], qty.start()) and any(
+                    per_person[target] <= m.start() < qty.start() for m in markers):
+                portions.pop(target)  # "5조각씩 나눴는데 나는 3조각만": instead of the count per head, not on top
             portions.setdefault(target, []).append((float(qty["n"]), unit))
 
     dropped: set[int] = set()
@@ -2331,13 +2592,15 @@ def parse_diet_log(user_text: str) -> str:
             # 실제로 매칭되는 항목만 남긴다 ("점심 굶음", "ㅋㅋㅋ" 가 음식으로 기록되지 않도록).
             parsed, text = _deterministic_corrected_parse(user_text)
             enriched = _apply_portion_context(_enrich_with_trimmed_names(
-                _settle_personal_amounts(parsed, text)), text)
+                _reconcile_amounts_with_text(_settle_personal_amounts(parsed, text), text)), text)
             if not _food_engine_available():
                 return enriched.model_dump_json()  # nothing to verify against: keep old behaviour
             return ParsedDietLog(items=[i for i in enriched.items if _has_nutrition(i)]).model_dump_json()
         parsed = _normalize_llm_units(parsed)
         text = _corrected_text(user_text, [item.food_name for item in parsed.items])
         parsed = _drop_negated_items(parsed, text)
+        if text != user_text:
+            parsed = _drop_retracted_items(parsed, text)
         if not parsed.items:
             return parsed.model_dump_json()  # every food was refused / planned: not a missed food
         parsed = _drop_placeholder_amounts(parsed, user_text)
@@ -2361,7 +2624,7 @@ def parse_diet_log(user_text: str) -> str:
     parsed, text = _deterministic_corrected_parse(user_text)
     try:
         parsed = _apply_portion_context(
-            _enrich_macros(_settle_personal_amounts(parsed, text)), text)
+            _enrich_macros(_reconcile_amounts_with_text(_settle_personal_amounts(parsed, text), text)), text)
     except Exception as exc:  # enrichment must never break the fallback
         logger.warning("[diet fallback enrich failed] %s", sanitize_exception_for_log(exc))
     return parsed.model_dump_json()
