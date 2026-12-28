@@ -41,7 +41,22 @@ def _parser():
     my_share = r"(?<![가-힣])(?:내\s*|제\s+)(?:거|것|꺼|몫|쪽|차지)(?:은|는|이|가)\s+"
     me_or_mine = (r"(?<![가-힣])(?:(?:(?:나|저)(?:는|도|만)?|난|내가|제가)(?=[\s,.!?~]|$)"
                   r"|(?P<whose>(?:나|저)(?:한테|에게)|[내제]게(?=\s)|(?:내\s*|제\s+)(?:거|것|꺼|껀|몫|쪽|차지|앞|접시|그릇|자리)))")
+    left = r"(?:남[기긴겼김]|버[리림렸])[가-힣]*"
+    ordered = (r"(?:(?:시켰|시킴|주문(?:했|함)|포장(?:했|해\s?왔)|사\s?왔|샀)[가-힣]*"
+               rf"|(?:시킨|주문한|포장한|사\s?온|산)\s*(?:거|것){is_it})")
+    i_did = rf"(?:(?:나는|내가|난|저는|제가)\s*)?(?:{all_of_it}\s*)?"
     patterns = dict(
+        # what a count tells: "(10개) 시켜서", "(4개) 먹고", "(3개) 남겼어", and the same of a count said again behind a marker
+        told=rf"\s*(?:만|정도|쯤)?\s*(?:을|를|은|는)?\s*{i_did}(?:(?P<ordered>{dp._ORDER_VERB_RE.pattern})|(?P<left>{left})"
+             rf"|(?P<ate>{dp._ATE_RE.pattern}))",
+        listed=rf"\s*(?:{_WITH}|,)",
+        left_word=left,
+        unit_or_left=rf"{dp._UNIT_WORDS}|{left}",
+        eaten_was=r"(?:먹은|마신)\s*(?:건|거는|거|것은|게)\s*$",  # "아니 내가 먹은 건 (5개였어)"
+        aside=rf"{dp._SPOKEN_SEP}{dp._ASIDE}",
+        recount=rf"\s*(?:은|는|을|를|이|가)?\s*(?P<me>(?:나는|내가|난|저는|제가)\s*)?(?:(?:총|도합|모두|전부|다\s*해서)\s*)?"
+                rf"(?P<qty>{qty})\s*(?:만|정도|쯤)?\s*(?:을|를)?\s*(?:{all_of_it}\s*)?"
+                rf"(?:(?P<ordered>{ordered})|(?P<left>{left})|(?P<ate>{ate})|(?P<was>{is_it}))",
         # the number of people
         persons=r"(?<![가-힣\d])(?P<n>\d{1,2}|두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s*(?:사람|인)이서?(?![가-힣])",
         respectively=rf"(?P<people>{dp._PEOPLE_WORD})\s*각각(?=\s)",
@@ -156,8 +171,10 @@ def _parser():
 
 
 def _bodies(dp, names) -> dict[str, str]:
-    """`_food_bodies` without the "내" that the regex parse leaves in a name ("내 김밥")."""
-    return dp._food_bodies(re.sub(r"^(?:내|제)\s+", "", name) for name in names)
+    """`_food_bodies` without the "내" that the regex parse leaves in a name ("내 김밥"), and without the food called "개" or "버렸어"
+    that it makes of "3개 남겼어 아니 5개" or "3개 버렸어": every count would be one of that food."""
+    no_food = _parser()[1].unit_or_left
+    return dp._food_bodies(re.sub(r"^(?:내|제)\s+", "", name) for name in names if not no_food.fullmatch(name.strip()))
 
 
 def _any_food(dp, names) -> re.Pattern:
@@ -195,7 +212,7 @@ def restate_people(text: str, names=()) -> str:
         before, text = text, _correct_people_of_food(_correct_people(text), foods)
         if text == before:
             break
-    return _say_my_part(_count_behind_corrected_food(text, foods), names)
+    return _say_my_part(_correct_the_count_told(_count_behind_corrected_food(text, foods), foods, _bodies(dp, names)), names)
 
 
 def _together(people: int) -> str:
@@ -312,6 +329,92 @@ def _count_behind_corrected_food(text: str, foods: re.Pattern) -> str:
         if food and p.name_end.match(said, food.end()):
             return f"{said[:again.start('qty')]}{food.group()} {again['qty']}{said[food.end():]}"
     return text
+
+
+def _correct_the_count_told(text: str, foods: re.Pattern, bodies: dict) -> str:
+    """"만두 10개 시켜서 4개 먹고 3개 남겼어 아니 5개 먹었어" -> "만두 10개 시켜서 5개 먹고 3개 남겼어", "… 4개 먹었어 아니 12개 시켰어" -> "만두 12개
+    시켜서 4개 먹었어". The parser puts a corrected count in the place of the last one of that food; here its verb tells
+    whether the order, the eater's part or the leftover is meant. Where the last one is meant, the parser reads it."""
+    dp, _p = _parser()
+    said = now = dp._normalize_number_words(text)
+    for _ in range(4):  # "… 아니 5개 먹었어 아니 12개 시켰어"
+        before, now = now, _correct_one_count_told(now, foods, bodies)
+        if now == before:
+            break
+    return text if now == said else now
+
+
+def _correct_one_count_told(text: str, foods: re.Pattern, bodies: dict) -> str:
+    dp, p = _parser()
+    every_count = None
+    for marker in p.marker.finditer(text):
+        swaps, elsewhere, end = {}, False, marker.end()
+        while True:  # "아니 5개 먹고 2개 남겼어"
+            lead = p.aside.match(text, end)
+            food = foods.match(text, lead.end())
+            new = p.recount.match(text, (food or lead).end())
+            if new is None or new["was"] and not p.eaten_was.search(lead.group()):
+                break  # "아니 5개였어" does not tell which count it is
+            every_count = dp._counted_foods(text, bodies) if every_count is None else every_count
+            counts = [(qty, name) for qty, name in every_count if qty.end() <= marker.start()]
+            says_me = bool(new["me"] or p.me_or_mine.search(lead.group()))
+            old, is_last = _count_told_before(text, marker.start(), counts, food, new, says_me)
+            if old is None or old.start() in swaps or p.unclear.search(new.group()) or p.asked.match(text, new.end()):
+                swaps = {}
+                break
+            swaps[old.start()] = old, new["qty"]
+            elsewhere, end = elsewhere or not is_last or bool(new["left"]), new.end()  # the parser corrects no leftover
+            if not new.group().endswith("고"):
+                break
+        if swaps and elsewhere:
+            return dp._with_counts(text, list(swaps.values()), marker.start(), end)
+    return text
+
+
+def _count_told_before(text: str, until: int, counts: list, food: re.Match | None, new: re.Match,
+                       says_me: bool) -> tuple[re.Match | None, bool]:
+    """(the count before `until` that tells the same as `new`, whether it is the last one of its food). None when no count
+    does, when another meal lies between, or when it may as well be somebody else's."""
+    dp, p = _parser()
+    told = [_told_by(text, counts, n) for n in range(len(counts))]
+    if not counts or told[-1] is None or dp._OTHER_DENIAL_RE.search(text, counts[-1][0].end(), until):
+        return None, False
+    key, unit = dp._compact_name(food.group()) if food else counts[-1][1], dp._unit_of(new["qty"])
+    of_food = [n for n, (_qty, name) in enumerate(counts) if name and name == key]
+    tells = "ate" if new["was"] else new.lastgroup
+    alike = [n for n in of_food if told[n] == tells and dp._unit_of(counts[n][0].group()) == unit]
+    if tells == "ate":
+        alike = [n for n in alike if n != of_food[0] and _is_the_eaters(text, counts, n)]  # the first one is the order
+        if not says_me and not (told[-1] != "ate" or _is_the_eaters(text, counts, len(counts) - 1)):
+            return None, False  # "나는 4개 먹고 친구는 6개 먹었어 아니 5개 먹었어": who had 5
+    if new["ordered"] and not alike and of_food:  # "둘이서 만두 10개 먹었는데 나는 4개 먹었어 아니 12개 시켰어": the table's 10
+        first = counts[of_food[0]][0]
+        if (told[of_food[0]] == "ate" and dp._unit_of(first.group()) == unit and dp._share_divisor(text[:first.start()]) != 1.0
+                and not p.me_or_mine.search(text, 0, first.start())):
+            alike = of_food[:1]
+    if not alike or dp._MEAL_TIME_RE.search(text, counts[alike[-1]][0].end(), until):
+        return None, False
+    return counts[alike[-1]][0], alike[-1] == of_food[-1]
+
+
+def _told_by(text: str, counts: list, n: int) -> str | None:
+    """Whether the count was "ordered", "ate" or "left", by the verb behind it or behind the list it stands in."""
+    _dp, p = _parser()
+    for qty, _food in counts[n:]:
+        if told := p.told.match(text, qty.end()):
+            return told.lastgroup
+        if not p.listed.match(text, qty.end()):
+            return None
+    return None
+
+
+def _is_the_eaters(text: str, counts: list, n: int) -> bool:
+    """Nobody else is named with that count: neither a person nor a name that is no food."""
+    dp, p = _parser()
+    (qty, food), begin = counts[n], counts[n - 1][0].end() if n else 0
+    lead = dp._ATE_RE.sub(" ", dp._ORDER_VERB_RE.sub(" ", p.left_word.sub(" ", text[begin:qty.start()])))
+    lead = re.sub(r"\s*".join(map(re.escape, food or "")), " ", lead, flags=re.IGNORECASE)
+    return dp._names_no_food(lead) and not dp._ANOTHERS_AFTER_QTY_RE.match(text, qty.end())
 
 
 # ---------- the eater's part, told by somebody else's count or in looser words ----------
