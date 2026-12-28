@@ -1534,6 +1534,8 @@ def _replace_implausible_llm_macros(item: DietParseItem) -> DietParseItem:
             # (a 12 g freeze-dried soup block is not a bowl of soup)
             per100 = {"kcal": family["kcal_100"], "protein_g": family["protein_100"],
                       "carbs_g": family["carbs_100"], "fat_g": family["fat_100"]}
+            if grams and _is_dry_form_of(item, _density_macros(per100, grams), grams, item.unit, "g"):
+                return item  # a light shake is still nearer than its volume in powder
     elif (_is_drink_item(item) and not _ALCOHOL_RE.search(item.food_name or "")
           and (confidence != "default" or unit in {"잔", "컵", "캔"})):
         per100 = _DRINK_CLASS_DENSITY
@@ -1859,6 +1861,22 @@ def _in_other_basis(item: DietParseItem, unit: str | None, basis_unit: str | Non
             and preferred_basis_unit(unit) != basis_unit)
 
 
+# Protein + carbs per 100 g that only a nearly water-free food has: a powder, dry flakes.
+_DRY_SOLIDS_PER_100G = 75.0
+
+
+def _is_dry_form_of(item: DietParseItem, row: dict, grams: float | None, unit: str | None, basis_unit: str | None) -> bool:
+    """`row` (its macros for `grams`) is a dry food per 100 g and the user logged a volume: that is what was made of it
+    with water or milk, as `product_nutrition` has it for powders. Only a far lower estimate shows this (a syrup is
+    as rich in carbs, but poured as it is); without one the row is still better than nothing."""
+    if not grams or not _in_other_basis(item, unit, basis_unit) or not _has_estimate(item):
+        return False
+    protein, carbs, fat = (row.get(key) or 0.0 for key in _MACRO_FIELDS)
+    estimated = max(_macro_kcal(item.protein_g, item.carbs_g, item.fat_g), item.kcal or 0.0)
+    return ((protein + carbs) / grams * 100.0 >= _DRY_SOLIDS_PER_100G
+            and _macro_kcal(protein, carbs, fat) > _PORTION_DISAGREEMENT * estimated)
+
+
 def _state_reader(engine):
     """How the food engine itself reads the state in a name: the last step, corrections and notes included.
     None for an engine that cannot (no food CSV, another or an older engine)."""
@@ -1929,6 +1947,9 @@ def _estimate_fits_better(item: DietParseItem, db_hit: dict, unit: str | None, r
     if (any(db_hit.get(key) is None for key in _MACRO_FIELDS)
             and all(getattr(item, key) is not None for key in _MACRO_FIELDS)):
         return True
+    grams = db_hit.get("resolved_grams") or _portion_grams(item.food_name, item.amount, unit)
+    if _is_dry_form_of(item, db_hit, grams, unit, db_hit.get("basis_unit")):
+        return True  # whatever its name
     matched = db_hit.get("matched_name")
     if not matched:
         return False
@@ -1960,9 +1981,12 @@ def _enrich_macros_by_name(parsed: ParsedDietLog) -> ParsedDietLog:
         # Curated plain staples (닭가슴살, 쌀밥, 계란 …) beat vector search, which can land on a
         # composite row such as "샐러드 닭가슴살" (14g protein per 100g instead of 31g).
         table_key = _curated_table_key(item.food_name)
+        table_is_dry = False
         if table_key is not None:
             macros = _macros_from_table(table_key, item.amount, item.unit)
-            if macros["protein_g"] is not None:
+            table_is_dry = _is_dry_form_of(
+                item, macros, _portion_grams(table_key, item.amount, item.unit), item.unit, "g")
+            if macros["protein_g"] is not None and not table_is_dry:
                 # a row without its own kcal must not keep the estimate's: it belongs to other macros
                 update = {"kcal": None, **macros, "source": "db"}
                 if item.amount is None:
@@ -2009,8 +2033,8 @@ def _enrich_macros_by_name(parsed: ParsedDietLog) -> ParsedDietLog:
             enriched.append(item.model_copy(update=update))
             continue
         food_key = item.food_name.strip()
-        is_known = food_key in _FOOD_PER_100G
-        all_null = item.protein_g is None and item.carbs_g is None and item.fat_g is None
+        is_known = food_key in _FOOD_PER_100G and not table_is_dry
+        all_null = item.protein_g is None and item.carbs_g is None and item.fat_g is None and not table_is_dry
         if is_known:
             macros = _macros_from_table(food_key, item.amount, item.unit)
             if macros["protein_g"] is not None:
@@ -2299,6 +2323,12 @@ def _same_unit(a: str | None, b: str | None) -> bool:
     return (a or "").strip().lower() == (b or "").strip().lower()
 
 
+def _measures_portion(unit: str | None) -> bool:
+    """`unit` is a weight or volume of the food in any spelling (키로, 그람, 미리, 근). A milligram is not: next to a
+    food it is the size or the content of a piece ("500 mg 2알")."""
+    return portion_confidence(None, 1.0, unit) == "explicit" and (resolve_portion_grams(None, 1.0, unit) or 0.0) >= 1.0
+
+
 def _restate_amount(item: DietParseItem, amount: float, unit: str | None) -> DietParseItem:
     """The same portion in the user's own words. The LLM read that text too, so when it only turned a
     count into grams (or back) its macros already describe the portion. A per-food weight (계란 1개 =
@@ -2307,8 +2337,8 @@ def _restate_amount(item: DietParseItem, amount: float, unit: str | None) -> Die
             _portion_grams(item.food_name, amount, None) == _portion_grams(item.food_name, amount, "개")):
         unit = item.unit  # "핫도그 12" is twelve pieces, which is what the LLM says
     old, new = ((u or "개").strip().lower() for u in (item.unit, unit))
-    if (old in GRAM_LIKE_UNITS) != (new in GRAM_LIKE_UNITS):
-        count_unit = new if old in GRAM_LIKE_UNITS else old
+    if _measures_portion(old) != _measures_portion(new):
+        count_unit = new if _measures_portion(old) else old
         if count_unit not in food_unit_overrides(item.food_name):
             return _rescale_to(item, amount, unit, same_portion=True)
     return _rescale_to(item, amount, unit)
@@ -2347,9 +2377,9 @@ def _rescale_to(item: DietParseItem, amount: float, unit: str | None, *, of_orde
             update[key] = _r1(value * factor) if value is not None and factor else None
     rescaled = item.model_copy(update=update)
     weight = item._weighed
-    if weight is None and not placeholder and (item.unit or "").strip().lower() in GRAM_LIKE_UNITS:
+    if weight is None and not placeholder and _measures_portion(item.unit):
         weight = _portion_grams(item.food_name, item.amount, item.unit)
-    counted = (unit or "").strip().lower() not in GRAM_LIKE_UNITS
+    counted = not _measures_portion(unit)
     rescaled._weighed = weight * factor if weight and factor and counted else None
     return rescaled
 
