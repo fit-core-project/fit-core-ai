@@ -16,6 +16,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
+from engines.food.catalog import CATALOG
+
 from .food_units import GRAM_UNITS, food_unit_override_key, food_unit_overrides
 
 logger = logging.getLogger(__name__)
@@ -143,7 +145,7 @@ def _processed_index() -> dict[str, IndexedProduct]:
     return index
 
 
-GENERIC_FOOD_CSV = Path(__file__).resolve().parents[2] / "data" / "food_db" / "food_db_clean.csv"
+GENERIC_FOOD_CSV = CATALOG
 
 
 _PRODUCE_CATEGORIES = frozenset({"과일류", "채소류", "견과 및 종실류"})

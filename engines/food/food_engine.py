@@ -24,6 +24,7 @@ import threading
 from pathlib import Path
 from typing import Optional
 
+from engines.food.catalog import CATALOG
 from engines.log_redaction import sanitize_exception_for_log
 from engines.food.food_canonical_index import (
     FoodCanonicalIndex,
@@ -66,7 +67,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 EMBEDDING_MODEL_ID = os.getenv("FOOD_EMBEDDING_MODEL", "dragonkue/BGE-m3-ko")
 FOOD_DB_DIR = PROJECT_ROOT / "data" / "food_chroma_db"
 FOOD_COLLECTION_NAME = "food_db"
-FOOD_CSV_PATH = PROJECT_ROOT / "data" / "food_db" / "food_db_clean.csv"
+FOOD_CSV_PATH = CATALOG
 # Below this similarity a top hit must also share wording with the query.
 LEXICAL_GUARD_SIMILARITY = 0.9
 LITERAL_HIT_SIMILARITY = 0.45

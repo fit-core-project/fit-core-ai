@@ -46,3 +46,8 @@ docs/
 
 # Scripts (optional; comment out if startup scripts are needed)
 scripts/
+
+# Only the reviewed runtime nutrition tables and supplement documents ship.
+data/food_db/
+data/food_chroma_db/
+data/eval/

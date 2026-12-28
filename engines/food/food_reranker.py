@@ -6,9 +6,9 @@ import difflib
 import functools
 import re
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, Optional
 
+from engines.food.catalog import CATALOG
 from engines.food.food_query_normalization import FoodQueryAnalysis
 
 
@@ -249,7 +249,7 @@ _SIZE_MARKER_RE = re.compile(
     r"^(?:핫|아이스|HOT|ICED|hot|iced|R|L|M|S|XL|EX|J|\d+(?:\.\d+)?(?:g|ml|개|조각|인분|리터|L)?|\d+인)$"
 )
 _NAME_WORD_SPLIT_RE = re.compile(r"[\s/,&·+]+")
-_FOOD_DB_CSV_PATH = Path(__file__).resolve().parents[2] / "data" / "food_db" / "food_db_clean.csv"
+_FOOD_DB_CSV_PATH = CATALOG
 
 
 def _name_words(name: str) -> list[str]:

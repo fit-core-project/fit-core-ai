@@ -40,6 +40,7 @@ RUN pip install --no-cache-dir -r requirements-slim.txt
 COPY --chown=appuser:appgroup . .
 
 USER appuser
+RUN python -m engines.food.catalog
 
 EXPOSE 8000
 
