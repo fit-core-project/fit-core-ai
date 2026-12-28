@@ -261,7 +261,10 @@ _WORKOUT_SPLIT = re.compile(
     r"|(?:(?<=[하했않빼쉬말뛰니이었았였렀뤘갔먹치내나루]고)|(?<=[는인은든던]데)"
     r"|(?<=고요|데요|지만|으나|다가|려다|대신|했다|했어|했음|못함|안함)"
     r"|(?<=대신에|말고도|아니라|못해서|안해서|않아서|했어요|못 함|안 함)|(?<=못 해서|안 해서|했습니다)"
-    r"|(?<=운동 없이|연습 없이))\s+(?!싶|있)"
+    r"|(?<=운동 없이|연습 없이)|(?<=[^가-힣]할 수 없어서)|(?<=[^가-힣]할 수 없고))\s+(?!싶|있)"
+    # "스쿼트 하려던 걸 벤치 60kg" moves on to another lift; "하려던 걸 힘들어서 3세트만" does not.
+    r"|(?:(?<=려던 걸|려던 거)|(?<=려던 것을))\s+(?!완료|성공|달성|끝|마[쳤치]|(?:다|모두|전부|그대로|계획대로) )"
+    r"(?!(?:[^\d,.\n]*(?:[서게히]|결국|그냥|겨우) )?\d)(?=[^\d,.\n]+\d)"
     r"|(?:(?<=취소|생략|스킵|보류|포기)|(?<=패스)(?<!체스트패스)(?<!체스트 패스))\s+(?!없이|로프|안 |못 )"
     r"|\s+(?=다음\s?(?:엔|에는|번엔|번에는) (?:\d|\S*(?:증량|무게|올려)))", re.I)
 # A pause between sets is not a skipped workout.
@@ -273,16 +276,30 @@ _REST_BREAK = re.compile(
 # "5세트 아니 4세트", "5세트 하려다 3세트", "5세트 중 3세트": only the last value happened.
 _REVISED = re.compile(
     r"\d+(?:\.\d+)?\s*(kg|키로|킬로|회|번|세트|셋트)(?:이|가)?\s*,?\s*"
-    r"(?:중(?:에서?)?|아니(?:고|라|야)?|말고|하려(?:고|다가?|던)(?:\s*(?:걸|것|했는데|했지만|했으나))?),?\s*"
+    r"(?:중(?:에서?)?|아니(?:고|라|야|다|었(?:고|는데|지만))?|아닌"
+    r"|아니었어[,.]?(?=\s*(?:(?:사실은?|실제로는?)\s+)?\d\S*(?:였|이었|만|밖|로|\s*(?:했|$)))"
+    r"|말고|하려(?:고|다가?|던)(?:\s*(?:걸|것|했는데|했지만|했으나))?),?\s*(?:(?:사실은?|실제로는?)\s+)?"
     r"(?=\d+(?:\.\d+)?\s*\1)", re.I)
 _SWAPPED = re.compile(
     r"(세트|셋트|회|번|kg|키로)\s*,?\s*아니,?\s+(?!근데|진짜|너무|왜|그)(?=[^\d,.\n]+\d)", re.I)
+_COUNTED = r"\d ?(?:세트|셋트|회|번|kg|키로|킬로)"
+# A quantity or a single opening word names the lift; "푸시업 장난이 아니었어" is only a remark.
+_SUBJECT = rf"{_COUNTED}|(?:^|(?<=[,.])) ?(?:(?:오늘은?|어제는?) )?[^\s\d,.]+?"
+_CORRECTED = re.compile(
+    rf"((?:{_SUBJECT})[이가]?)\s*,?\s*(?:아닌|아니다|아니었(?:고|어|는데|지만)),?\s+"
+    r"(?!근데|진짜|너무|왜|그)(?=[^\d,.\n]+\d)", re.I | re.M)
+# "스쿼트 5세트를 벤치 60kg 3세트로 바꿨어" names two lifts; "무게 80kg으로" only adjusts one.
+_TRADED = re.compile(
+    rf"({_SUBJECT})[을를] (?!(?:\S*[로게히서에]|무게\S?|중량\S?|총|각|매|다시|살짝|조금|좀|더|오늘\S?|결국|그냥) )"
+    r"(?=[^\d,.\n]+\d(?:[^,.\n]|\.\d)*?로\s*(?:바꿨|바꿈|바꿔서|(?:대체|변경|교체)[했함]))", re.I | re.M)
+_CANNOT = re.compile(r"(?<![가-힣])할\s?수[가는도]?\s?없")
 _NOT_REFUSAL = re.compile(
     r"(?:쉬|멈추|포기하|무리하|과하|심하|피곤하|빼먹|거르|미루|건너뛰|스킵하|생략하|취소하)지도?\s*(?:않|못)\S*"
     r"|(?<!동)안\s*쉬\S*|쉼\s*없이|쉬었(?:으니|더니)\S*|장난\s*아니\S*|뿐만?\s*아니라|말고도|못\s*해도(?=\s*\d)"
     r"|(?:계획|예정|목표)(?:한|된|했던)?\s*대로|(?:포기|스킵|취소|생략)\s*없이"
     r"|(?:워밍업|웜업)\s*(?:세트\s*)?[은는]?\s*(?:제외|빼고|생략|스킵)\S*"
     r"|(?<![가-힣])(?:빈\s?)?(?:봉|바|바벨)\s*(?:무게\s*)?[은는을를]?\s*(?:제외|빼고)\S*|밖에\s*(?:안|못)\s*\S*"
+    r"|(?:밖에|(?:더 ?)?이상[은의]?|더는?)\s*할 수 없(?!을)\S*"
     # "어제 못한 스쿼트 5세트 완료" made up for an earlier refusal.
     r"|(?:어제|그제|지난\S*|저번\S*)\s*(?:(?:안|못)\s*(?:한|했던)|미(?:룬|뤘던)|건너뛴|빼먹은)(?=\s.*(?:완료|성공|했))")
 _REFUSED = re.compile(
@@ -291,10 +308,13 @@ _REFUSED = re.compile(
     r"|(?<![동편불미제보집])안\s*[했함한하해]|(?<!잘)못\s*[했함한하해]"
     r"|(?:하|가|뛰|되|채우|마치|끝내)지[는도를]?\s*(?:않|못)(?!게|도록)|세트\S?\s*남[음았]"
     r"|(?:운동|연습)\s*없이|예시|예를\s*들|했으면|했어야|잘못\s*(?:적|입력|썼|기록)"
+    rf"|(?:{_COUNTED}[이가]?|^\S+[이가])\s*(?:아니(?:었\S{{1,3}}|다|에요|예요)|아님)[\Wㄱ-ㅣ]*$"
+    r"|(?<![가-힣])(?<!게 )(?<!로 )(?<!잘 )할 수 없(?:었\S{0,3}|어서|어요?|다|음|고|습니다)[\Wㄱ-ㅣ]*$"
     r"|(?<![a-z])skip(?:p?ed)?(?![a-z]| ?rope)|\bcancell?ed\b|\b(?:did|could|do)(?:\s*not|n['’]?t)\b", re.I)
 _PLANNED = re.compile(
     r"내일|모레|다음\s*주(?:에|부터)|예정|계획|추천\s*(?:받|했|해|할|목록)|제안\s*(?:받|했|해)|목표(?:\s*:|[는였임]|이[었다]|$)|하려|하겠|기로\s*[했함하한]"
     r"|고\s*싶(?!어서|어 )|할\s*(?:거|것|건|걸|까|지|게|래|듯|생각)|해야|쉬는\s*날|휴식일"
+    r"|(?<=\s)\S{1,2}려던 (?:걸|거|것을)$|(?<=[은는])\s*생각만\s*(?:했|하고)"
     r"|다음\s?(?:엔|에는|번엔|번에는) \d|\b(?:tomorrow|planned|will|going\s+to|rest\s+day)\b", re.I)
 _FUTURE = re.compile(r"내일|모레|다음\s*주(?:에|부터)|tomorrow|(?:계획|목표|예정)\s*:", re.I)
 _TODAY = re.compile(r"오늘|어제|today|yesterday", re.I)
@@ -304,7 +324,7 @@ _DONE = re.compile(
 _TAKE_BACK = re.compile(
     r"(?:(?:(?:시간|사람|체력|컨디션|힘|몸|허리|무릎|어깨|손목)[이가] )?(?:안 |못 )?\S+(?:서|니까) )?"
     r"(?:(?:결국|아예|그냥|사실은?|끝내|다|오늘은?|전혀|아직도?|여전히|현재까지|지금까지|실제(?:로는?)?|다음(?:으로)?|운동(?:은|을)?|그건|그거|진짜|막상) ){0,6}"
-    r"(?:취소|생략|스킵|패스|보류|(?:안|못) ?[했함한하해]|하지 ?(?:않|못)|미룸|미뤘|건너[뛰뜀]|쉬었|쉬기로|포기|skipped)\S*",
+    r"(?:취소|생략|스킵|패스|보류|(?:안|못) ?[했함한하해]|할 수 없|하지 ?(?:않|못)|미룸|미뤘|건너[뛰뜀]|쉬었|쉬기로|포기|skipped)\S*",
     re.I,
 )
 _ALL_OF = re.compile(r"(?<![은는] )(?:모두|전부|둘 다)")
@@ -385,7 +405,8 @@ def _movement(clause: str) -> tuple[Optional[str], dict[str, float]]:
 def _clauses(text: str) -> list[_Clause]:
     """Split a log so that a refusal, plan or correction only covers the movement it describes."""
     text = _REST_BREAK.sub(", ", re.sub(r"[^\S\n]+", " ", text))
-    text = _SWAPPED.sub(r"\1 아니고 ", _REVISED.sub("", text))
+    text = _SWAPPED.sub(r"\1 아니고 ", _REVISED.sub("", _CANNOT.sub("할 수 없", text)))
+    text = _TRADED.sub(r"\1 대신 ", _CORRECTED.sub(r"\1 아니고 ", text))
     clauses: list[_Clause] = []
     for sentence in _SENTENCE_SPLIT.split(text):
         start, future = len(clauses), False
@@ -431,7 +452,7 @@ def _clauses(text: str) -> list[_Clause]:
                         continue
                     if last.performed and (len(values) < 2 or values.items() <= known.items()):
                         continue
-                    replaced = re.search(r"(?:대신에?|말고|포기하고)$", last.text)
+                    replaced = re.search(r"(?:대신에?|말고|포기하고|아니었\S{1,3}|아니다|아니[에예]요|아님)$", last.text)
                     if last.performed or done or "만" in part or replaced:
                         base = _clean_name(_strip_equipment(last.name)) if equipment else last.name
                         part, name = f"{base} {part}", f"{equipment} {base}".strip()

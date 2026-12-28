@@ -10,18 +10,27 @@ Lookup order for (food, unit):
 
 An empty unit with a bare count ("계란 2") is treated as pieces for countable
 foods, and as grams otherwise when the number is large (> _BARE_COUNT_MAX).
+A large number whose pieces would weigh more than _BARE_COUNT_MAX_TOTAL_G
+("우유 200") is grams for countable foods too.
+
+A weight / volume spelling missing from the sets below is read as a count of
+100 g pieces ("200미리" = 20 kg), so every spelling users write belongs there.
 """
 from __future__ import annotations
 
+import math
 import re
 
-GRAM_UNITS = {"g", "gram", "grams", "그램", "ml", "밀리리터", "cc", "mL"}
-_KG_UNITS = {"kg", "킬로", "킬로그램"}
+_ML_UNITS = {"ml", "밀리리터", "cc", "mL", "밀리", "미리", "미리리터", "씨씨", "㎖", "mℓ", "㏄",
+             "milliliter", "milliliters", "millilitre", "millilitres"}
+GRAM_UNITS = {"g", "gram", "grams", "그램", "그람"} | _ML_UNITS
+_MG_UNITS = {"mg", "밀리그램", "㎎"}
+_KG_UNITS = {"kg", "킬로", "킬로그램", "키로", "키로그램", "㎏", "kilogram", "kilograms"}
 # 고기 "한 근" = 600 g (돼지·소 공통 관례)
 _GEUN_UNITS = {"근"}
-_LITER_UNITS = {"l", "리터"}
+_LITER_UNITS = {"l", "리터", "ℓ", "liter", "liters", "litre", "litres"}
 # Length sizes ("샌드위치 15cm", "30센치"): 15 cm is one standard piece, 30 cm two.
-_LENGTH_UNITS = {"cm", "센치", "센티", "센티미터"}
+_LENGTH_UNITS = {"cm", "센치", "센티", "센티미터", "센치미터", "㎝"}
 _STANDARD_PIECE_CM = 15.0
 # A pot ("꽃게탕 1냄비", "나는 1/4"): a 탕/전골/찌개 pot is cooked for the table (about four
 # servings); any other dish in a pot (라면 한 냄비, 떡볶이 한 냄비) is one serving cooked in it.
@@ -51,6 +60,7 @@ UNIT_DEFAULT_GRAMS: dict[str, float] = {
     "알": 10.0,
     "접시": 300.0,
     "숟가락": 10.0, "숟갈": 10.0, "스푼": 10.0, "큰술": 12.0, "작은술": 4.0, "티스푼": 4.0,
+    "술": 10.0,  # "밥 한 술"; also what diet_parser leaves of "큰술" / "작은술" (size word cut off)
 }
 
 # Per-food overrides. Keys are compact (no whitespace) names.
@@ -284,6 +294,9 @@ _FOOD_UNIT_ALIASES: dict[str, str] = {
 }
 
 _BARE_COUNT_MAX = 20.0
+# "아몬드 30" is 30 pieces, but 200 pieces of 우유 / 닭가슴살 (20-40 kg) is no portion: that number was
+# a weight. Same cap as diet_parser._MAX_PLAUSIBLE_PORTION_G.
+_BARE_COUNT_MAX_TOTAL_G = 3000.0
 _QUANTITY_SUFFIX_RE = re.compile(r"\s*\d+(?:\.\d+)?\s*[가-힣A-Za-z]{0,3}\s*$")
 
 
@@ -342,17 +355,25 @@ def unit_to_grams(food_name: str | None, unit: str | None) -> float | None:
     return UNIT_DEFAULT_GRAMS.get(u)
 
 
-def resolve_portion_grams(food_name: str | None, amount, unit: str | None) -> float | None:
-    """Total grams (ml treated as g) for an amount+unit. None when amount is missing."""
-    if amount is None:
-        return None
+def _portion_amount(amount) -> float | None:
+    """`amount` as a number that can be eaten, or None (missing, not a number, NaN, infinite, negative)."""
     try:
-        amount = float(amount)
-    except (TypeError, ValueError):
+        value = float(amount)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return value if math.isfinite(value) and value >= 0 else None
+
+
+def resolve_portion_grams(food_name: str | None, amount, unit: str | None) -> float | None:
+    """Total grams (ml treated as g) for an amount+unit. None when amount is missing or impossible."""
+    amount = _portion_amount(amount)
+    if amount is None:
         return None
     u = (unit or "").strip().lower()
     if u in GRAM_UNITS:
         return amount
+    if u in _MG_UNITS:
+        return amount / 1000.0
     if u in _KG_UNITS:
         return amount * 1000.0
     if u in _GEUN_UNITS:
@@ -361,14 +382,16 @@ def resolve_portion_grams(food_name: str | None, amount, unit: str | None) -> fl
         return amount * 1000.0
     if u in _LENGTH_UNITS:
         piece = unit_to_grams(food_name, "개") or 200.0
-        return max(1.0, amount / _STANDARD_PIECE_CM) * piece
+        return max(1.0, amount / _STANDARD_PIECE_CM) * piece if amount else 0.0
     if u in _VESSEL_UNITS:
         servings = _SHARED_POT_SERVINGS if _SHARED_POT_DISH_RE.search(_food_key(food_name)) else 1.0
         return amount * servings * (serving_grams(food_name) or _VESSEL_DEFAULT_SERVING_G)
     if not u:
         # Bare count: "계란 2" -> 2 pieces, not 2 g.
         if is_countable_food(food_name):
-            return amount * unit_to_grams(food_name, "개")
+            pieces = food_unit_overrides(food_name)
+            total = amount * pieces.get("개", pieces.get("알"))  # 마늘 only has a weight for 알
+            return amount if amount > _BARE_COUNT_MAX and total > _BARE_COUNT_MAX_TOTAL_G else total
         serving = serving_grams(food_name)
         if serving is not None and amount <= _BARE_COUNT_MAX:
             return amount * serving  # "된장찌개 1" = one bowl
@@ -395,14 +418,14 @@ def resolve_portion_grams(food_name: str | None, amount, unit: str | None) -> fl
 def portion_confidence(food_name: str | None, amount, unit: str | None) -> str:
     """How the grams of `resolve_portion_grams` were obtained.
 
-    "explicit": the user gave a weight/volume (g, ml, kg, 근, L).
+    "explicit": the user gave a weight/volume (g, ml, mg, kg, 근, L).
     "exact":    a per-food table entry for this exact food (FOOD_UNIT_GRAMS or a serving entry
                 whose key is the whole name), e.g. 계란 1개, 짜장면 1그릇.
     "suffix":   a head-noun guess (양념치킨 -> 치킨 조각, 잡채밥 -> 밥 = one rice bowl).
     "default":  a generic unit default with nothing known about the food (개 = 100 g).
     """
     u = (unit or "").strip().lower()
-    if u in GRAM_UNITS or u in _KG_UNITS or u in _GEUN_UNITS or u in _LITER_UNITS:
+    if any(u in units for units in (GRAM_UNITS, _MG_UNITS, _KG_UNITS, _GEUN_UNITS, _LITER_UNITS)):
         return "explicit"
     key = _food_key(food_name)
     if not key:
@@ -433,7 +456,7 @@ def portion_confidence(food_name: str | None, amount, unit: str | None) -> str:
 def preferred_basis_unit(unit: str | None) -> str:
     """'ml' for liquid units, 'g' otherwise (used to pick among g/ml duplicate rows)."""
     u = (unit or "").strip().lower()
-    if u in {"ml", "밀리리터", "cc", "l", "리터", "캔", "병", "잔"}:
+    if u in _ML_UNITS or u in _LITER_UNITS or u in {"캔", "병", "잔"}:
         return "ml"
     return "g"
 
@@ -496,9 +519,8 @@ def category_portion_grams(meta: dict | None, food_name: str | None, amount, uni
         return None
     category = meta.get("major_category") or ""
     u = (unit or "").strip().lower()
-    try:
-        n = float(amount) if amount is not None else 1.0
-    except (TypeError, ValueError):
+    n = _portion_amount(amount) if amount is not None else 1.0
+    if n is None:
         return None
     protein = _row_num(meta, "protein_g")
     kcal = _row_num(meta, "kcal")

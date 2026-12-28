@@ -228,6 +228,10 @@ def category_nutrition(food_name: str, amount=None, unit=None) -> dict | None:
     rows = by_suffix.get(best) if best else None
     if not rows:
         return None
+    if any(_name_key(query) in _searchable_names(FOOD_CSV_PATH) for query in build_food_search_queries(food_name)):
+        # The CSV names this very food, so its rows were refused: they conflict, lack a macro or do not
+        # fit the logged unit. The median of other dishes cannot settle that; the estimate stands.
+        return None
     # one basis only: g rows, or ml rows for drinks (a soup's ml row and a dish's g row differ)
     basis = "ml" if _DRINK_SUFFIX_RE.search(compact) else "g"
     rows = [r for r in rows if (r.get("basis_unit") or "g") == basis]
@@ -254,6 +258,14 @@ def category_nutrition(food_name: str, amount=None, unit=None) -> dict | None:
             "basis": basis, "grams": grams}
 
 
+@functools.lru_cache(maxsize=1)
+def _searchable_names(csv_path: Path) -> frozenset[str]:
+    """Every whole name under which the CSV search looks a row up, whether or not it accepts the row."""
+    lookup = _CsvNameLookup(load_food_canonical_index(csv_path))
+    return frozenset().union(lookup.exact, lookup.plain, lookup.variant, lookup.produce,
+                             map(_name_key, lookup.index.reordered))
+
+
 def _median_density_row(meta_top: dict, query: str) -> dict | None:
     if (meta_top.get("data_type") or "") != "음식":
         return None
@@ -277,13 +289,18 @@ def _median_density_row(meta_top: dict, query: str) -> dict | None:
         return None  # black coffee / plain tea rows are legitimately ~0 kcal; flavoured variants are not them
     if median <= 0 or abs(top_kcal - median) / median <= _MEDIAN_MAX_DEVIATION:
         return None
-    best = min(rows, key=lambda r: abs(float(r["kcal"]) - median))
 
     def _num(v):
         try:
             return float(v) if v not in (None, "") else None
         except ValueError:
             return None
+    # a row with a blank macro must not replace the matched row's measured ones
+    complete = [r for r in rows if all(_num(r.get(key)) is not None for key in _MACRO_KEYS)
+                and abs(float(r["kcal"]) - median) / median <= _MEDIAN_MAX_DEVIATION]
+    if not complete:
+        return None
+    best = min(complete, key=lambda r: abs(float(r["kcal"]) - median))
     logger.info("[food_engine] outlier row replaced by median-density row (%s -> %s)", top_kcal, best["kcal"])
     return {**meta_top, "name": best.get("name"), "kcal": _num(best.get("kcal")),
             "protein_g": _num(best.get("protein_g")), "carb_g": _num(best.get("carb_g")),
@@ -311,6 +328,9 @@ _REP_HEAD_WORDS = {"햄버거": ("버거",), "닭튀김": ("치킨",), "스파�
 _MEAT_WORD_RE = re.compile(r"^(?:소|돼지|닭|오리|양)고기$")
 _MACRO_KEYS = ("protein_g", "carb_g", "fat_g")
 _NEAR_ZERO_KCAL = 10.0  # per 100: black coffee at 3 and at 8 kcal is the same drink
+# Part of the energy that may come from another macro in one recipe: 15 g of protein instead of 3 g in
+# a 150 kcal dish moves a third of it.
+_RECIPE_MAX_MACRO_SHIFT = 0.15
 
 
 def _name_key(value: str | None) -> str:
@@ -323,21 +343,33 @@ def _usable_nutrition(meta: dict) -> bool:
             and all(math.isfinite(value) and value >= 0 for value in present))
 
 
-def _missing_values(record: FoodCanonicalRecord) -> int:
-    return sum(record.metadata.get(key) is None for key in ("kcal", *_MACRO_KEYS))
+def _has_all_macros(record: FoodCanonicalRecord) -> bool:
+    return all(record.metadata.get(key) is not None for key in _MACRO_KEYS)
 
 
-def _energy_density(meta: dict) -> float:
-    kcal = meta.get("kcal")
-    if kcal is None:
-        protein, carbs, fat = (meta.get(key) or 0.0 for key in _MACRO_KEYS)
-        kcal = 4 * protein + 4 * carbs + 9 * fat
-    return kcal * 100.0 / (meta.get("basis_value") or 100.0)
+def _energy_profile(meta: dict) -> list[float | None]:
+    """kcal per 100 of the basis: the total, then the part from protein, carbs and fat. None: unknown.
+    A blank total is the sum of the parts, unless one is blank too or all are 0 (a spirit)."""
+    scale = 100.0 / (meta.get("basis_value") or 100.0)
+    parts = [None if meta.get(key) is None else meta[key] * factor * scale
+             for key, factor in zip(_MACRO_KEYS, (4, 4, 9))]
+    if meta.get("kcal") is not None:
+        return [meta["kcal"] * scale, *parts]
+    return [None if None in parts else sum(parts) or None, *parts]
+
+
+def _profile_gap(a: list[float | None], b: list[float | None]) -> float:
+    return max(abs(x - y) for x, y in zip(a, b) if x is not None and y is not None)
 
 
 def _rows_for_unit(records: list[FoodCanonicalRecord], unit) -> list[FoodCanonicalRecord]:
+    """The rows of the basis the unit asks for, or every row when there are none. Rows of the other
+    basis also stand in for incomplete ones, but only when both describe one recipe."""
     want = preferred_basis_unit(unit)
-    return [r for r in records if (r.metadata.get("basis_unit") or "g") == want] or records
+    rows = [r for r in records if (r.metadata.get("basis_unit") or "g") == want]
+    if rows and (any(map(_has_all_macros, rows)) or _conflicting_recipes(records)):
+        return rows
+    return records
 
 
 def _conflicting_recipes(rows: list[FoodCanonicalRecord]) -> bool:
@@ -358,17 +390,40 @@ def _conflicting_recipes(rows: list[FoodCanonicalRecord]) -> bool:
     return False
 
 
+def _same_recipe(profile: list[float | None], center: list[float | None]) -> bool:
+    """Similar energy, made of the same macros. The macros are compared at equal energy: a dish with
+    more water is still that dish, one with its protein swapped for carbs is not."""
+    energy = center[0] or 0.0
+    if _profile_gap(profile, center) > max(_NEAR_ZERO_KCAL, energy * _MEDIAN_MAX_DEVIATION):
+        return False
+    scale = energy / profile[0] if energy and profile[0] else 1.0
+    parts = [None if part is None else part * scale for part in profile[1:]]
+    return _profile_gap(parts, center[1:]) <= max(_NEAR_ZERO_KCAL, energy * _RECIPE_MAX_MACRO_SHIFT)
+
+
+def _agreeing_rows(records: list[FoodCanonicalRecord]) -> list[tuple[list[float | None], FoodCanonicalRecord]]:
+    """The rows (with their profiles) close to the median energy and the median energy from each macro.
+    Empty unless they are most of the rows (국수 생것 / 국수 삶은것, or a lean and a starchy recipe of
+    equal kcal): the name does not say which was eaten."""
+    profiles = [_energy_profile(r.metadata) for r in records]
+    columns = [sorted(v for v in column if v is not None) for column in zip(*profiles)]
+    center = [column[len(column) // 2] if column else None for column in columns]
+    agreeing = [(p, r) for p, r in zip(profiles, records) if _same_recipe(p, center)]
+    return agreeing if len(agreeing) * 2 > len(records) else []
+
+
 def _consensus_row(records: list[FoodCanonicalRecord]) -> FoodCanonicalRecord | None:
-    """One row for several that share a name but not a state / size / brand: the raw row, else the
-    one nearest the median density. None when most rows do not agree with that median (국수 생것 /
-    국수 삶은것): the bare name does not say which was eaten."""
-    density = [_energy_density(r.metadata) for r in records]
-    median = sorted(density)[len(density) // 2]
-    tolerance = max(_NEAR_ZERO_KCAL, median * _MEDIAN_MAX_DEVIATION)
-    agreeing = [(abs(d - median), r) for d, r in zip(density, records) if abs(d - median) <= tolerance]
-    if len(agreeing) * 2 <= len(records):
+    """One measured row for several that share a name: the raw row, else the one closest to the
+    others. None when they conflict. A row with a blank macro has a vote but is never the answer: the
+    caller would log the blank over its own estimate."""
+    agreeing = _agreeing_rows(records)
+    complete = [(p, r) for p, r in agreeing if _has_all_macros(r)]
+    if not complete:
         return None
-    return min(agreeing, key=lambda pair: (not pair[1].metadata["name"].endswith("생것"), pair[0]))[1]
+    return min(complete, key=lambda pair: (
+        not pair[1].metadata["name"].endswith("생것"),
+        pair[1].metadata.get("kcal") is None,
+        sum(_profile_gap(pair[0], other) for other, _ in agreeing)))[1]
 
 
 def _names_the_same_food(meta: dict, key: str) -> bool:
@@ -666,7 +721,7 @@ class FoodSearchEngine:
         if sibling is None:
             return None
         logger.info("[food_engine] dried row replaced by its cooked sibling")
-        return {**meta, **sibling.metadata}
+        return dict(sibling.metadata)  # never the dried row's value where the cooked row has a blank
 
     @classmethod
     def _dedupe_results(cls, result_groups):
@@ -708,7 +763,7 @@ class FoodSearchEngine:
                 rows = lookup.exact[key]
                 if _conflicting_recipes(rows):
                     return None
-                return min(_rows_for_unit(rows, unit), key=_missing_values)
+                return _consensus_row(_rows_for_unit(rows, unit))
         for table in (lookup.plain, lookup.variant, lookup.produce):
             for key in keys:
                 if key in table:
@@ -724,6 +779,17 @@ class FoodSearchEngine:
                 return None
             return _consensus_row(_rows_for_unit(rows, unit))
         return None
+
+    def _settle_duplicates(self, meta: dict) -> Optional[dict]:
+        """A vector hit, unless other CSV rows of its name and basis contradict it: then the row most of
+        them share, or None. The index order says nothing about which of them was eaten."""
+        lookup = self._csv_lookup()
+        rows = lookup.exact.get(_name_key(meta.get("name")), []) if lookup is not None else []
+        rows = [r for r in rows if r.metadata.get("basis_unit") == (meta.get("basis_unit") or "g")]
+        if len(rows) < 2 or any(r.metadata.get("food_id") == meta.get("food_id") for _, r in _agreeing_rows(rows)):
+            return meta
+        record = _consensus_row(rows)
+        return dict(record.metadata) if record is not None else None
 
     def search(self, food_name: str, amount=None, unit=None, small_portion: bool = False) -> Optional[dict]:
         if not self.available:
@@ -748,7 +814,8 @@ class FoodSearchEngine:
             if record is None:
                 return None
             return self._nutrition_result(
-                dict(record.metadata), 1.0, analysis.normalized_query, food_name, amount, unit, small_portion)
+                dict(record.metadata), 1.0, analysis.normalized_query, food_name, amount, unit, small_portion,
+                whole_name=True)
 
         canonical_candidates = self._lookup_canonical_candidates(analysis)
         vector_candidates = self._collect_candidates(result_groups, search_queries)
@@ -789,19 +856,29 @@ class FoodSearchEngine:
             # LLM estimate stand instead of logging another food's macros.
             logger.debug("[food_engine] 어휘 불일치: sim=%.3f", similarity)
             return None
+        meta_top = self._settle_duplicates(meta_top)
+        if meta_top is None:
+            return None
         return self._nutrition_result(
             meta_top, similarity, analysis.normalized_query, food_name, amount, unit, small_portion)
 
     def _nutrition_result(self, meta_top: dict, similarity: float, normalized_query: str, food_name: str,
-                          amount, unit, small_portion: bool) -> Optional[dict]:
+                          amount, unit, small_portion: bool, whole_name: bool = False) -> Optional[dict]:
         """The matched row scaled to the eaten portion (shared by the vector and the CSV-only path)."""
-        meta = _median_density_row(meta_top, normalized_query) or meta_top
+        key = _name_key(normalized_query)
+        meta = meta_top
+        # A row named by the whole query is that recipe and keeps its own macros: rows that only contain
+        # the name (떡볶이 매운치즈떡볶이 for 치즈떡볶이) are other dishes. The bare rep_name says no
+        # recipe, so its row may still be an outlier among the variants.
+        if key == _name_key(meta.get("rep_name")) or not (whole_name or key == _name_key(meta.get("name"))):
+            meta = _median_density_row(meta_top, normalized_query) or meta_top
         meta = self._cooked_sibling(meta, food_name) or meta
         protein = meta.get("protein_g")
         carbs = meta.get("carb_g")   # CSV 컬럼명은 carb_g (출력은 carbs_g)
         fat = meta.get("fat_g")
-        # 핵심 매크로가 전부 비어있으면 무의미한 매칭 → 폴백
-        if protein is None and carbs is None and fat is None:
+        # 핵심 매크로가 전부 비어있으면 무의미한 매칭 → 폴백 (CSV 이름 매칭은 하나라도 비면 호출자의 추정치 유지)
+        blanks = (protein, carbs, fat).count(None)
+        if blanks == 3 or (whole_name and blanks):
             return None
 
         basis_value = meta.get("basis_value") or 100.0
