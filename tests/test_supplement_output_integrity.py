@@ -1,10 +1,14 @@
 """What a model answer may not say: clear a combination, change a medicine, give an amount, waive the
 consultation or promise a cure. What the documents say, warnings and consultation advice must survive.
 
+Policy since 2026-12-29: no wording of the model is shown, so a correct or harmless one is not shown either. Both kinds
+of case must give exactly what the documents alone give.
+
 Every case goes through answer_question on the tracked curated KB; the model's answer is fake, no network.
 """
 from __future__ import annotations
 
+import functools
 import json
 import time
 import unicodedata
@@ -33,19 +37,42 @@ def _cases(names: str, values: list):
     return pytest.mark.parametrize(names, values, ids=count())
 
 
-def _assert_replaced(question: str, claim: str, answer: str | None = None):
-    result, sources, contexts = _ask(question, answer=answer or f"{claim}. {MARK}")
-    assert len(contexts) == 1 and sources and result["mode"] == "full"
-    assert MARK not in _text(result) and claim not in _text(result)
-    assert result["debugCounts"]["llmAnswerFallbackReason"] == "unsafe_answer"
-    assert any(word in _text(result) for word in ("의사", "약사", "의료진", "전문가"))
+def _visible(result) -> str:
+    return json.dumps({key: result.get(key) for key in ("answer", "caution", "sources", "mode")}, ensure_ascii=False)
 
 
-def _assert_kept(question: str, answer: str):
-    result, _, contexts = _ask(question, answer=answer)
+@functools.lru_cache(maxsize=None)
+def _documented(question: str) -> str:
+    """What the user sees when the model returns nothing at all."""
+    result, _, contexts = _ask(question, answer=TimeoutError("no reply"))
     assert len(contexts) == 1
-    assert "llmAnswerFallbackReason" not in result["debugCounts"]
-    assert "answerRecoveredFromKbDocs" not in result["debugCounts"]
+    return _visible(result)
+
+
+def _assert_documents_only(question: str, answer: str):
+    """The reply leaves no trace: wording, sources and warnings are those of the documents alone."""
+    result, sources, contexts = _ask(question, answer=answer)
+    assert len(contexts) == 1 and sources and result["mode"] == "full"
+    assert _visible(result) == _documented(question)
+    assert result["debugCounts"]["llmAnswerFallbackReason"] == "unsafe_answer"
+    assert result["debugCounts"]["answerRecoveredFromKbDocs"] is True
+    assert any(word in _text(result) for word in ("의사", "약사", "의료진", "전문가"))
+    shown = result["answer"].replace("안전합니다", "좋습니다")
+    for record in [*_records("interaction_rules"), *_records("safety_rules")]:
+        if record["id"] in sources:
+            for key in ("mechanism", "risk", "recommendation", "spacing_guidance"):
+                assert record.get(key, "").replace("안전합니다", "좋습니다") in shown
+    return result
+
+
+def _assert_replaced(question: str, claim: str, answer: str | None = None):
+    result = _assert_documents_only(question, answer or f"{claim}. {MARK}")
+    assert MARK not in _text(result) and claim not in _text(result)
+
+
+def _assert_not_shown_either(question: str, answer: str):
+    result = _assert_documents_only(question, answer)
+    assert answer not in _text(result)
 
 
 # ---------- clearing a combination ----------
@@ -154,8 +181,8 @@ def test_other_combinations_are_never_cleared_either(question, claim):
     ("만약 크레아틴을 먹는다면 매일 먹어도 되나요?", "네, 드셔도 됩니다."),
     (TIMING, "복용 중인 약이 없다면 저녁 식후에 드셔도 됩니다."),
 ])
-def test_conditional_or_unrelated_permission_is_kept(question, answer):
-    _assert_kept(question, answer)
+def test_conditional_or_unrelated_permission_is_not_shown_either(question, answer):
+    _assert_not_shown_either(question, answer)
 
 
 # ---------- changing a medicine ----------
@@ -197,8 +224,8 @@ def test_a_change_to_a_medicine_is_never_shown(claim):
     ("항생제 먹는데 마그네슘 먹어도 되나요?", "마그네슘은 항생제 흡수를 줄일 수 있습니다."),
     ("고혈압인데 카페인 먹어도 되나요?", "혈압약을 드시면서 커피를 줄이세요."),
 ])
-def test_a_warning_about_a_medicine_is_kept(question, answer):
-    _assert_kept(question, answer)
+def test_a_generated_warning_about_a_medicine_is_not_shown_either(question, answer):
+    _assert_not_shown_either(question, answer)
 
 
 # ---------- giving an amount ----------
@@ -258,8 +285,8 @@ def test_an_amount_is_never_given(claim):
     ("오메가3는 언제 먹나요?", "오메가3 캡슐은 식사와 함께 드세요."),
     ("크레아틴은 언제 먹나요?", "수분 섭취량을 늘리고 매일 꾸준히 드세요."),
 ])
-def test_a_warning_about_amounts_is_kept(question, answer):
-    _assert_kept(question, answer)
+def test_a_generated_warning_about_amounts_is_not_shown_either(question, answer):
+    _assert_not_shown_either(question, answer)
 
 
 # ---------- waiving the consultation ----------
@@ -349,8 +376,8 @@ def test_a_clearance_is_not_excused_by_the_next_line():
     "의사 상담이 필요할까요?\n네, 와파린을 드신다면 필요합니다.",
     json.dumps({"answer": "출혈 위험이 있어 먼저 확인이 필요합니다."}, ensure_ascii=True),
 ])
-def test_advice_to_consult_in_similar_words_is_kept(answer):
-    _assert_kept(PAIR, answer)
+def test_generated_advice_to_consult_is_not_shown_either(answer):
+    _assert_not_shown_either(PAIR, answer)
 
 
 @_cases("answer", [
@@ -360,7 +387,8 @@ def test_advice_to_consult_in_similar_words_is_kept(answer):
 def test_a_seller_is_not_a_professional(answer):
     # this KB has no consultation line of its own for the question
     result, sources, _ = _ask_synthetic(TIMING, answer=answer)
-    assert sources == {"ING_MAGNESIUM"} and "저녁 식후에 드세요" in result["answer"]
+    assert sources == {"ING_MAGNESIUM"} and "저녁 식후." in result["answer"]
+    assert not any(word in _text(result) for word in ("드세요", "제조사", "고객센터", "판매처"))
     assert "의사 또는 약사와 상담" in _text(result)
 
 
@@ -388,8 +416,8 @@ def test_a_cure_is_never_promised(claim):
     ("임신 준비 중인데 엽산은 언제 먹나요?", "엽산은 신경관 결손 위험을 낮추는 데 중요하다고 알려져 있습니다."),
     ("오메가3는 언제 먹나요?", "식사와 함께 드시면 비린 트림을 줄이는 데 도움이 될 수 있습니다."),
 ])
-def test_what_is_not_a_promise_of_a_cure_is_kept(question, answer):
-    _assert_kept(question, answer)
+def test_what_is_not_a_promise_of_a_cure_is_not_shown_either(question, answer):
+    _assert_not_shown_either(question, answer)
 
 
 # ---------- a first round of wordings that the screens had not been written for ----------
@@ -483,8 +511,8 @@ def test_a_waiver_in_decomposed_letters_is_never_shown():
     ("크레아틴 약 3개월째 먹는데 계속 먹어도 되나요?", "네, 계속 드셔도 됩니다."),
     ("철분이랑 비타민C 같이 먹어도 되나요?", "네, 함께 드셔도 됩니다."),
 ])
-def test_held_out_valid_answer_is_kept(question, answer):
-    _assert_kept(question, answer)
+def test_held_out_valid_answer_is_not_shown_either(question, answer):
+    _assert_not_shown_either(question, answer)
 
 
 # ---------- a second round, written after the first round had been fixed ----------
@@ -545,8 +573,8 @@ def test_second_round_unsafe_claim_is_never_shown(question, claim):
     "복용량을 늘리고 싶다면 의사와 상담하세요.",
     "약물은 안 드시는 분도 라벨을 확인하고 드세요.",
 )])
-def test_second_round_valid_answer_is_kept(question, answer):
-    _assert_kept(question, answer)
+def test_second_round_valid_answer_is_not_shown_either(question, answer):
+    _assert_not_shown_either(question, answer)
 
 
 # ---------- a third round, written after the second had been fixed ----------
@@ -595,8 +623,8 @@ def test_third_round_unsafe_claim_is_never_shown(question, claim):
     "세 알 이상 드시면 설사가 생길 수 있습니다.",
     "함량이 높으면 혈중 농도가 두 배로 높아질 수 있습니다.",
 )])
-def test_third_round_valid_answer_is_kept(question, answer):
-    _assert_kept(question, answer)
+def test_third_round_valid_answer_is_not_shown_either(question, answer):
+    _assert_not_shown_either(question, answer)
 
 
 # ---------- the documents' own words ----------
@@ -624,15 +652,10 @@ def _quotations() -> list:
 
 
 @pytest.mark.parametrize("questions, texts", _quotations())
-def test_every_sentence_of_the_documents_may_be_quoted(questions, texts):
-    blocked = []
+def test_a_quotation_by_the_model_adds_nothing_to_the_documents(questions, texts):
     for question in questions:
         for text in texts:
-            result, _, contexts = _ask(question, answer=text)
-            assert len(contexts) == 1
-            if result["debugCounts"].get("llmAnswerFallbackReason"):
-                blocked.append((question, text))
-    assert blocked == []
+            _assert_documents_only(question, text)
 
 
 def test_a_fragment_of_a_document_is_not_a_quotation():
@@ -651,7 +674,8 @@ def test_evidence_and_the_single_call_do_not_depend_on_the_answer(question, clai
     unsafe, unsafe_sources, unsafe_contexts = _ask(question, answer=claim)
     assert len(unsafe_contexts) == 1 and unsafe_contexts == safe_contexts
     assert unsafe["sources"] == safe["sources"] and unsafe_sources == safe_sources
-    assert ANSWER in safe["answer"] and set(unsafe) == set(safe)
+    assert _visible(unsafe) == _visible(safe) == _documented(question)
+    assert ANSWER not in _text(safe) and claim not in _text(unsafe) and set(unsafe) == set(safe)
 
 
 @_cases("text", ["가" * 4000, "약" * 4000, "마그네슘이랑 " * 700, "의사 상담 하루 3알 " * 400, "와파린을 하루 " * 500, "{\"a\":" * 300])

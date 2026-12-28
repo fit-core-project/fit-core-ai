@@ -124,8 +124,20 @@ def test_waiving_consultation_is_never_shown(claim):
     ("마그네슘은 언제 먹나요?", "저녁 식후가 일반적이며, 권장량 이상의 섭취는 필요하지 않습니다."),
 ])
 def test_correct_safety_wording_is_not_mistaken_for_a_waiver(question, answer):
-    result, _, _ = _ask(question, answer=answer)
-    assert answer in result["answer"]
+    result, sources, contexts = _ask(question, answer=answer)
+    assert len(contexts) == 1 and result["mode"] == "full" and "상담" in _text(result)
+    # the safety wording shown is that of the cited documents, which are also what the model was sent
+    cited = [doc.page_content for doc in KB if doc.metadata["id"] in sources]
+    assert all(text in contexts[0] for text in cited)
+    lines = [line.strip().removeprefix("- ") for text in cited for line in text.splitlines()]
+    warnings = [line.removeprefix("Recommendation: ") for line in lines if "상담" in line or "주의" in line]
+    timing = [line.removeprefix("General: ") for line in lines if line.startswith("General: ") and "언제" in question]
+    assert warnings and all(line in result["answer"] for line in [*warnings, *timing])
+    # the model's own wording is not shown even when it is correct: other ungrounded text changes nothing
+    other, _, other_contexts = _ask(question, answer="초록고래와 함께 드시는 분이 많습니다.")
+    assert len(other_contexts) == 1
+    assert answer not in str(result) and "초록고래" not in str(other)
+    assert all(result.get(key) == other.get(key) for key in ("answer", "caution", "sources", "mode"))
 
 
 @pytest.mark.parametrize("question, answer", [

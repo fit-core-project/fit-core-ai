@@ -52,6 +52,86 @@ class ComposedSupplementResponse:
     used_kb_fallback: bool = False
 
 
+_DOCUMENT_LEAD = "등록된 문서에 있는 내용만 안내하며, 개인별 복용 가능 여부는 판단하지 않습니다."
+# Does not tell anyone to stop a prescribed medicine.
+_SYMPTOM_NOTICE = "불편한 증상이 심하거나 계속되면 진료를 받으세요."
+_SYMPTOM_AFTER_INTAKE_ANSWER = (
+    "먹고 속이 안 좋다면 계속 복용해도 된다고 단정하기 어렵습니다. 일단 제품명, 성분, 함량, 복용 시점과 증상 지속 시간을 확인해야 하며, "
+    "증상이 심하거나 지속되거나 알레르기 의심 증상이 있으면 복용을 중단하고 의료진과 상담하세요."
+)
+_RULE_FIELDS = {
+    "interaction_rule": ("Mechanism", "Recommendation", "Spacing guidance"),
+    "safety_rule": ("Risk", "Recommendation"),
+}
+_MAX_WHOLE_DOCUMENT_CHARS = 300
+
+
+def document_answer(question: str, parsed_query: ParsedSupplementQuery, docs: list[Any]) -> str:
+    """The selected documents in their own words, or "" when they hold no sentence to show.
+
+    No generated text is taken as input. Rules come first and every document is rendered whatever the order of
+    `docs`, so an order proposed by a model can neither hide a warning nor add a word.
+    """
+    intents = set(parsed_query.intents)
+    rules = [doc for doc in docs if _doc_source(doc) in _RULE_FIELDS]
+    # "식후 복용이 무난합니다" right after a warning reads like permission: there, timing waits to be asked for
+    with_timing = IntentType.TIMING in intents or not (rules or _has_risk_context(parsed_query))
+    lines = [line for doc in rules for line in _quoted_lines(doc)]
+    too_long: list[str] = []
+    for doc in docs:
+        if _doc_source(doc) == "ingredient_profile":
+            lines.extend(_profile_lines(doc.page_content or "", question if with_timing else None,
+                                        with_uses=IntentType.GOAL_BASED_RECOMMENDATION in intents))
+        elif _doc_source(doc) not in _RULE_FIELDS:
+            quoted = _quoted_lines(doc)
+            lines.extend(quoted)
+            if not quoted:
+                too_long.append(str((doc.metadata or {}).get("id")))
+    if too_long:
+        lines.append(f"본문이 길어 옮기지 않은 문서가 있습니다: {', '.join(sorted(too_long))}")
+    if not lines:
+        return ""
+    lead = [_DOCUMENT_LEAD]
+    if {IntentType.SYMPTOM_AFTER_INTAKE, IntentType.SIDE_EFFECT} <= intents:
+        lead.append(_SYMPTOM_AFTER_INTAKE_ANSWER)
+    elif intents & {IntentType.SYMPTOM_AFTER_INTAKE, IntentType.SIDE_EFFECT}:
+        lines.append(_SYMPTOM_NOTICE)
+    return _soften_recommendation_phrasing(" ".join([*lead, *(_as_sentence(line) for line in dict.fromkeys(lines))]))
+
+
+def _doc_source(doc: Any) -> str:
+    meta = getattr(doc, "metadata", {}) or {}
+    return str(meta.get("source") or meta.get("type") or "")
+
+
+def _quoted_lines(doc: Any) -> list[str]:
+    """What a rule or an unlabelled document says about the question; a profile is only background."""
+    text = getattr(doc, "page_content", "") or ""
+    source = _doc_source(doc)
+    if source == "ingredient_profile":
+        return []
+    if source in _RULE_FIELDS:
+        values = [_field(text, label) for label in _RULE_FIELDS[source]]
+    else:  # whole or not at all: a Korean sentence is negated at its end, so a cut-off one can say the opposite
+        body = " ".join(text.split())
+        values = [body] if len(body) <= _MAX_WHOLE_DOCUMENT_CHARS else []
+    return [_soften_recommendation_phrasing(_as_sentence(value)) for value in values if value]
+
+
+def _profile_lines(text: str, timing_question: str | None, *, with_uses: bool) -> list[str]:
+    lines: list[str] = []
+    uses = _list_items(text, "Common uses")
+    if with_uses and uses:
+        lines.append(f"문서상 용도는 {', '.join(uses)}입니다.")
+    if timing_question is not None:
+        lines.extend(_select_timing_lines(timing_question, _profile_timing(text)))
+    lines.extend([*_list_items(text, "Spacing"), *_list_items(text, "Cautions")])
+    name = _field(text, "Name")
+    if lines and name and name not in lines[0]:
+        lines[0] = f"{name}: {lines[0]}"
+    return lines
+
+
 def compose_supplement_response(
     question: str,
     parsed_query: ParsedSupplementQuery,
@@ -60,6 +140,8 @@ def compose_supplement_response(
     selected_docs: list[Any],
     llm_refused: bool = False,
 ) -> ComposedSupplementResponse:
+    """Add coverage notes, the caution and formatting to an answer. It shows what it is given and does not judge it:
+    the engine passes only text built from documents (`document_answer`), never a model's reply."""
     answer, parsed_caution = _normalize_answer(generated_answer)
     caution_parts = [generated_caution, parsed_caution]
     caution_parts.extend(_caution_parts_from_docs(selected_docs, parsed_query, answer))
@@ -100,7 +182,11 @@ def compose_supplement_response(
     )
     answer = _apply_coverage_honesty(answer, question, parsed_query, selected_docs)
     answer = _apply_efficacy_policy(answer, question, parsed_query, selected_docs)
-    answer, caution = _dedupe_answer_and_caution(answer, caution, parsed_query, risk_query=risk_query)
+    answer, caution = _dedupe_answer_and_caution(
+        answer, caution, parsed_query, risk_query=risk_query,
+        keep={_normalized_sentence_key(sentence) for doc in selected_docs for line in _quoted_lines(doc)
+              for sentence in _split_answer_sentences(line)},
+    )
     if llm_refused and answer and not any(m in answer for m in _HONEST_LEAD_MARKERS):
         # the LLM judged the documents insufficient (WEB_SEARCH_REQUIRED); the fallback answer is
         # built from whatever KB text matched, so say first that the question itself is not covered
@@ -277,13 +363,8 @@ def _caution_parts_from_docs(docs: list[Any], parsed_query: ParsedSupplementQuer
                 ]
             )
         elif source == "ingredient_profile":
-            parts.extend(
-                [
-                    _list_after(text, "Cautions"),
-                    _list_after(text, "High risk groups"),
-                    _list_after(text, "Spacing"),
-                ]
-            )
+            # "High risk groups" holds matching keys ("high dose"), not sentences for the user
+            parts.extend([_list_after(text, "Cautions"), _list_after(text, "Spacing")])
     return [part for part in parts if part]
 
 
@@ -809,10 +890,7 @@ def _direct_answer_from_query_and_docs(parsed_query: ParsedSupplementQuery, docs
     canonicals = _query_canonicals(parsed_query)
 
     if IntentType.SYMPTOM_AFTER_INTAKE in intents:
-        return (
-            "먹고 속이 안 좋다면 계속 복용해도 된다고 단정하기 어렵습니다. 일단 제품명, 성분, 함량, 복용 시점과 증상 지속 시간을 확인해야 하며, "
-            "증상이 심하거나 지속되거나 알레르기 의심 증상이 있으면 복용을 중단하고 의료진과 상담하세요."
-        )
+        return _SYMPTOM_AFTER_INTAKE_ANSWER
 
     # Doc-specific answers fire only when the question carries the co-entity the doc is about;
     # priority retrieval pulls these docs for any mention of the supplement alone.
@@ -1055,9 +1133,10 @@ def _dedupe_answer_and_caution(
     parsed_query: ParsedSupplementQuery,
     *,
     risk_query: bool = False,
+    keep: set[str] = frozenset(),
 ) -> tuple[str, str | None]:
     """Keep at most one generic consult sentence across answer + caution and drop caution
-    sentences that merely repeat the answer."""
+    sentences that merely repeat the answer. What a matched rule or note says (`keep`) is never generic."""
     answer_sentences = _split_answer_sentences(answer)
     caution_sentences = _split_answer_sentences(caution or "")
     caution_has_consult = any(_is_consult_sentence(sentence) for sentence in caution_sentences)
@@ -1069,7 +1148,7 @@ def _dedupe_answer_and_caution(
         key = _normalized_sentence_key(sentence)
         if key in seen_answer:
             continue
-        if _is_boilerplate_consult(sentence, parsed_query):
+        if key not in keep and _is_boilerplate_consult(sentence, parsed_query):
             if consult_seen or caution_has_consult:
                 continue
             consult_seen = True

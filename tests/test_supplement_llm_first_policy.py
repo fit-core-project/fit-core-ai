@@ -58,7 +58,7 @@ def _engine_with_llm(answer: str | Exception, docs: list[Doc]) -> SupplementRAGE
     return engine
 
 
-def test_goal_based_recommendation_keeps_valid_llm_answer(monkeypatch):
+def test_goal_based_recommendation_shows_the_documents_not_the_llm_answer(monkeypatch):
     monkeypatch.setenv("APP_ENV", "local")
     docs = [
         Doc("ING_OMEGA3", "ingredient_profile", "Name: omega3\nCautions:\n- anticoagulant surgery caution", canonical="omega3"),
@@ -73,11 +73,16 @@ def test_goal_based_recommendation_keeps_valid_llm_answer(monkeypatch):
     result = engine._answer_full("근육량 증가 목표인데 영양제 및 보충제 추천해줘")
 
     assert result["mode"] == "full"
-    assert result["answer"].startswith("근육량 증가가 목표라면")
+    shown = result["answer"] + " " + (result.get("caution") or "")
+    assert not any(words in shown for words in ("근육량 증가가 목표라면", "우선순위", "EAA", "글루타민"))
+    assert "protein: 문서상 용도는 근육량 증가입니다." in result["answer"]
+    assert "creatine: 문서상 용도는 운동 수행입니다." in result["answer"]
+    assert {source["id"] for source in result["sources"]} == {"ING_PROTEIN", "ING_CREATINE"}
+    assert "의사 또는 약사와 상담하세요" in shown
     assert "확인된 성분은" not in result["answer"]
     assert "오메가3" not in (result.get("caution") or "")
     assert result["debugCounts"]["llmAnswerEnabled"] is True
-    assert result["debugCounts"].get("answerRecoveredFromKbDocs") is not True
+    assert result["debugCounts"]["answerRecoveredFromKbDocs"] is True
 
 
 def test_multi_supplement_valid_llm_answer_is_not_replaced():

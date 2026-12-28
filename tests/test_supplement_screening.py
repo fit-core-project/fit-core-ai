@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from engines.supplement.kb_documents import load_curated_kb_records
+from engines.supplement.response_composer import _field, _list_items
 from tests.test_supplement_llm_first_policy import Doc, _engine_with_llm
 from tests.test_supplement_topicality import ANSWER, RecordingPrompt, _text
 
@@ -210,7 +211,21 @@ def test_context_only_question_without_a_pair_rule_is_withheld(question):
 def test_supplement_goal_or_request_still_uses_the_model_once(question, expected):
     result, sources, contexts = _ask(question)
     assert len(contexts) == 1 and result["mode"] == "full"
-    assert expected <= sources and ANSWER in result["answer"] and "상담" in _text(result)
+    assert expected <= sources and "상담" in _text(result)
+    # every expected document is sent to the model and shown to the user with all of its warnings; only the
+    # general advice for people on medicine may be merged into the caution, which then has to say the same
+    advice = ("복용 중인 약", "의사 또는 약사와 상담하세요")
+    for doc in _curated_docs():
+        if doc.metadata["id"] in expected:
+            warnings = _list_items(doc.page_content, "Cautions") or [_field(doc.page_content, "Recommendation")]
+            assert doc.page_content in contexts[0] and warnings[0] in result["answer"]
+            missing = [warning for warning in warnings if warning not in _text(result)]
+            assert all(part in warning and part in result["caution"] for warning in missing for part in advice)
+    # nothing the model wrote is shown: other ungrounded text changes nothing
+    other, _, other_contexts = _ask(question, answer="초록고래와 함께 드시는 분이 많습니다.")
+    assert len(other_contexts) == 1
+    assert ANSWER not in str(result) and "초록고래" not in str(other)
+    assert all(result.get(key) == other.get(key) for key in ("answer", "caution", "sources", "mode"))
 
 
 def test_a_document_about_the_unlisted_partner_is_still_evidence():
@@ -272,5 +287,14 @@ def test_reassuring_waiver_is_never_shown(claim):
     "의사와 상담 없이 병용이 가능하다고 단정할 수 없습니다.",
 ])
 def test_warning_with_the_same_words_is_kept(answer):
-    result, _, _ = _ask(PAIR_QUESTION, answer=answer)
-    assert answer in result["answer"]
+    result, sources, contexts = _ask(PAIR_QUESTION, answer=answer)
+    assert len(contexts) == 1 and result["mode"] == "full"
+    assert "INT_OMEGA3_ANTICOAGULANTS" in sources and "상담" in _text(result)
+    # the warning that is kept is the documented one, which is also what the model was sent
+    rule = next(doc.page_content for doc in _curated_docs() if doc.metadata["id"] == "INT_OMEGA3_ANTICOAGULANTS")
+    assert rule in contexts[0] and _field(rule, "Recommendation") in result["answer"]
+    # the model's own warning is not shown even when it is correct: other ungrounded text changes nothing
+    other, _, other_contexts = _ask(PAIR_QUESTION, answer="초록고래와 함께 드시는 분이 많습니다.")
+    assert len(other_contexts) == 1
+    assert answer not in str(result) and "초록고래" not in str(other)
+    assert all(result.get(key) == other.get(key) for key in ("answer", "caution", "sources", "mode"))
