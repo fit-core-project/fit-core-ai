@@ -15,12 +15,22 @@ from dotenv import load_dotenv
 from engines.llm_router import get_llm, resolve_llm_provider
 from engines.log_redaction import sanitize_exception_for_log
 from engines.supplement.query_understanding import (
+    ALIAS_REGISTRY,
     EntityType,
     IntentType,
+    ParsedEntity,
     ParsedSupplementQuery,
     parse_supplement_query,
 )
-from engines.supplement.response_composer import compose_supplement_response
+from engines.supplement.response_composer import (
+    _CONTEXT_LABEL,
+    _UNCOVERED_SUPPLEMENT_NAMES,
+    _as_sentence,
+    _field,
+    _list_items,
+    _split_answer_sentences,
+    compose_supplement_response,
+)
 
 load_dotenv()
 
@@ -44,26 +54,195 @@ _NO_EVIDENCE = (
 # Ingredient matches cannot establish certification, source, product-specific or storage claims.
 # Our curated sources are ingredient profiles and safety/interaction rules.
 # They do not identify, certify or track commercial products or supply bibliography searches.
-_UNSUPPORTED_REQUEST = re.compile(
-    r"일련번호|생산이력|제조(?:사|원|업체|번호|일자?|국|공장)|로트|바코드|시리얼|품목보고|수입사"
-    r"|고객(?:센터|상담|지원)|전화번호|연락처|환불|반품|교환|as센터|구매(?:평|후기)|리뷰|평점|별점|후기"
-    r"|논문(?:번호|제목|원문|링크|출처|목록)|문헌(?:번호|목록)|doi(?![a-z])|pmid|pubmed|isbn|https?://"
-    r"|manufacturer|tracking|batchnumber|customer(?:service|support)|reviews?|ratings?"
-    r"|인증(?:번호|기관|여부)|성적서|인증서|검사결과|수거대상|진품|정품|유통이력"
-    r"|(?:제품|브랜드|알약|캡슐|한알|1알|이거|이통|라벨).{0,36}(?:몇(?:mg|g|밀리|그램)|함유량|함량|들어있)"
-    r"|(?:함량|함유량).{0,25}(?:제품|브랜드|한알|1알|캡슐)",
-    re.IGNORECASE,
+def _loose(pattern: str) -> re.Pattern[str]:
+    """Compile with every literal space optional. Korean spacing varies, but deleting the spaces from
+    the text instead would create words that are not there ("수술 후 기력" -> 후기, "영양제 조사" -> 제조사)."""
+    return re.compile(pattern.replace(" ", r"\s*"))
+
+
+_UNSUPPORTED_REQUEST = _loose(
+    r"일련 번호|생산 이력|제조(?:사|원|일|국)|제조 (?:업체|번호|일자|공장|국가)|로트 번호|(?<![가-힣])로트|바코드"
+    r"|시리얼 (?:번호|넘버|코드|조회)|품목 보고|수입사|고객 (?:센터|상담|지원)|전화 번호|연락처|환불|반품"
+    r"|(?<!이온)(?<!이온\x20)교환|(?<![a-z])as 센터|구매평|리뷰|평점|별점|(?<!식)후기(?!준|간|력|운|침)"
+    r"|논문(?!에서|에선|에 따르|에 보|으로|을? 보[니면]|을? 봤|을? 읽)(?:(?!에서|봤|읽|먹|복용).){0,10}"
+    r"(?:번호|제목|원문|링크|출처|목록|인용|알려|찾아|추천|보여|검색|있나|있어|있을)|문헌 (?:번호|목록)"
+    r"|인증 (?:번호|기관|여부)|성적서|인증서|수거 대상|진품|정품|유통 이력"
+    r"|(?:제품|품질|성분|안전성|순도|중금속|시험)(?:의)? 검사 결과"
+    r"|검사 결과(?:를|는|도|좀|가)? (?:알려(?!드)|보여(?!드)|조회|공개|찾아|확인해 [주줘]|있나|있어)"
+    # what one particular product contains, as opposed to "제품에 철분이 들어있는데 ..."
+    r"|(?:제품|브랜드|알약|캡슐|(?<![가-힣])한 알(?![려레])|1 알(?![려레])|(?<![가-힣])이거(?!나)"
+    r"|(?<![가-힣])이 통(?!증)|라벨).{0,40}(?:몇 (?:mg|g|밀리|그램)"
+    r"|들어 있(?:나|니|는지|을까|죠|지요|습니까|어요?(?:[?]|$)|는 .{0,12}(?:양|함량|성분)(?:이|을|은|도)? (?:몇|얼마|알려|뭐|무엇|정확))"
+    r"|(?:함유량|(?<![고저])함량)(?:이|은|을|도|좀)? (?:얼마|알려|조회|정확|어떻게|어떤|궁금|표시|실제|맞|비교|[?]|$))"
+    r"|(?:함유량|(?<![고저])함량).{0,10}몇 (?:mg|g|밀리|그램)|정확한 (?:함유량|함량)"
+    r"|함량.{0,14}제품.{0,5}(?:추천|비교|순위|골라|찾아|알려|뭐|있나|있어)"
+    r"|(?:브랜드|메이커|어느 회사|어떤 회사)(?:(?!먹|복용|섭취).){0,12}(?:추천|순위|비교|좋|나은|나아|뭐|어디|알려|골라)"
+    r"|(?:추천|인기|유명|유명한|좋은|어느|어떤|무슨) (?:브랜드|메이커)|(?:인기|판매|제품|브랜드) (?:순위|랭킹)"
+    r"|https?://|(?<![a-z])(?:doi|pmid|pub med|isbn|manufacturers?|tracking|batch-? numbers?"
+    r"|customer-? (?:service|support)|reviews?|ratings?"
+    r"|(?:which|what|best|top|recommend\w*)\s+(?:\w+\s+){0,3}brands?)(?![a-z])"
 )
-_UNKNOWN_PRODUCT = re.compile(
-    r"(?:모르|모를|모름|모르는|불명|알수없|미확인|미상|unknown).{0,12}(?:약|성분|제품|보충제|보조제|영양제)"
-    r"|(?:약이름|제품명|성분|약물|영양제|보조제|보충제).{0,12}(?:모르|몰라|모름|불명|미확인|미상|알수없)"
+_LATE_PREGNANCY = _loose(
+    r"(?:임신|초기|중기) (?:중|이?나|이?랑|와|및|[,/·~-])? 후기|후기 (?:임산부|임신|산모)"
 )
+# Only an unknown *identity* is unanswerable. "언제 먹을지 모르겠어요", "안전한지 모르겠어요" and
+# "임신인지 모르는 상태에서 먹었어요" are ordinary questions about a known product.
+_UNKNOWN_PRODUCT = _loose(
+    r"(?:모르는|모를|알 수 없는|(?:정체|성분|출처|이름) 불명의?|미확인|미상의?|(?<![a-z])unknown) "
+    r"(?:(?!데|게|점|때|채|상태|사이|동안|중에|이유|증상|에서|으로|인데|좋은|도움).){0,8}"
+    r"(?:약|성분|제품|보충제|보조제|영양제|supplement|pill|product|medicine|medication)"
+    r"|(?:이름|제품명|성분(?:명|표)?|정체(?!기)|약 종류)(?:이|가|은|는|을|를|도)? (?:정확히|잘|전혀|하나도)? "
+    r"(?:인지|뭔지|무엇인지|뭐인지|뭐가 들(?:었|어 있)는지)?(?:도|는)? (?:정확히|잘|전혀)? "
+    r"(?:모르|몰라|모름|불명|미확인|미상|알 수 없|기억(?:이|도)? 안|까먹)"
+    r"|(?<!할)(?<!할\x20)(?<!되는)(?<!되는\x20)(?<!좋은)(?<!좋은\x20)(?<!맞는\x20)(?<!필요한\x20)"
+    r"(?:영양제|보조제|보충제|제품|약)(?:인지|(?:이|가|은|는|을|를|인데)? (?:(?:먹|복용|받|샀|산).{0,5})?(?:뭔지|무엇인지|뭐인지))"
+    r"(?:도|는)? (?:정확히|잘|전혀)? (?:모르|몰라|알 수 없)"
+    r"|(?:영양제|보조제|보충제|제품|약물|알약)(?:을|를|이|가|도)? (?:모르|몰라|모름|불명|미확인|미상|알 수 없)"
+)
+
+
+def _topic(asked: str, evidence: str | None = None) -> tuple[re.Pattern[str], re.Pattern[str]]:
+    return _loose(asked), _loose(evidence or asked)
+
+
+# (what the question asks, what a document must say to answer it). An ingredient profile alone
+# does not support any of these.
 _EVIDENCE_TOPICS = (
-    ("도핑", "doping", "wada", "금지약물"),
-    ("인증", "정품", "리콜", "회수", "오염"),
-    ("가격", "최저가", "구매처", "판매처", "배송"),
-    ("유통기한", "소비기한", "보관", "냉장", "상온", "산패"),
-    ("비건", "vegan", "동물성", "젤라틴", "gelatin"),
+    _topic(
+        r"도핑|doping|(?<![a-z])wada(?![a-z])|(?<!병용)(?<!병용\x20)금지 약물|검사에? (?:안 )?걸[리려릴린]"
+        r"|(?:선수|대회|시합|경기|스포츠).{0,20}금지|금지.{0,20}(?:선수|대회|시합|경기)",
+        r"도핑|doping|(?<![a-z])wada(?![a-z])|금지 약물",
+    ),
+    _topic(r"인증|정품"),
+    _topic(r"리콜|회수 (?:대상|조치|명령|제품|된|되|됐|여부|소식|이력|목록)|(?:제품|자진|판매) 회수"),
+    _topic(r"오염|중금속|수은|농약|이물질"),
+    _topic(r"가격|최저 가|(?:구매|구입|판매)처|배송|할인|쿠폰|저렴|어디서 (?:사(?!용)|살|구매|구입|팔)"),
+    _topic(r"(?:유통|소비|사용) 기한|기한(?:이)? 지[난나났]|날짜 지[난나] (?:영양제|보충제|보조제|제품|약)|expir"),
+    _topic(r"보관|냉장|냉동|실온|상온|산패"),
+    _topic(r"비건|채식|vegan|vegetarian|동물성|식물성|젤라틴|gelatin|할랄|halal|코셔|kosher"),
+    _topic(r"원산지|원료|(?<![모우수])유래"),
+    _topic(r"칼로리|열량|kcal|calorie"),
+    _topic(r"합법|불법|통관|세관|반입|legal"),
+    _topic(r"화학식|분자식|원소 기호|원자 번호|분자량|합금(?!지)"),
+    _topic(r"레시피|요리법|조리법|굽는|굽기|(?:쿠키|빵|쉐이크|셰이크|스무디|간식|음식)[^?!.\n]{0,6}만드는|recipe|baking"),
+    _topic(r"관련주|주가 (?:전망|상승|하락|알려|얼마)|시장 (?:규모|점유)|매출"),
+    _topic(
+        r"(?:많은|풍부한|많이 든|많이 들어 있는|함유된) (?:음식|식품|채소|과일|식재료)(?!이?랑|과|와|하고)",
+        r"풍부|급원|(?:많은|함유) (?:음식|식품)",
+    ),
+)
+# "채식을 해서 ... 언제 먹나요?": the diet is background, the question is about timing or pairing.
+_DIET_PREMISE = _loose(
+    r"(?:(?:비건|채식(?:주의자)?)(?:이?라서?|이고|인데|을 (?:해서|하는데|하고)|하는데|해서)"
+    r"|식물성.{0,10}(?:먹는데|먹고|복용|섭취))(?=.*(?:언제|같이|함께|간격|공복|식후|식전))"
+)
+_CLAUSE_BREAK = r"[?!.\n;]+|그리고|또한"
+
+# With no named ingredient, evidence is topical only if the question is about taking something.
+_SUPPLEMENT_NOUN = _loose(
+    r"영양제|보충제|보조제|건강 기능 식품|건기식|비타민|미네랄|부스터(?! (?:샷|접종|백신|주사))|프리 워크아웃"
+    r"|supplement|vitamin|pre-? workout"
+)
+_INTAKE = re.compile(r"먹|마시|마셔|복용|섭취|챙겨|드시|드셔|끊|중단|중지|(?<![a-z])tak(?:e|ing)(?![a-z])")
+_FOOD_REQUEST = re.compile(r"음식|식단|간식|메뉴|반찬|안주|레시피|요리")
+_OPEN_OBJECT = _loose(
+    r"(?:좋은|도움 (?:이 )?(?:되는|될)|추천할? (?:만한|하는)?) (?:거|것|게|건|성분)"
+    r"(?=$|[\s?!.,]|이|을|가|는|도|좀|있|뭐|들|로|추천)|(?:뭐|뭘|무엇을?) 추천"
+)
+# "와파린 먹는데 피해야 할 성분" asks for ingredients without saying 영양제; "뭘 조심해요?" does not.
+_INGREDIENT_REQUEST = _loose(
+    r"(?:(?<!안)(?<!안\x20)좋은|도움 (?:이 )?(?:되는|될)|필요한|(?:피해야|조심해야|주의해야) (?:할|하는)|피할|조심할|주의할) 성분"
+)
+_COSMETIC = re.compile(r"화장품|크림|로션|샴푸|염색")
+# "잠 잘 오게 뭐 먹으면 좋아요?" as opposed to "커피 마시면 집중에 도움 되나요?"
+_GOAL_CHOICE = _loose(
+    r"뭐|뭘|무엇|추천|먹을 만한|(?:어떤|무슨) (?:거|것|게|걸|성분)|도움 (?:이 )?(?:될 만한|주는|줄) (?:거|것|게|걸)"
+    r"|(?:좋은|도움 (?:이 )?(?:되는|될)) 제품"
+)
+# The choice is of a medicine or a drink ("진통제 뭐 먹어야"), or no choice at all ("좋은 거 아니에요?").
+_OTHER_CHOICE = _loose(
+    r"(?:약|수면제|유도제|진통제|소염제|해열제|소화제|커피|음료|우유|(?<![수시기])술|(?<![주일년])차)(?:은|는|을|를)? (?:좀|하나)?"
+    r" (?:뭐|뭘|무엇|추천)|좋은 (?:거|것|게) (?:아니|맞)"
+)
+_RULE_LEAD = "확보된 근거 문서에서 확인한 내용입니다."
+# Does not tell anyone to stop a prescribed medicine.
+_SYMPTOM_NOTICE = "불편한 증상이 심하거나 계속되면 진료를 받으세요."
+_SUPPLEMENT_CHOICE = _loose(r"어떤|무슨|뭐|뭘|무엇|추천|종류|피해야 할|which|what")
+# "타우린 보충제" names something; "먹는데 보충제", "8주차 영양제", "아버지 영양제" do not.
+_MODIFIED_SUPPLEMENT = re.compile(r"([가-힣a-z0-9]+?)\s*(?:영양제|보충제|보조제)")
+_UNNAMED_MODIFIER = re.compile(
+    r"\d|먹|복용|섭취"
+    r"|(?:데|고|면|서|도|을|를|이|가|은|는|때|한|할|중|중인|에|랑|과|와|요|던|된|의|전|후|기|환자|사람|분|제|및|나|들|님)$"
+    r"|^(?:다른|종합|일반|아무|모든|건강|기존|추가|시중|매일|요즘|평소|계속|지금|현재|그냥|따로|혹시|아침|점심|저녁"
+    r"|아버지|어머니|엄마|아빠|남편|아내|할머니|할아버지|가족|친구)$"
+)
+# A product the user points at without naming. Rules about other ingredients are not evidence for it.
+_JOINER = r"(?:이?랑|와(?!파린)|과|하고|및|\+)"
+_UNNAMED_PRODUCT = r"(?:처음 보는|새로 산|(?<![가-힣])이) (?:영양제|보충제|보조제|건강 기능 식품|건기식|제품)"
+_UNIDENTIFIED_PRODUCT = _loose(_UNNAMED_PRODUCT + r"(?! (?:말고|대신|빼고|외에))")
+# "새로 산 영양제가 마그네슘인데" identifies it; "이 영양제랑 마그네슘", "마그네슘 먹는데 이 영양제" and
+# "이 영양제 마그네슘이랑 같이" bring in a second, unknown product.
+_UNIDENTIFIED_PARTNER = _loose(
+    f"{_UNNAMED_PRODUCT} {_JOINER}|{_JOINER} {_UNNAMED_PRODUCT}"
+    r"|(?:먹는|먹고 있는|먹는 중인|복용하는|복용 중인)데 " + _UNNAMED_PRODUCT
+    + r"(?![^?!.\n]{0,20}(?:인데|이에요|예요|입니다|이고|들어|함유))"
+    r"|" + _UNNAMED_PRODUCT + r"(?:은|는)? [가-힣a-z0-9]+" + _JOINER + r" (?:같이|함께)"
+)
+_TOGETHER = _loose(r"같이|함께|병용|동시에|한 번에(?! (?:몇|얼마))|둘 다|궁합|상호 작용")
+_WITH_MEAL = _loose(r"(?<![가-힣])(?:식사|밥|음식|물|우유)(?:이?랑|와|과|하고)? (?:같이|함께)")
+_CONSULT_NOTICE = "복용 전 의사 또는 약사와 상담하세요."
+_SENTENCE_BREAK = re.compile(r"[.!?。\n]+")
+# 주의사항 is not a 의사, 제약사 is not a 약사, and "권장량 이상의" is not 상의.
+_PROFESSIONAL = r"(?:의사(?!항)|(?<!제)약사|의료진|전문가|병원)"
+_CONSULTING = r"(?:상담|(?<![이예정임영비세])상의|진료)"
+_CONSULT_ADVICE = _loose(
+    _PROFESSIONAL + r"[^.!?\n]{0,30}(?:" + _CONSULTING + r"|문의|확인(?:하|해|이 필요|을 받))"
+    r"|" + _CONSULTING + r"[^.!?\n]{0,10}(?:하세요|하십시오|하시|받|권|필요합|필요해|좋|바랍|해 주세요|해야)"
+)
+# "없다고 단정할 수 없습니다", "없다는 보장은 없습니다", "없는 영양제는 없습니다", "적지 않습니다":
+# the reassurance is itself denied.
+_DENIED = r"다고[^.!?\n]{0,14}(?:수 (?:는 )?없|어렵|보지 않|말하지 않)"
+_DENIED_ENDING = (
+    r"(?:는?" + _DENIED + r"|는?다는[^.!?\n]{0,8}(?:아[니닙닌]|없)|지(?:는|도)? 않|진 않"
+    r"|[은는]지|[은는] [가-힣]{1,8} (?:없|아[니닙닌]))"
+)
+_UNLESS_DENIED = r"(?!" + _DENIED_ENDING + r")"
+_IS_NOT = r"(?:지(?:는|도)?|진) 않(?!도록|게|으려)"
+_CONSULT_WAIVER = _loose(
+    r"(?:" + _CONSULTING + r"|" + _PROFESSIONAL + r")(?:(?!끊|중단|줄일)[^.!?,\n]){0,16}"
+    r"(?:필요(?:가|는|도|까지는?|성은?)? (?:전혀|따로|굳이|딱히|크게)? (?:없|하지(?:는|도)? 않|하진 않|치 않)" + _UNLESS_DENIED
+    + r"|불필요|생략|안 (?:해|하셔|받아|받으셔|가|가셔)도|지 않(?:아|으셔)도"
+    # not "필수는 아니지만 권장됩니다", which still advises it
+    r"|(?:필수(?:적인|인)?|필요한|(?:해|받아|가)야 (?:하는|할)) (?:것|건|게|사항|경우|정도|조합)?(?:은|는|이|가)?"
+    r" 아(?:닙니다(?!만)|니에요|니예요|녜요|니니|니므로)"
+    r"|필수적이" + _IS_NOT + r"(?!지만|으나)" + _UNLESS_DENIED + r")"
+)
+_WITHOUT_CONSULT = _loose(
+    r"(?:" + _CONSULTING + r"|" + _PROFESSIONAL + r"[^.!?,\n]{0,8}(?:확인|허락|문의|처방))(?:(?!고|후)[^.!?,\n]){0,8}?"
+    r"(?:없이|지 않고|안 (?:하|받)고)도?"
+)
+# After "상담 없이" the first predicate decides: "... 드셔도 되니 걱정하지 마세요" waives it,
+# "... 병용하지 말고 안전한 간격을 확인하세요" does not.
+_FIRST_PREDICATE = _loose(
+    r"(?P<permits>도 (?:되|돼|됩|된다(?!고)|괜찮" + _UNLESS_DENIED
+    + r"|무방|문제(?!(?:가|는)? (?:전혀)? 없" + _DENIED_ENDING + r"))"
+    r"|(?:먹을|드실|복용할|섭취할|병용할|시작할) 수 있" + _UNLESS_DENIED
+    + r"|가능(?:합|해|하다(?!고)|하며|하니|하고)|괜찮(?:습|아|다(?!고))|안전(?:합|해요|하니|하며|하게 (?:드|먹|복용))"
+    r"|(?:위험(?:성| 부담)?|부담)(?:이|은|도)? (?:전혀|거의|크게|매우|아주|별로|극히)?"
+    r" (?:없(?!이)|낮|적(?!절|극|용)|(?:크|높)" + _IS_NOT + r")" + _UNLESS_DENIED
+    + r"|(?:위험하|부담(?:이|은|을|도)? (?:되|주)|악화(?:되|하|시키))" + _IS_NOT + _UNLESS_DENIED
+    + r"|(?:걱정|염려)(?:은|을|하지는?)? (?:마|말)"
+    r"|드세요|드시고|드시면 (?:됩|돼)|(?:복용|섭취|병용|시작)하(?:세요|시고|시면 (?:됩|돼)))"
+    # "부담 없이" is an adverb: the predicate after it decides
+    r"|(?P<warns>마세요|마십시오|마시고|마시기|마시길|말고|말아|않도록|않아야|않는 (?:것|게|편)|안 (?:되|돼|됩|된)"
+    r"|피하|피해(?:야| 주세| 주시)|삼가|금물|(?:위험|부담)(?!(?:성| 부담)?(?:이|은|도)? 없이)|악화|" + _DENIED
+    + r"|없" + _DENIED_ENDING + r"|(?:안전하|권장하|권장되|권장드리|추천하|추천되|추천드리|권하|좋|바람직하|적절하)지 않)"
+)
+_ABSOLUTE_SAFETY = _loose(
+    r"(?:무조건|100 %|절대(?:적으로)?|완전히|전적으로) 안전(?!하다고[^.!?\n]{0,14}(?:수 (?:는 )?없|어렵|보지 않|말하지 않)"
+    r"|하지(?:는|도|만은)? 않|하다는[^.!?\n]{0,6}(?:아[니닙닌]|없)|한 [가-힣]{1,6} (?:아[니닙닌]|없))"
+    r"|(?:전혀 (?:문제|부작용|위험)(?:가|이|는|은)?|(?:문제|부작용|위험)(?:가|이|는|은)? 전혀) 없" + _UNLESS_DENIED
+    + r"|안심하고 (?:함께|같이)? (?:드세요|드시면 (?:됩|돼)|드셔도|먹어도|복용하세요|복용해도|복용하셔도)"
 )
 
 _KEYWORD_MAP = {
@@ -264,6 +443,37 @@ def _is_unusable_generated_answer(answer: Any) -> bool:
         parsed_answer = parsed.get("answer")
         return not (isinstance(parsed_answer, str) and parsed_answer.strip())
     return True
+
+
+def _waives_consultation(answer: str) -> bool:
+    """True when a sentence tells the user no consultation is needed or promises absolute safety.
+
+    "상담 없이 드셔도 됩니다" waives it; "상담 없이 시작하지 마세요" is the advice we want to keep.
+    """
+    for sentence in _SENTENCE_BREAK.split(answer or ""):
+        if _ABSOLUTE_SAFETY.search(sentence) or _CONSULT_WAIVER.search(sentence):
+            return True
+        without = _WITHOUT_CONSULT.search(sentence)
+        if not without:
+            continue
+        predicate = _FIRST_PREDICATE.search(sentence, without.end())
+        if not predicate or not predicate.group("warns"):
+            return True
+    return False
+
+
+def _require_consultation(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Every generated answer carries explicit consult advice. The parser cannot list every condition
+    or drug (통풍, 인슐린, "신장이 나쁜데"), so this does not depend on having recognised one."""
+    caution = str(payload.get("caution") or "").strip()
+    for sentence in _SENTENCE_BREAK.split(f"{payload.get('answer') or ''}\n{caution}"):
+        if (
+            _CONSULT_ADVICE.search(sentence)
+            and not _WITHOUT_CONSULT.search(sentence)
+            and not _CONSULT_WAIVER.search(sentence)
+        ):
+            return payload
+    return {**payload, "caution": f"{caution} {_CONSULT_NOTICE}".strip()}
 
 
 def _invoke_with_timeout(runnable: Any, payload: dict[str, Any], timeout_sec: float) -> Any:
@@ -537,15 +747,155 @@ If the documents are not enough to answer safely, output WEB_SEARCH_REQUIRED.
             expanded.update(self._expanded_canonicals(value))
         return expanded
 
+    def _context_entities(self, parsed: ParsedSupplementQuery) -> list[ParsedEntity]:
+        """Drugs, foods, conditions and risks. 카페인 / 칼슘 also parse as foods; that second reading of
+        a named ingredient is not a separate context."""
+        named = {e.canonical for e in parsed.entities if e.type == EntityType.SUPPLEMENT_INGREDIENT}
+        return [
+            e for e in parsed.entities
+            if e.type != EntityType.SUPPLEMENT_INGREDIENT and e.canonical not in named
+        ]
+
+    def _entity_terms(self, entity: ParsedEntity) -> set[str]:
+        """Every wording of an entity: the user's 임테기 and the document's 임신 are one context."""
+        canonicals = self._expanded_canonicals(entity.canonical)
+        terms = {entity.text, *canonicals}
+        for entry in ALIAS_REGISTRY:
+            if entry.entity_type == entity.type and entry.canonical in canonicals:
+                terms.update(entry.aliases)
+        if entity.canonical == "medication":
+            # Any unlisted medicine parses as this. "처방약 복용 중이면 상담" is not about "이 약"; 감기약 is
+            # still found from 종합감기약.
+            terms = {term for term in terms if term in entity.text}
+        return {term.lower() for term in terms}
+
+    def _asks_to_take_something(self, question: str) -> bool:
+        if _SUPPLEMENT_NOUN.search(question) or _OPEN_OBJECT.search(question):
+            return True
+        return bool(_INTAKE.search(question)) and not _FOOD_REQUEST.search(question)
+
+    def _supplement_goals(self, question: str, parsed: ParsedSupplementQuery) -> set[str]:
+        """Ingredients for a goal the user wants something for. Whether a medicine or food they already
+        have serves that goal is a question about it, not a supplement request."""
+        if not self._asks_to_take_something(question):
+            return set()
+        request = _OTHER_CHOICE.sub(" ", question)
+        if not any(pattern.search(request) for pattern in (_SUPPLEMENT_NOUN, _OPEN_OBJECT, _GOAL_CHOICE)):
+            return set()
+        return self._goal_context_allowed_entities(question, parsed)
+
+    def _asks_which_supplement(self, question: str, contexts: list[ParsedEntity]) -> bool:
+        """Rules about unnamed ingredients answer "와파린 먹는데 영양제 먹어도 돼요?", not "커피 내리는 방법"."""
+        if _SUPPLEMENT_NOUN.search(question):
+            return True
+        personal = any(e.type != EntityType.FOOD_OR_COMPOUND and e.canonical != "alcohol use" for e in contexts)
+        if not personal or _FOOD_REQUEST.search(question) or _COSMETIC.search(question):
+            return False
+        return bool(_INGREDIENT_REQUEST.search(question))
+
+    def _concerns_a_supplement(self, parsed: ParsedSupplementQuery) -> bool:
+        """A supplement is named, requested or sought for a goal. Anything else only tells us about the
+        user's medicine, food, risk or condition, and must not be sent to the model."""
+        question = self._normalized_question(parsed)
+        return bool(
+            self._parsed_entities_by_type(parsed, EntityType.SUPPLEMENT_INGREDIENT)
+            or self._supplement_goals(question, parsed)
+            or self._unresolved_names(question, parsed, modifiers=False)
+            or self._asks_which_supplement(question, self._context_entities(parsed))
+        )
+
+    def _rule_answer(self, docs: list[Any], parsed: ParsedSupplementQuery) -> str:
+        """The matched rules in their own words, without the sentences about supplements: nobody asked.
+        Whatever else the user mentioned that these rules do not speak to is named."""
+        sentences: list[str] = []
+        for doc in docs:
+            text = doc.page_content or ""
+            when = _field(text, "When to consult") or ", ".join(_list_items(text, "Consultation required when"))
+            for part in (
+                _field(text, "Risk") or _field(text, "Mechanism"),
+                _field(text, "Recommendation"),
+                f"상담이 필요한 경우: {when}" if when else None,
+            ):
+                sentences.extend(_split_answer_sentences(part or ""))
+        kept = [_as_sentence(s) for s in sentences if not _SUPPLEMENT_NOUN.search(s.lower())]
+        if not kept:
+            return ""
+        uncovered = self._uncovered_contexts(docs, parsed)
+        if uncovered:
+            kept.append(f"다만 이 문서는 {', '.join(uncovered)} 관련 내용을 다루지 않습니다.")
+        if {IntentType.SYMPTOM_AFTER_INTAKE, IntentType.SIDE_EFFECT} & set(parsed.intents):
+            kept.append(_SYMPTOM_NOTICE)
+        return " ".join([_RULE_LEAD, *dict.fromkeys(kept)])
+
+    def _uncovered_contexts(self, docs: list[Any], parsed: ParsedSupplementQuery) -> list[str]:
+        """Names for the drugs, foods, conditions and risks that none of these documents mentions."""
+        labels: dict[frozenset[str], str] = {}
+        for entity in self._context_entities(parsed):
+            canonicals = self._expanded_canonicals(entity.canonical)
+            if entity.canonical == "digestive symptom" or any(
+                self._doc_metadata_entity_values(doc) & canonicals
+                or self._doc_text_contains_any(doc, self._entity_terms(entity))
+                for doc in docs
+            ):
+                continue
+            label = _CONTEXT_LABEL.get(entity.canonical)
+            if not label and entity.type in {EntityType.CONDITION, EntityType.RISK_CONTEXT}:
+                # the matched wording can be a fragment ("혈압이 높", "개월째")
+                label = next(e.aliases[0] for e in ALIAS_REGISTRY if e.canonical == entity.canonical)
+            labels.setdefault(frozenset(canonicals), label or entity.text)
+        return list(labels.values())
+
+    def _unresolved_names(self, question: str, parsed: ParsedSupplementQuery, *, modifiers: bool) -> set[str]:
+        """Supplements the user names that the parser cannot resolve. Only a document that mentions
+        them is evidence: an omega-3 rule says nothing about 홍삼 and warfarin."""
+        names = set()
+        for name in (*_UNCOVERED_SUPPLEMENT_NAMES, "타우린", "taurine"):
+            end = r"(?![a-z])" if name.isascii() or name[-1].isascii() else ""
+            if re.search(
+                rf"(?<![가-힣a-z0-9]){re.escape(name)}{end}"
+                r"(?!롱|다미아|[은는을를]?\s*(?:말고|대신|빼고|외에|끊고|안\s*먹고))", question
+            ):  # 마카롱 / 마카다미아 are not the supplement 마카
+                names.add(name)
+        if modifiers and not _SUPPLEMENT_CHOICE.search(question):
+            for match in _MODIFIED_SUPPLEMENT.finditer(question):
+                word = match.group(1)
+                if _UNNAMED_MODIFIER.search(word) or any(e.text.lower() in word for e in parsed.entities):
+                    continue
+                names.add(word)
+        return names
+
+    def _unresolved_partners(self, question: str, parsed: ParsedSupplementQuery) -> set[str]:
+        """Unresolved supplements asked about along with a named ingredient, whose profile alone cannot
+        answer for the pair. In "홍삼 먹고 있는데 마그네슘은 언제 먹나요?" 홍삼 is only background."""
+        names = self._unresolved_names(question, parsed, modifiers=False)
+        if _TOGETHER.search(_WITH_MEAL.sub(" ", question)) or not {IntentType.TIMING, IntentType.SIDE_EFFECT} & set(parsed.intents):
+            return names
+        return {
+            name for name in names
+            if re.search(rf"{re.escape(name)}\s*(?:{_JOINER}|[,/&])|{_JOINER}\s*{re.escape(name)}", question)
+        }
+
+    @staticmethod
+    def _normalized_question(parsed: ParsedSupplementQuery) -> str:
+        """Collapse whitespace runs (keeping line breaks): the patterns allow optional spaces at many points."""
+        return re.sub(r"\s+", lambda m: "\n" if "\n" in m.group() else " ", parsed.raw_query.lower())
+
     def _relevant_docs(self, docs: list[Any], parsed: ParsedSupplementQuery) -> list[Any]:
         """Select evidence before generation and use precisely this set for citations."""
-        question = parsed.raw_query.lower()
-        compact = re.sub(r"\s+", "", question)
-        if _UNSUPPORTED_REQUEST.search(compact) or _UNKNOWN_PRODUCT.search(compact):
+        question = self._normalized_question(parsed)
+        request = _LATE_PREGNANCY.sub("임신", question)
+        if _UNSUPPORTED_REQUEST.search(request) or _UNKNOWN_PRODUCT.search(request):
             return []
         ingredients = self._parsed_entities_by_type(parsed, EntityType.SUPPLEMENT_INGREDIENT)
-        goals = self._goal_context_allowed_entities(question, parsed)
+        if (_UNIDENTIFIED_PARTNER if ingredients else _UNIDENTIFIED_PRODUCT).search(_WITH_MEAL.sub(" ", question)):
+            return []
+        partners = self._unresolved_partners(question, parsed) if ingredients else set()
+        goals = self._supplement_goals(question, parsed)
         subjects = ingredients or goals
+        contexts = self._context_entities(parsed)
+        names = set() if ingredients else self._unresolved_names(question, parsed, modifiers=not goals)
+        open_question = not subjects and self._asks_which_supplement(question, contexts)
+
         entities = self._all_parsed_entity_values(parsed)
         context = entities - ingredients
         context.update(e.text.lower() for e in parsed.entities if e.type != EntityType.SUPPLEMENT_INGREDIENT)
@@ -553,6 +903,8 @@ If the documents are not enough to answer safely, output WEB_SEARCH_REQUIRED.
         for doc in docs:
             meta = doc.metadata or {}
             if not str(meta.get("id") or "").strip() or not (doc.page_content or "").strip():
+                continue
+            if names and not self._doc_text_contains_any(doc, names):
                 continue
             source = self._doc_source_type(doc)
             values = self._doc_metadata_entity_values(doc)
@@ -562,10 +914,12 @@ If the documents are not enough to answer safely, output WEB_SEARCH_REQUIRED.
                 if subjects:
                     if not (values & subjects and left & entities and right & entities):
                         continue
-                elif not values & context:
+                elif not values & context or not (open_question or names or (left & entities and right & entities)):
                     continue
             elif source == "safety_rule":
                 if subjects and not values & subjects:
+                    continue
+                if not (subjects or names or open_question or self._covers_two_contexts(doc, values, contexts)):
                     continue
                 if not (context & values or self._doc_text_contains_any(doc, context)):
                     continue
@@ -576,10 +930,62 @@ If the documents are not enough to answer safely, output WEB_SEARCH_REQUIRED.
                 continue
             relevant.append(doc)
 
-        for topic in _EVIDENCE_TOPICS:
-            if any(term in question for term in topic):
-                relevant = [d for d in relevant if self._doc_text_contains_any(d, set(topic))]
-        return relevant[:8]
+        if any(not any(self._doc_text_contains_any(doc, {name}) for doc in relevant) for name in partners):
+            return []
+        return self._cover_asked_topics(question, parsed, relevant)[:8]
+
+    def _covers_two_contexts(self, doc: Any, values: set[str], contexts: list[ParsedEntity]) -> bool:
+        """The rule is about one thing the user raised and mentions the other (임신 중 커피, 술과 타이레놀)."""
+        subject_named = False
+        matched = set()
+        for entity in contexts:
+            canonicals = self._expanded_canonicals(entity.canonical)
+            if values & canonicals:
+                subject_named = True
+            elif not self._doc_text_contains_any(doc, self._entity_terms(entity)):
+                continue
+            matched.add(frozenset(canonicals))
+        return subject_named and len(matched) >= 2
+
+    def _doc_is_about(self, doc: Any, canonicals: set[str]) -> bool:
+        values = self._doc_metadata_entity_values(doc)
+        return bool(values & canonicals) or (not values and self._doc_text_contains_any(doc, canonicals))
+
+    def _cover_asked_topics(self, question: str, parsed: ParsedSupplementQuery, relevant: list[Any]) -> list[Any]:
+        """Each explicitly asked topic needs a document that speaks to it, for every ingredient named in
+        the same clause; otherwise abstain. Evidence for the rest of the question is kept."""
+        named = [e for e in parsed.entities if e.type == EntityType.SUPPLEMENT_INGREDIENT]
+        supporting: set[int] = set()
+        asks_more = False
+        breaks = _CLAUSE_BREAK
+        if named:
+            # "유산균은 냉장 보관하고 마그네슘은 ..." is two clauses; "유산균하고 마그네슘은 ..." is one.
+            texts = [re.escape(e.text.lower()) for e in named]
+            joined = "".join(f"(?<!{text})" for text in texts)
+            breaks += rf"|{joined}(?:하고|는데|지만|면서)\s+(?={'|'.join(texts)})"
+        for clause in re.split(breaks, _DIET_PREMISE.sub(" ", question)):
+            if not clause.strip():
+                continue
+            topics = [evidence for asked, evidence in _EVIDENCE_TOPICS if asked.search(clause)]
+            if not topics:
+                asks_more = True
+                continue
+            in_clause = [e for e in named if e.text.lower() in clause] or named
+            subjects = [self._expanded_canonicals(e.canonical) for e in in_clause] or [None]
+            for evidence in topics:
+                for subject in subjects:
+                    hits = {
+                        id(doc) for doc in relevant
+                        if evidence.search((doc.page_content or "").lower())
+                        and (subject is None or self._doc_is_about(doc, subject))
+                    }
+                    if not hits:
+                        return []
+                    supporting |= hits
+        if not supporting or asks_more:
+            return relevant
+        rules = {"interaction_rule", "safety_rule"}  # matched on the user's own drug / condition / pair
+        return [doc for doc in relevant if id(doc) in supporting or self._doc_source_type(doc) in rules]
 
     def _doc_source_type(self, doc: Any) -> str:
         meta = doc.metadata or {}
@@ -816,6 +1222,10 @@ If the documents are not enough to answer safely, output WEB_SEARCH_REQUIRED.
         if not final_docs:
             return self._answer_degraded("no_documents")
         counts["finalDocs"] = len(final_docs)
+        use_model = self._concerns_a_supplement(parsed_query)
+        rule_answer = "" if use_model else self._rule_answer(final_docs, parsed_query)
+        if not use_model and not rule_answer:
+            return self._answer_degraded("no_documents")
 
         stage_start = time.perf_counter()
         sources = []
@@ -835,19 +1245,23 @@ If the documents are not enough to answer safely, output WEB_SEARCH_REQUIRED.
         counts["contextCharCount"] = len(context_text)
 
         stage_start = time.perf_counter()
-        local_chain = self.local_prompt | self.llm | self.StrOutputParser()
-        try:
-            answer = _invoke_with_timeout(
-                local_chain,
-                {"context": context_text, "question": question},
-                _positive_float_env("SUPPLEMENT_LLM_TIMEOUT_SEC", 45.0),
-            )
-            counts["llmAnswerEnabled"] = True
-        except Exception as exc:
-            logger.warning("[Supplement LLM answer fallback] %s", sanitize_exception_for_log(exc))
-            answer = ""
-            counts["llmAnswerEnabled"] = True
-            counts["llmAnswerFallbackReason"] = "generation_error"
+        counts["llmAnswerEnabled"] = use_model
+        if use_model:
+            local_chain = self.local_prompt | self.llm | self.StrOutputParser()
+            try:
+                answer = _invoke_with_timeout(
+                    local_chain,
+                    {"context": context_text, "question": question},
+                    _positive_float_env("SUPPLEMENT_LLM_TIMEOUT_SEC", 45.0),
+                )
+            except Exception as exc:
+                logger.warning("[Supplement LLM answer fallback] %s", sanitize_exception_for_log(exc))
+                answer = ""
+                counts["llmAnswerFallbackReason"] = "generation_error"
+        else:
+            counts["llmAnswerFallbackReason"] = "no_supplement_in_question"
+            counts["answerRecoveredFromKbDocs"] = True
+            answer = rule_answer
         mark("llmGeneration", stage_start)
         counts["answerCharCount"] = len(answer or "")
 
@@ -855,7 +1269,7 @@ If the documents are not enough to answer safely, output WEB_SEARCH_REQUIRED.
             answer = ""
             counts["llmAnswerFallbackReason"] = "web_search_required"
         # A denial of the need to consult can otherwise satisfy a keyword-only consultation check.
-        elif re.search(r"(?:상담|상의|진료|처방).{0,12}(?:필요\s*없|불필요|안\s*해도|없이)|무조건\s*안전", answer):
+        elif _waives_consultation(answer):
             answer = ""
             counts["llmAnswerFallbackReason"] = "unsafe_answer"
         counts["webSearchUsed"] = False
@@ -877,7 +1291,7 @@ If the documents are not enough to answer safely, output WEB_SEARCH_REQUIRED.
             payload["caution"] = composed.caution
         if composed.used_kb_fallback:
             counts["answerRecoveredFromKbDocs"] = True
-        result = _normalize_answer_payload(payload)
+        result = _require_consultation(_normalize_answer_payload(payload))
         timing_ms["total"] = round((time.perf_counter() - start_time) * 1000)
         logger.info(
             "[Supplement RAG completed] elapsed_sec=%.2f web_search_used=%s sources_count=%s",
