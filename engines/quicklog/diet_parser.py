@@ -1838,6 +1838,10 @@ _ROW_STATE_RE = re.compile(r"(생|삶은|구운|찐|데친|볶은|튀긴|말린)
 _STATE_FIRST_RE = re.compile(r"^(?:(삶은|구운|데친|볶은|튀긴|말린|마른)\s*|([생날군건찐])(\s*))(\S.*)$")
 # Heat and water only: these weights are close. Raw, dried and oil-cooked ones are not interchangeable.
 _STATE_KINDS = {**dict.fromkeys(("삶은", "구운", "군", "찐", "데친"), "cooked"), "날": "생", "건": "말린", "마른": "말린"}
+# Every state a row went through, in order: 말린것을 데친것 -> 말린, 데친
+_ROW_STEP_RE = re.compile(r"(생|삶은|구운|찐|데친|볶은|튀긴|말린)\s*것을?(?=[\s(]|$)")
+_STATE_TAKEN_BACK_RE = re.compile(r"(?:말고|아니[고라])\s")  # 구운 감자 말고 감자; not 말고기
+_STATE_SYLLABLES = frozenset("생날군건찐")
 
 
 def _has_estimate(item: DietParseItem) -> bool:
@@ -1854,10 +1858,52 @@ def _in_other_basis(item: DietParseItem, unit: str | None, basis_unit: str | Non
             and preferred_basis_unit(unit) != basis_unit)
 
 
-def _in_other_state(food_name: str, matched_name: str) -> bool:
-    """The user named a state (raw, dried, cooked …) and the row was measured in another one."""
+def _state_reader(engine):
+    """How the food engine itself reads the state in a name: the last step, corrections and notes included.
+    None for an engine that cannot (no food CSV, another or an older engine)."""
+    lookup = getattr(engine, "_csv_lookup", None)
+    return getattr(lookup(), "read_state", None) if callable(lookup) else None
+
+
+def _begins_with_syllable(text: str, food: str, row: str) -> bool:
+    """`food` was read out of a word whose first syllable belongs to the name: 건강돌버섯 is no dried 강돌버섯.
+    Compared by length, since the engine may spell the food like the table (쭈꾸미 -> 주꾸미)."""
+    words = text.split()
+    for i, word in enumerate(words):
+        if (len(word) > 1 and word[0] in _STATE_SYLLABLES and word[1:] not in ("것", "거")
+                and len("".join(words[i:])) == len(food) + 1):
+            return len(food) < 2 or food not in row or word[0] + food in row
+    return False
+
+
+def _contradicts_row(food: str, states: set[str], text: str, matched_name: str) -> bool:
+    """The states the food engine read in a name do not fit the row. Of several that contradict each other the
+    row must have been in each one: 말린 토란대(데친것) is 말린것을 데친것, 구운 감자(생것) is no row."""
+    row = re.sub(r"\([^()]*\)", " ", matched_name)
+    if not _ROW_STATE_RE.search(row):
+        row = matched_name  # only its note tells a state
+    if _begins_with_syllable(text.casefold(), food, _compact_name(matched_name).casefold()):
+        return False
+    steps, last = _ROW_STEP_RE.findall(row), _ROW_STATE_RE.findall(row)[-1]
+    if len(states) > 1:
+        return not states.issubset(steps)
+    (state,) = states
+    if _STATE_KINDS.get(state, state) == _STATE_KINDS.get(last, last):
+        return False
+    return not (state in steps and food.startswith(last))  # 말린 데친 토란대 names both steps of the row
+
+
+def _in_other_state(food_name: str, matched_name: str, read_state=None) -> bool:
+    """The user named a state (raw, dried, cooked …) and the row was measured in another one. `read_state` is
+    the food engine's reading; without it the first state word counts."""
     measured = _ROW_STATE_RE.findall(matched_name)
     text = re.sub(r"\([^()]*\)", " ", food_name).strip()
+    if read_state is not None and measured:
+        if _compact_name(food_name) == _compact_name(matched_name):
+            return False
+        if stated := read_state(food_name):
+            return _contradicts_row(stated[0], set(stated[1].split("+")), text, matched_name)
+        text = _STATE_TAKEN_BACK_RE.split(text)[-1].strip()  # what was taken back is not asked for
     named = _ROW_STATE_RE.findall(text)
     first = _STATE_FIRST_RE.match(text)
     if not measured or not (named or first):
@@ -1874,7 +1920,7 @@ def _in_other_state(food_name: str, matched_name: str) -> bool:
     return _STATE_KINDS.get(state, state) != _STATE_KINDS.get(measured[-1], measured[-1])
 
 
-def _estimate_fits_better(item: DietParseItem, db_hit: dict, unit: str | None) -> bool:
+def _estimate_fits_better(item: DietParseItem, db_hit: dict, unit: str | None, read_state=None) -> bool:
     """The matched row cannot stand for this portion while the model's estimate can. The estimate is then
     kept whole: a mix of both sources describes neither food."""
     if not _has_estimate(item):
@@ -1886,7 +1932,7 @@ def _estimate_fits_better(item: DietParseItem, db_hit: dict, unit: str | None) -
     if not matched:
         return False
     # A differently named recipe measured by volume cannot establish the weight of this serving.
-    return _in_other_state(item.food_name, matched) or (
+    return _in_other_state(item.food_name, matched, read_state) or (
         _in_other_basis(item, unit, db_hit.get("basis_unit")) and not _same_food_name(matched, item.food_name))
 
 
@@ -1929,7 +1975,7 @@ def _enrich_macros_by_name(parsed: ParsedDietLog) -> ParsedDietLog:
                 db_hit = _engine_search(engine, item.model_copy(update={"unit": lookup_unit}))
             except Exception:
                 db_hit = None
-        if db_hit and _estimate_fits_better(item, db_hit, lookup_unit):
+        if db_hit and _estimate_fits_better(item, db_hit, lookup_unit, _state_reader(engine)):
             db_hit = None
         if db_hit is not None:
             update = {
