@@ -189,7 +189,7 @@ def go_offline(ledger: Ledger, delay: float) -> None:
     httpx.HTTPTransport.handle_request = model
 
 
-def serve(port: int, catalog: Path, delay: float) -> None:
+def serve(port: int, catalog: Path, delay: float, preload_products: int | None = None) -> None:
     refuse_real_settings()
     sys.modules.update(dict.fromkeys(ABSENT))
     sys.path.insert(0, os.getcwd())
@@ -202,6 +202,9 @@ def serve(port: int, catalog: Path, delay: float) -> None:
         "FITCORE_AI_CLAIM_URL": "http://{}:{}/internal/ai/reservation".format(*CLAIM),
         "FITCORE_AI_EXERCISE_CATALOG_PATH": str(catalog),
         "FITCORE_AI_EXERCISE_CATALOG_SHA256": hashlib.sha256(catalog.read_bytes()).hexdigest()})
+    if preload_products is not None:  # Zero is passed on too: the app refuses it.
+        os.environ.update({
+            "FITCORE_AI_PRELOAD_PRODUCTS": "true", "FITCORE_AI_EXPECTED_PRODUCTS": str(preload_products)})
     ledger = Ledger()
     go_offline(ledger, delay)
     import uvicorn
@@ -329,8 +332,9 @@ def trial(options) -> int:
         free.bind(("127.0.0.1", 0))
         port = free.getsockname()[1]
     output = None if options.verbose else subprocess.DEVNULL
+    preload = [] if options.preload_products is None else ["--preload-products", str(options.preload_products)]
     server = subprocess.Popen([sys.executable, __file__, "serve", "--port", str(port), "--catalog",
-                               str(options.catalog.resolve()), "--delay", str(options.delay)],
+                               str(options.catalog.resolve()), "--delay", str(options.delay), *preload],
                               stdout=sys.stderr if options.verbose else output, stderr=output)
     try:
         report = asyncio.run(drive(port, server, options.levels, options.seconds,
@@ -462,6 +466,8 @@ def main(argv=None) -> int:
         step = steps.add_parser(name)
         step.add_argument("--catalog", type=Path, required=True, help="from scripts/build_exercise_catalog.py")
         step.add_argument("--delay", type=float, default=1.0, help="seconds until the simulated model answers")
+        step.add_argument("--preload-products", type=int, metavar="COUNT",
+                          help="load the product index before the start, which fails unless it holds exactly COUNT")
     step.add_argument("--port", type=int, required=True)
     step = steps.choices["trial"]
     step.add_argument("--seconds", type=float, default=12, help="for each level")
@@ -480,7 +486,7 @@ def main(argv=None) -> int:
     if options.step == "trial":
         return trial(options)
     if options.step == "serve":
-        serve(options.port, options.catalog, options.delay)
+        serve(options.port, options.catalog, options.delay, options.preload_products)
         return 0
     if options.step == "observe":
         return observe(options.pid, options.seconds, options.interval)

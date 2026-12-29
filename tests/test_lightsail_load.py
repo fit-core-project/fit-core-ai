@@ -246,6 +246,43 @@ def test_a_trial_refuses_real_settings_without_repeating_them(name, monkeypatch,
         assert name.upper() in str(stopped.value).upper() and "hidden-value" not in str(stopped.value)
 
 
+@pytest.mark.parametrize("options,expected", [
+    ([], (None, None)), (["--preload-products", "247810"], ("true", "247810")),
+    (["--preload-products", "0"], ("true", "0"))])
+def test_the_product_preload_is_set_in_the_server_process_only_and_after_the_refusal(
+        options, expected, monkeypatch, tmp_path):
+    names = "FITCORE_AI_PRELOAD_PRODUCTS", "FITCORE_AI_EXPECTED_PRODUCTS"
+    for found in load.real_settings():
+        monkeypatch.delenv(found)
+    monkeypatch.chdir(ROOT)
+    (tmp_path / "c").write_bytes(b"synthetic")
+    trial, started, seen = ["trial", "--catalog", str(tmp_path / "c"), *options], [], {}
+
+    async def drive(*_):
+        return {}
+
+    def stop(*_):  # The first step after the settings: nothing is imported or served.
+        seen.update(os.environ)
+        raise SystemExit
+
+    monkeypatch.setattr(load, "drive", drive)
+    monkeypatch.setattr(load, "go_offline", stop)
+    monkeypatch.setattr(subprocess, "Popen", lambda argv, **_: started.append(argv) or mock.Mock())
+    monkeypatch.setattr(sys, "path", [*sys.path])
+    assert load.main(trial) == 0 and load.real_settings() == []
+    [[_, _, *serve]] = started
+    with (mock.patch("dotenv.load_dotenv"), mock.patch.dict(sys.modules), mock.patch.dict(os.environ),
+          pytest.raises(SystemExit)):
+        load.main(serve)
+    assert seen["FITCORE_AI_ISOLATED"] == "true" and tuple(map(seen.get, names)) == expected
+
+    monkeypatch.setenv(names[0], "true")  # From outside it stays refused, with the option as well.
+    for command in (trial, serve):
+        with pytest.raises(SystemExit, match=names[0]):
+            load.main(command)
+    assert len(started) == 1
+
+
 def test_the_server_process_reaches_nothing_but_its_simulated_peers(monkeypatch):
     for owner, name in ((socket.socket, "connect"), (socket.socket, "connect_ex"), (socket, "create_connection"),
                         (socket, "getaddrinfo"), (httpx.HTTPTransport, "handle_request")):
