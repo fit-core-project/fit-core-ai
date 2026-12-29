@@ -204,6 +204,7 @@ def _parser():
         bill_end=r"\s*(?:$|[!?~\n)…ㅋㅎㅠ]|\.(?!\d))",
         after_a_dish=r"(?<!은)(?<!는)(?<!을)(?<!를)(?<!랑)(?<!하고)$",
         **_measure_patterns(dp, qty, left),
+        **_order_free_patterns(dp, qty, dish, ate),
     )
     return dp, SimpleNamespace(**{name: re.compile(pattern, re.IGNORECASE) for name, pattern in patterns.items()})
 
@@ -280,6 +281,53 @@ def _measure_patterns(dp, qty: str, left: str) -> dict[str, str]:
     )
 
 
+def _order_free_patterns(dp, qty: str, dish: str, ate: str) -> dict[str, str]:
+    """The patterns for what may be told in any order: an amount called a mistake, the rest behind what another person took, a leftover,
+    and a drink in the sentence after the sharing."""
+    told, thing = r"(?:말|적|쓴|썼|한|했|입력|기록)[가-힣]*", r"(?:거|건|것|게)(?:은|는|이)?"
+    # "200g은 실수로 적었어" but not "200g은 실수로 먹었어"
+    wrong = (rf"(?:실수(?!로)[가-힣]*|(?:실수로\s*)?잘못\s*(?:{told}|이[가-힣]*|(?:잰|쟀|봤|본)[가-힣]*)"
+             rf"|실수로\s*{told}|(?:틀[려렸린]|착각|오타)[가-힣]*)(?:\s+(?:거|것|건)[가-힣]*)?")
+    really = (rf"(?:(?:실제론|(?:실제로?|진짜로?|정말로?)\s*(?:(?:먹은|마신)\s*)?(?:(?:양|무게)(?:은|는)|건|거는|것은|는)"
+              rf"|맞는\s*(?:건|양은))\s+|{dp._ASIDE}){{0,2}}")
+    right = rf"(?=\s*(?:(?:이|가)\s*(?:맞|정확)|(?:을|를|만)?\s*(?:다\s*)?(?P<ate>{ate})|{dp._COPULA}(?![가-힣])))"
+    now = rf"{dp._SPOKEN_SEP}{really}(?:(?P<again>{dish})\s*)??(?P<new>{qty}){right}"
+    every = r"(?:(?:싹|다|모두|전부|몽땅|마저|혼자서?|남김없이|깨끗이|깨끗하게)\s*)*"
+    i = r"(?<![가-힣])(?:내가|제가|나는|난|저는|(?:나|저)(?=\s*혼자))\s*"
+    rest = (r"(?<![가-힣])(?:나머진|(?:나머지(?:\s*(?:거|건|것)(?![가-힣]))?|남은\s*(?:거|건|것|걸|게)(?![가-힣])"
+            r"|남은\s+(?P<{0}>[가-힣A-Za-z]+?))(?:은|는|을|를)?)\s+")
+    gone = rf"(?P<{{0}}>{ate}|(?:먹어|해)\s?치(?:웠[가-힣]*|우고))"
+    who = (rf"(?<![가-힣])(?:{_PERSON}들?(?:은|는|이|가|께서)|(?!우리|저희|모두|전부|각자|나머지)[가-힣]{{2,4}}(?<![있없하되먹에로때])(?:이|가))"
+           r"\s+(?:먼저\s+)?")
+    took = (r"(?:먼저\s*)?(?:(?:가져|덜어|떼어|떼|챙겨|집어)\s?(?:갔[가-힣]*|가고|가서)|덜(?:었[가-힣]*|고|어서)"
+            r"|(?:(?:덜어|떼어|집어)\s?)?(?:먹(?:었[가-힣]*|고|어서)|드(?:셨[가-힣]*|시고|셔서)|마(?:셨[가-힣]*|시고|셔서)))(?![가-힣])")
+    part = rf"{qty}\s*(?:만|정도|쯤)?\s*(?:을|를)?\s*{took}"
+    return dict(
+        wrong_word=r"실수|잘못|틀[려렸린]|착각|오타",
+        # "200g은 실수고 실제로는 150g 먹었어", "200g이라고 한 건 실수야. 150g이야"
+        called_wrong=rf"(?:(?:(?:아까|방금|처음에?)\s+)?(?:말한|적은|쓴|입력한)\s+)?(?P<was>{qty})\s*(?:(?:(?:을|를)?\s*(?:먹었|마셨)다고|이?라고|으로|로)\s*{told}\s*{thing}|은|는|이|가)?\s*{wrong}{now}",
+        # "200g 먹었어. 실수야, 150g 먹었어"
+        mistaken=rf"(?P<was>{qty})\s*(?:을|를)?\s*(?:먹었|마셨)[가-힣]*[\s.,!~]+(?:아|앗|엇)?[\s.,!~]*(?:(?:이건|그건|방금\s*건)\s*)?"
+                 rf"실수(?:야|예요|에요|였[가-힣]*|네|다)(?![가-힣]){now}",
+        rest_said=r"나머지|나머진|남은",
+        my_rest=rf"{rest.format('again')}{every}{i}{every}{gone.format('ate')}",
+        i_had_rest=rf"{i}{every}{rest.format('again')}{every}{gone.format('ate')}",
+        # "동생이 200g 먼저 먹고 (나는) 불고기 600g 중 나머지는 (내가) 다 먹었어": the order is said behind the part taken of it
+        taken_first=rf"(?P<taken>{who}{part}(?:[\s,.]*{who}{part})*)[\s,.]*(?:(?:그리고|그래서|근데)\s*)?(?P<i>{i})?(?P<food>{dish})\s*"
+                    rf"(?P<of>{qty})\s*(?:중(?:에서?)?|에서)\s*{rest.format('again')}{every}(?P<me>{i})?{every}{gone.format('ate')}",
+        # what somebody else took, in a verb that the rules for the rest read
+        they_took=rf"(?P<who>{who})(?:(?P<food>{dish})\s*(?:(?P<of>{qty})\s*(?:중(?:에서?)?|에서)\s*)?)??(?P<qty>{qty})\s*(?:만|정도|쯤)?\s*(?:을|를)?\s*(?P<took>{took})",
+        # "10개 중에 3개가 남았어", "10개 시켜서 남긴 건 3개야"
+        some_left=rf"(?P<of>{qty}\s*(?:중(?:에서?)?|에서)\s*)(?P<part>{qty})\s*(?:이|가|은|는)?\s*남았(?P<end>어요?|고|는데|지만|다|음|네요?|습니다)(?![가-힣])",
+        left_was=rf"남긴\s*(?:건|거는|것은|게|양은)\s*(?P<part>{qty})\s*(?P<is>{dp._COPULA})(?![가-힣])",
+        # a drink that is one person's, alone in its sentence
+        own_drink=rf"\s*(?:(?:그리고|그\s?다음에?|그\s?후에?|그러고|이어서|나중에|또)[\s,]*)*(?P<drink>[가-힣A-Za-z]+(?:\s[가-힣A-Za-z]+)?)\s*"
+                  rf"(?P<qty>{qty})\s*(?:을|를|은|는)?\s*(?:다\s*)?마(?:셨[가-힣]*|심)[\sㅋㅎㅠ~]*",
+        fizzy=r"탄산|콜라|사이다|소다|환타|펩시|스프라이트|밀키스|웰치스|닥터\s?페퍼|에이드|토닉워터|코크",
+        not_one_persons=r"페트|대용량|대형|큰|소주|맥주|하이볼|칵테일|막걸리",
+    )
+
+
 def _bodies(dp, names) -> dict[str, str]:
     """`_food_bodies` without the "내" that the regex parse leaves in a name ("내 김밥"), and without the food called "개" or "버렸어"
     that it makes of "3개 남겼어 아니 5개" or "3개 버렸어": every count would be one of that food."""
@@ -317,9 +365,77 @@ def spell_out_shares(text: str) -> str:
     "콜라는 혼자 마셨어". Read from the log as it was written, before 하나 becomes "1개"; whose count it is and what is divided stays with
     the rules for the longer forms."""
     _dp, p = _parser()
-    text = p.bill.sub(_without_the_bill, p.contracted.sub(r"\g<whose> 거는", p.apart.sub("혼자", text or "")))
+    text = _say_what_is_left(_give_me_the_rest(text or ""))
+    text = p.bill.sub(_without_the_bill, p.contracted.sub(r"\g<whose> 거는", p.apart.sub("혼자", text)))
     text = p.half_each.sub(lambda m: m.group() if _is_a_half_and_half_dish(m) else "반씩", text)
     return p.bare_left.sub(_in_the_unit_of_the_share, text)
+
+
+def _give_me_the_rest(text: str) -> str:
+    """"내가 나머지를 싹 다 먹었어" -> "나머지는 내가 다 먹었어", and "동생이 200g 먼저 먹고 불고기 600g 중 나머지는 내가 먹었어" -> "불고기 600g 중에 동생이
+    200g 먹고 나머지는 내가 다 먹었어": the order and words in which the parser subtracts what the others took. Only where the eater says
+    that the rest was theirs; "동생이랑 내가 나머지를 먹었어" was shared and stays."""
+    dp, p = _parser()
+    if not p.rest_said.search(text):
+        return text
+    said = now = dp._normalize_number_words(text)
+
+    def is_told(m: re.Match) -> bool:
+        return not (p.unclear.search(m["ate"]) or p.asked.match(m.string, m.end()) or p.and_before.search(m.string, 0, m.start()))
+
+    def mine(m: re.Match) -> str:
+        return f"나머지는 내가 다 {m['ate'] if m['ate'][0] in '먹마' and '치' not in m['ate'] else '먹고' if m['ate'].endswith('고') else '먹었어'}"
+
+    def named_before(m: re.Match) -> bool:
+        return not m["again"] or dp._compact_name(m["again"]) in dp._compact_name(m.string[:m.start()])
+
+    def order_first(m: re.Match) -> str:
+        parts = [part.group().strip() for part in p.count.finditer(m["taken"])]
+        food, of = m["food"], m["of"]
+        if (not (m["i"] or m["me"]) or not is_told(m) or {dp._unit_of(part) for part in parts} != {dp._unit_of(of)}
+                or sum(map(_number, parts)) >= _number(of) or dp._MEAL_TIME_RE.search(food) or p.somebody_named.search(food)
+                or m["again"] and dp._compact_name(m["again"]) not in dp._compact_name(food)):
+            return m.group()
+        known = re.search(rf"{re.escape(food)}\s*{re.escape(of)}", m.string[:m.start()])
+        return f"{'' if known else f'{food} {of} 중에 '}{m['taken'].strip(' ,.')} {mine(m)}"
+
+    def their_part(m: re.Match) -> str:
+        """"동생이 불고기 600g 중에 200g 덜어 먹고" -> "불고기 600g 중에 동생이 200g 먹고": else 200g reads like the eater's part of the 600g."""
+        food, of = m["food"], m["of"]
+        if food and (" " in food and (ord(food.split()[0][-1]) - 0xAC00) % 28 in (4, 8) or dp._MEAL_TIME_RE.search(food)):
+            return m.group()  # "동생이 사온 불고기 600g 중에 200g 먹고": who had the 200g
+        orders = [of] if of else [count.group() for count in p.count.finditer(m.string, 0, m.start())]
+        if not any(dp._unit_of(order) == dp._unit_of(m["qty"]) and _number(order) > _number(m["qty"]) for order in orders):
+            return m.group()  # nothing it was taken of
+        lead = f"{food} {of} 중에 {m['who']}" if of else f"{m['who']}{f'{food} ' if food else ''}"
+        return f"{lead}{m['qty']} {'먹고' if m['took'].endswith(('고', '서')) else '먹었어'}"
+
+    now = p.taken_first.sub(order_first, now)
+    for pattern in (p.my_rest, p.i_had_rest):
+        now = pattern.sub(lambda m: mine(m) if is_told(m) and named_before(m) else m.group(), now)
+    rest = p.my_rest.search(now)
+    if rest and is_told(rest) and named_before(rest):
+        now = p.they_took.sub(their_part, now[:rest.start()]) + now[rest.start():]
+    return text if now == said else now
+
+
+def _say_what_is_left(text: str) -> str:
+    """"만두 10개 중에 3개가 남았어" / "만두 10개 시켜서 남긴 건 3개야" -> "… 3개 남겼어". The latter only when a single count before can be the
+    one it was left of: next to "만두 10개랑 귤 5개" it does not tell which."""
+    dp, p = _parser()
+    if "남았" not in text and "남긴" not in text:
+        return text
+    said = dp._normalize_number_words(text)
+
+    def left(m: re.Match) -> str:
+        orders = [count for count in p.count.finditer(said, 0, m.start()) if dp._unit_of(count.group()) == dp._unit_of(m["part"])]
+        if len(orders) != 1 or _number(orders[0].group()) <= _number(m["part"]) or p.asked.match(said, m.end()):
+            return m.group()
+        return f"{m['part']} {'남기고' if m['is'].endswith('고') else '남겼어'}"
+
+    now = p.left_was.sub(left, said)
+    now = p.some_left.sub(lambda m: m.group() if p.asked.match(m.string, m.end()) else f"{m['of']}{m['part']} 남겼{m['end']}", now)
+    return text if now == said else now
 
 
 def _without_the_bill(bill: re.Match) -> str:
@@ -371,10 +487,33 @@ def _in_the_unit_of_the_share(bare: re.Match) -> str:
 
 # ---------- weights and volumes ----------
 
+def _take_back_the_mistake(text: str) -> str:
+    """"연어 200g 먹었어. 200g은 실수고 실제로는 150g 먹었어" -> "… 200g이 아니라 150g 먹었어", which the parser's corrections read. It is the
+    amount that has to be called a mistake, not the eating ("5개 먹은 건 실수였어", "실수로 먹었어"), and the new one has to be stated as
+    eaten or right, in the same unit and of the same food; else the log stays as it was written."""
+    dp, p = _parser()
+    if not p.wrong_word.search(text):
+        return text
+    said = dp._normalize_number_words(text)
+
+    def corrected(m: re.Match) -> str:
+        was, new, again = m["was"], m["new"], m["again"]
+        one, other = (dp._measure(_number(qty), dp._unit_of(qty)) for qty in (was, new))
+        alike = one[0] == other[0] if one and other else dp._unit_of(was) == dp._unit_of(new)
+        same_food = not again or re.search(rf"{re.escape(again)}\s*{re.escape(was)}", said[:m.end("was")])
+        if not (alike and same_food) or m["ate"] and p.unclear.search(m["ate"]) or p.asked.match(said, m.end("ate") if m["ate"] else m.end()):
+            return m.group()
+        return f"{was} 먹었어. 아니 {new}" if m.re is p.mistaken else f"{was}이 아니라 {new}"
+
+    now = p.mistaken.sub(corrected, p.called_wrong.sub(corrected, said))
+    return text if now == said else now
+
+
 def spell_out_measures(text: str, *, add_up: bool = True) -> str:
     """A written weight or volume in the words the parser reads: "연어(180g)" / "연어 약 180g" -> "연어 180g", "200g → 170g" /
     "200g 먹었어. 다시 보니 170g이었어" -> "200g … 아니 170g", "500ml에서 200ml만" -> "500ml 중에서 200ml만", "100g 먹고 50g 더" -> "150g".
     A text without such wording is returned as it is. `add_up`: False when the log already lists the servings one by one."""
+    text = _take_back_the_mistake(text or "")
     if not re.search(r"\d|[십백천]", text or ""):
         return text or ""
     dp, p = _parser()
@@ -1264,8 +1403,33 @@ def restate_portions(text: str, names) -> str:
         out = p.workout_done.sub("", out)
     out = _own_part_first(_own_dishes(out, foods), foods)
     if dp._share_divisor(out) != 1.0:
-        out = _count_behind_food(_split_evenly(out, foods, bodies), foods)
+        out = _count_behind_food(_split_evenly(_own_drink_after_sharing(out, foods), foods, bodies), foods)
     return text if out == said else out
+
+
+def _own_drink_after_sharing(text: str, foods: re.Pattern) -> str:
+    """"둘이서 피자 1판 나눠 먹었어. 탄산수 1병 마셨어" -> "…. 나는 탄산수 1병 마셨어": the sharing ended with its sentence. Only for a soft drink of
+    one person's size in a sentence of its own, behind a sentence that tells what was shared and eaten, and when nothing later is shared.
+    "콜라 2병", "콜라 1.5L" and "소주 1병" may be the table's, and so may what follows "둘이서 저녁 먹었어."."""
+    dp, p = _parser()
+    ends = [*(stop.end() for stop in p.sentence_end.finditer(text)), len(text)]
+    sentences = list(zip([0, *ends], ends))
+    shared = [n for n, (begin, end) in enumerate(sentences) if dp._TOGETHER_RE.search(text, begin, end) or p.company.search(text, begin, end)]
+    if len(shared) != 1:
+        return text
+    begin, end = sentences[shared[0]]
+    if not (foods.search(text, begin, end) and p.count.search(text, begin, end) and dp._ATE_RE.search(text, begin, end)):
+        return text
+    for begin, end in reversed(sentences[shared[0] + 1:]):
+        drink = p.own_drink.fullmatch(text[begin:end].rstrip(".!\n"))
+        if drink is None or not p.fizzy.search(drink["drink"]) or p.not_one_persons.search(drink["drink"]):
+            continue
+        food, number, unit = foods.search(drink["drink"]), _number(drink["qty"]), dp._unit_of(drink["qty"])
+        size = dp._measure(number, unit)
+        if food and food.end() == len(drink["drink"]) and (size[1] <= 500 if size else number == 1 and unit in ("캔", "병", "잔", "컵")):
+            at = begin + drink.start("drink")
+            text = f"{text[:at]}나는 {text[at:]}"
+    return text
 
 
 def _without_workout_company(text: str, foods: re.Pattern, bodies: dict) -> str:

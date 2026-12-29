@@ -21,6 +21,7 @@ from typing import Optional
 
 from engines.food.catalog import CATALOG
 
+from .food_canonical_index import _VARIETY_QUALIFIER_RE
 from .food_units import (
     _BARE_COUNT_MAX,
     _LIQUID_NAME_RE,
@@ -324,6 +325,169 @@ def _names_a_brand(food_name: str) -> bool:
     return not (len(first) >= 3 and any(k.startswith(first) and len(k) > len(first) for k in _dish_prefix_keys()))
 
 
+# --- Fresh produce -------------------------------------------------------------------------------
+# "유기농 당근", "햇사과", "골드키위" name a grocery. The index has juices, cakes, sweets and ice creams
+# under the same words, so such a name takes a row only when the row is that produce itself.
+_TUBER_CATEGORY = "감자 및 전분류"
+_NUT_CATEGORY = "견과 및 종실류"
+_AS_EATEN_STATES = frozenset({"생것", "데친것", "찐것", "삶은것", "구운것", "얼린것"})
+_NUT_STATES = _AS_EATEN_STATES | {"말린것", "볶은것"}
+# Rows that can be the produce itself: washed / cut / frozen packs. A drink or an ice cream called
+# "골드키위" may have the energy of the fruit, so the category decides before the numbers do.
+_PRODUCE_PACK_CATEGORIES = ("농산가공식품류", "즉석식품류")
+# Everyday spellings the catalog does not list.
+_PRODUCE_SPELLINGS = {"샐러리": "셀러리", "메론": "멜론", "감귤": "귤"}
+# Words that describe produce without making another food of it: origin, farming, condition, grade.
+# Drying, frying, pickling, juicing … are not here: those names do ask for a processed food.
+_PRODUCE_DESCRIBING_WORDS = frozenset({
+    "국산", "국내산", "수입", "수입산", "제주", "제주도", "해남", "성주", "청송", "충주", "영주", "의성", "나주", "논산", "강원도",
+    "유기농", "유기재배", "무농약", "저농약", "친환경", "저탄소", "노지", "하우스", "농장", "산지직송", "햇", "제철",
+    "생", "신선", "냉장", "냉동", "세척", "손질", "깐", "썬", "찐", "군", "완숙",
+    "미니", "베이비", "꼬마", "왕", "특대", "큰", "알", "통", "못난이", "고당도", "당도", "꿀", "납작", "골드", "그린", "레드",
+    *_CONTEXT_WORDS, *_STORES,
+})
+_PRODUCE_PART_WORDS = ("한조각", "반조각", "조각", "반쪽", "한쪽", "반개", "한개", "반", "쪽")
+# Cut fruit and vegetables are still fresh; a cut tuber (고구마스틱) is a fried snack.
+_PRODUCE_CUT_WORDS = ("스틱", "슬라이스", "큐브", "채")
+_ORIGIN_RE = re.compile(r"[가-힣]{2,4}산")  # 필리핀산
+# "신선한", "잘익은", "못생긴", "구운" describe too, unless the verb makes another food or a drink of it
+_ADNOMINAL_RE = re.compile(r"(?!.*(?:마시|먹|갈|짜|말린|볶|튀긴|절인|졸인|조린|담근|담은|우린|넣은|들어|쏘는))"
+                           r"[가-힣]+[한은는운린친긴른]")
+
+
+@dataclass(frozen=True)
+class _Produce:
+    food: str  # the catalog's representative name
+    kcal_min: float
+    kcal_max: float
+    category: str
+
+
+@lru_cache(maxsize=2)
+def _produce_catalog(path: Path) -> tuple[dict[str, _Produce], frozenset[str]]:
+    """Fruit, vegetables, tubers and nuts of the raw-ingredient rows by every name the catalog has for
+    them (rep_name, its parenthetical, varieties, search aliases), and all their variety words."""
+    rows: list[tuple[str, str, list[str], float]] = []
+    if not path.exists():
+        return {}, frozenset()
+    with path.open(encoding="utf-8-sig") as handle:
+        for row in csv.DictReader(handle):
+            category = row.get("major_category") or ""
+            if not (row.get("data_type") or "").startswith("원재료") or not (
+                    category in _PRODUCE_CATEGORIES or category in (_TUBER_CATEGORY, "버섯류")):
+                continue
+            words = re.sub(r"\([^)]*\)", " ", row.get("name") or "").split()
+            if not words or words[-1] not in (_NUT_STATES if category == _NUT_CATEGORY else _AS_EATEN_STATES):
+                continue  # juice, powder, pickles and starch are products of the produce
+            try:
+                rows.append((row.get("rep_name") or "", category, words, float(row.get("kcal") or "")))
+            except ValueError:
+                continue
+    # 당면 has a boiled row too, but nothing fresh; the stems of 고구마 are a vegetable of their own
+    tubers = {rep for rep, category, words, _ in rows if category == _TUBER_CATEGORY and words[-1] == "생것"}
+    reps = {rep for rep, *_ in rows}
+    energy: dict[str, list[float]] = {}
+    names: dict[str, str] = {}
+    varieties: dict[str, str] = {}
+    described: set[str] = set()
+    categories: dict[str, str] = {}
+    for rep, category, words, kcal in rows:
+        food = _norm_key(rep)
+        if not food or (rep in tubers) != (category == _TUBER_CATEGORY):
+            continue
+        if " " in rep and rep.split()[0] in reps:
+            continue  # 도토리 국수 is made of 도토리
+        energy.setdefault(food, []).append(kcal)
+        categories[food] = category
+        names[food] = food
+        for alias in re.findall(r"\(([^)]*)\)", rep):
+            names.setdefault(_norm_key(alias), food)
+        if len(words) == 3 and words[2] == "생것":  # 귤 한라봉 생것, 키위 골드 생것
+            variety = _norm_key(words[1])
+            described.add(variety)
+            if len(variety) >= 2 and not _VARIETY_QUALIFIER_RE.match(words[1]):
+                varieties.setdefault(variety, food)
+    from .food_query_normalization import FOOD_SEARCH_ALIAS_RULES
+    names = {**varieties, **names}
+    for alias, target in [*_PRODUCE_SPELLINGS.items(), *FOOD_SEARCH_ALIAS_RULES.items()]:
+        words = str(target).split()
+        named = names.get(_norm_key(str(target))) or (
+            names.get(_norm_key(words[0])) if len(words) > 1 and words[-1] in _AS_EATEN_STATES else None)
+        if named:
+            names.setdefault(_norm_key(alias), named)
+    heads = {name: _Produce(food, min(energy[food]), max(energy[food]), categories[food])
+             for name, food in names.items() if name}
+    return heads, frozenset(w for w in described | set(heads) if w)
+
+
+def _is_product_line(word: str) -> bool:
+    """A describing-looking word that is a brand ("자연은", "카프리썬"): a maker's name, or the start of
+    several labels most of which one maker sells. Many makers sell something "신선한"."""
+    makers = [p.maker_root for k, p in _processed_index().items() if k.startswith(word) and p.maker_root]
+    roots = [m[:2] for m in makers]
+    return word in makers or (len(roots) >= 3 and max(map(roots.count, set(roots))) >= 0.5 * len(roots))
+
+
+def _only_describes(word: str, varieties: frozenset[str]) -> bool:
+    if not word or _ORIGIN_RE.fullmatch(word):
+        return True
+    for i in range(len(word), 0, -1):
+        start = word[:i]
+        if (start in _PRODUCE_DESCRIBING_WORDS or start in varieties) and _only_describes(word[i:], varieties):
+            return True
+    return any(_ADNOMINAL_RE.fullmatch(word[:i]) and _only_describes(word[i:], varieties)
+               and not _is_product_line(word[:i]) for i in range(2, len(word) + 1))
+
+
+def _plain_produce(food_name: Optional[str]) -> Optional[_Produce]:
+    """The produce a name means when every other word only describes it: "제주 당근", "깎은 사과 반쪽".
+    None for anything else: a form (주스, 칩, 케이크), a brand or an unknown word."""
+    from .food_query_normalization import translate_english_food_name
+    heads, varieties = _produce_catalog(GENERIC_FOOD_CSV)
+    text = re.sub(r"[\(\[\{（【].*?[\)\]\}）】]", " ", translate_english_food_name(food_name) or food_name or "")
+    words = [w for w in map(_norm_key, text.split()) if w]
+    for tokens in (words, ["".join(words)]):  # "샤인 머스캣" is one name in two words
+        tokens, cut = list(tokens), False
+        while tokens:
+            last = tokens[-1]
+            start = next((i for i in range(len(last)) if last[i:] in heads), None)
+            if start is not None:
+                produce = heads[last[start:]]
+                before = [*tokens[:-1], last[:start]]
+                if cut and produce.category == _TUBER_CATEGORY:
+                    break
+                if produce.category == _NUT_CATEGORY and any("꿀" in w for w in before):
+                    break  # 꿀사과 is a sweet apple, 꿀땅콩 are peanuts in honey
+                if all(_only_describes(w, varieties) for w in before):
+                    return produce
+                break
+            part = next((w for w in _PRODUCE_PART_WORDS + _PRODUCE_CUT_WORDS if last.endswith(w)), None)
+            if part is None:
+                break
+            cut = cut or part in _PRODUCE_CUT_WORDS
+            tokens[-1:] = [last[:-len(part)]] if last != part else []
+    return None
+
+
+def _may_stand_for(food_name: Optional[str], product: IndexedProduct, drunk: bool = False) -> bool:
+    """Whether `product` can be what `food_name` means. A name that is only fresh produce takes a pack of
+    the same produce with the energy the catalog has for it, or a drink when the unit says it was drunk;
+    the bare flavour of a produce ("사과맛") names no product at all."""
+    produce = _plain_produce(food_name)
+    if produce is None:
+        key = _norm_key(food_name or "")
+        return not (key.endswith(("맛", "향")) and _plain_produce(key[:-1]))
+    if drunk and product.category_lv3 in _DRINK_CATEGORIES:
+        return True
+    # (roasted nuts are registered as snacks, and no drink or sweet of a nut has the energy of the nut)
+    if product.category_lv3 not in _PRODUCE_PACK_CATEGORIES and produce.category != _NUT_CATEGORY:
+        return False
+    same = _plain_produce(product.name)
+    # varieties and label rounding differ by a few kcal; added sugar, oil or drying by far more
+    return (same is not None and same.food == produce.food
+            and 0.75 * produce.kcal_min - 15.0 <= product.kcal_100 <= 1.25 * produce.kcal_max + 15.0)
+
+
 _FLAVOUR_WORDS = {
     "딸기": "스트로베리", "포도": "그레이프", "청포도": "화이트그레이프", "사과": "애플", "복숭아": "피치",
     "오렌지": "오렌지", "망고": "망고", "레몬": "레몬", "초코": "초콜릿", "바닐라": "바닐라",
@@ -342,11 +506,18 @@ def _flavour_variants(key: str) -> list[str]:
     return [v for v in dict.fromkeys(out) if v and v != key]
 
 
-def find_processed_product(food_name: Optional[str], allow_single_line: bool = True) -> Optional[IndexedProduct]:
+def find_processed_product(food_name: Optional[str], allow_single_line: bool = True,
+                           drunk: bool = False) -> Optional[IndexedProduct]:
     """Exact normalised name, else the plain variant of a product family ("몽쉘" -> 몽쉘 오리지널).
 
-    Only for brand / product names: a generic food word never resolves here.
+    Only for brand / product names: a generic food word never resolves here, and fresh produce only to a
+    pack of that produce. `drunk`: the logged unit is one of a drink ("골드키위 1병").
     """
+    hit = _find_index_row(food_name, allow_single_line)
+    return hit if hit is not None and _may_stand_for(food_name, hit, drunk) else None
+
+
+def _find_index_row(food_name: Optional[str], allow_single_line: bool) -> Optional[IndexedProduct]:
     key = _norm_key(food_name or "")
     if len(key) < 2 or _is_generic_query(food_name or ""):
         return None
@@ -570,7 +741,9 @@ def product_nutrition(food_name: Optional[str], amount, unit: Optional[str],
         qty, u = resolve_portion_grams(food_name, qty, u), "g"
     product, size = _match_label(food_name)
     if product is None:
-        indexed = find_processed_product(food_name, allow_single_line=allow_single_line)
+        # (a 캔 or a 컵 may hold the fruit itself)
+        indexed = find_processed_product(food_name, allow_single_line=allow_single_line,
+                                         drunk=is_volume or u in {"병", "잔"})
         if indexed is None:
             return None
         if is_volume and _is_powder_drink(indexed):
@@ -663,6 +836,9 @@ def product_family_density(food_name: Optional[str]) -> Optional[dict]:
         rows = _family_rows(key)
         if not rows:
             rows = _few_contained_rows(food_name or "")
+        if _plain_produce(food_name) or key.endswith(("맛", "향")):
+            # the median of the juices, chips and jams of a fruit is not the fruit
+            rows = [p for p in rows if _may_stand_for(food_name, p)]
         if not rows:
             return None
         kcals = [p.kcal_100 for p in rows]

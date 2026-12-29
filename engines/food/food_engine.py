@@ -1590,6 +1590,19 @@ class FoodSearchEngine:
         if not search_queries:
             return None
 
+        # An explicitly named fresh variety is stronger evidence than a related drink or prepared dish.
+        lookup = self._csv_lookup() if self._vector_store is not None else None
+        if lookup and (_read_state(food_name) or _name_key(food_name) in lookup.produce):
+            # Keep a confirmed cooking state even when vectors yield no admissible row.
+            # If several cultivars fit, the vector ranking may still choose among them.
+            stated = lookup.split_state(food_name)
+            matching = lookup.rows_in_state(*stated, _qualifiers(food_name)) if stated else []
+            record = self._match_csv_row(analysis, search_queries, unit)
+            if record and (not matching or len(matching) == 1):
+                return self._nutrition_result(
+                    dict(record.metadata), 1.0, analysis.normalized_query, food_name, amount, unit, small_portion,
+                    whole_name=True)
+
         result_groups = None
         if self._vector_store is not None:
             try:
