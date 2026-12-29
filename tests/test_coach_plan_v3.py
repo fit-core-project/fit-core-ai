@@ -491,7 +491,7 @@ def test_the_capability_needs_the_token(readiness):  # noqa: F811
     _, response = readiness("y" * 32)
     assert response.status_code == 403 and "x-fitcore-coach-plan-v3" not in response.headers
 
-@pytest.mark.parametrize("slot", ["미확인조건", "미확인수량"])
+@pytest.mark.parametrize("slot", list(coach_plan_v3._GAPS))
 def test_anonymous_conditions_are_not_values(slot):
     asked = coach_plan_v3.parse_request({**BODY, "terms": ["운동", slot, "기록"]})
     rendered = coach_plan_v3.render(asked)
