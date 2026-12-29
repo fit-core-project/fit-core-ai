@@ -20,7 +20,7 @@ from starlette.responses import JSONResponse
 
 from database import get_db
 from dev_logs import dev_log_buffer, install_stdout_capture
-from engines.ai_budget import InternalAiAccess
+from engines.ai_budget import InternalAiAccess, _current as current_hold
 from engines.db_queries import get_recent_sets, get_user_profile_context
 from engines.log_redaction import sanitize_exception_for_log, summarize_text_for_log
 from engines.llm_router import resolve_llm_provider
@@ -45,6 +45,9 @@ logger = logging.getLogger(__name__)
 
 whisper_model = None
 supplement_rag = None
+
+# Either one selects the exercise catalog file, even when it is empty.
+_CATALOG_ENV = ("FITCORE_AI_EXERCISE_CATALOG_PATH", "FITCORE_AI_EXERCISE_CATALOG_SHA256")
 
 
 def get_supplement_engine() -> SupplementRAGEngine:
@@ -178,13 +181,39 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
     return JSONResponse(status_code=422, content={"detail": sanitized_errors})
 
 
+def _catalog_mode_context(raw_context: dict | None, user_id: str | None):
+    """The profile and recent sets that the backend sent, once the caller and the catalog file are verified."""
+    # The middleware admits keyless local development without a token. Only a verified token leaves a hold.
+    if current_hold.get() is None:
+        raise HTTPException(status_code=403, detail="Forbidden")
+    from engines.exercise_catalog import configured_catalog
+    from engines.routine_context import parse_routine_context
+
+    if not configured_catalog():
+        raise RuntimeError("Exercise catalog unavailable")
+    try:
+        return parse_routine_context(raw_context, user_id)
+    except ValueError:
+        # Personal data: the caller learns that it was refused, and the log learns nothing.
+        raise HTTPException(status_code=422, detail="Invalid routine context") from None
+
+
 @app.post("/api/ai/generate-routine", response_model=RoutineDraftResponse, response_model_by_alias=True)
 def api_generate_routine(req: RoutineRequest, db: Session = Depends(get_db)):
     try:
         logger.info("[routine generation request]")
+        raw_context = getattr(req, "routine_context", None)
+        if raw_context is not None:
+            req.routine_context = None  # Nothing after this may see it. Without a catalog file it is ignored.
+        if any(name in os.environ for name in _CATALOG_ENV):
+            profile, recent_sets = _catalog_mode_context(raw_context, req.user_id)
+            # No session: a missing profile or history must never be looked up in SQL instead.
+            return generate_smart_routine(req, None, profile=profile, recent_sets=recent_sets)
         profile = get_user_profile_context(db, req.user_id)
         recent_sets = get_recent_sets(db, req.user_id)
         return generate_smart_routine(req, db, profile=profile, recent_sets=recent_sets)
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.error(f"[Routine Error] {sanitize_exception_for_log(exc)}")
         raise HTTPException(status_code=500, detail="Routine generation unavailable") from None
