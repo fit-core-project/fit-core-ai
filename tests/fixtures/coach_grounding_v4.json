@@ -1,0 +1,105 @@
+{
+  "prefix": [
+    "",
+    "먼저 살펴볼 ",
+    "이어서 볼 ",
+    "함께 확인할 ",
+    "비교할 ",
+    "정리할 "
+  ],
+  "nouns": {
+    "GUIDE": [
+      "이용 방법",
+      "화면 안내",
+      "사용 순서"
+    ],
+    "PT_BALANCE": [
+      "PT 잔여 횟수",
+      "남은 수업"
+    ],
+    "PT_UNSCHEDULED": [
+      "예약 대기 현황",
+      "일정 확인이 필요한 회원"
+    ],
+    "INACTIVE": [
+      "운동 공백",
+      "최근 활동"
+    ],
+    "AGENDA": [
+      "수업 일정",
+      "PT 예약"
+    ],
+    "ATTENDANCE": [
+      "수업 출석",
+      "출석 현황"
+    ],
+    "WORKOUT_DATES": [
+      "운동 날짜",
+      "운동 기록"
+    ],
+    "BENCH_TREND": [
+      "벤치프레스 추이",
+      "벤치프레스 기록"
+    ],
+    "PLATEAU": [
+      "운동 추이",
+      "정체 여부"
+    ],
+    "CALORIE_DEFICIT": [
+      "열량 균형",
+      "칼로리 적자"
+    ],
+    "PROTEIN_GOAL": [
+      "단백질 목표",
+      "단백질 섭취"
+    ],
+    "BODY_TREND": [
+      "체성분 추이",
+      "신체 기록"
+    ],
+    "LOW_ATTENDANCE": [
+      "출석률 비교",
+      "출석 현황"
+    ],
+    "ROSTER_PLATEAU": [
+      "운동 추이 비교",
+      "회원별 정체 여부"
+    ]
+  },
+  "suffix": [
+    "",
+    " 요약",
+    " 확인",
+    " 살펴보기"
+  ],
+  "closing": [
+    "",
+    "항목별로 조회 기간을 확인해 주세요.",
+    "자세한 절차는 연결된 안내에서 확인할 수 있어요.",
+    "비교할 때는 각 기록의 기간을 함께 확인해 주세요."
+  ],
+  "guides": {
+    "member-code": "참여 코드로 회원 초대하기",
+    "member-approve": "회원 신청을 승인해 연결하거나 거절하기",
+    "member-capacity": "정원, 연결된 회원 수, 남은 자리 확인하기",
+    "member-disconnect": "회원 연결 해제하기",
+    "routine-invite": "루틴 초대 코드로 회원에게 루틴 보내기",
+    "routine-invite-recall": "보낸 루틴 초대 회수하기",
+    "shared-records": "회원이 공유한 기록 보기",
+    "share-comment": "공유한 기록에 코멘트 남기기",
+    "routine-schedule": "루틴 일정 제안하기",
+    "routine-schedule-withdraw": "루틴 일정 제안 철회하기",
+    "coaching-notices": "코칭 알림 확인하기",
+    "pt-propose": "PT 일정 제안하기",
+    "pt-change": "PT 일정 변경하거나 취소하기",
+    "pt-session-summary": "PT 남은 횟수와 수업 현황 확인하기",
+    "pt-session-grant": "PT 횟수 등록하거나 연장하기",
+    "pt-session-record": "끝난 PT 수업을 완료나 불참으로 기록하기",
+    "pt-session-correct": "PT 수업 기록 정정하기",
+    "helper-ask": "코치 도우미에게 사용법 묻기",
+    "helper-workouts": "코치 도우미에서 공유한 운동 날짜 확인하기",
+    "helper-energy": "코치 도우미에서 에너지 적자 확인하기",
+    "helper-pt-schedule": "코치 도우미에서 PT 일정 확인하기",
+    "helper-pt-sessions": "코치 도우미에서 PT 수업 요약 보기"
+  }
+}
