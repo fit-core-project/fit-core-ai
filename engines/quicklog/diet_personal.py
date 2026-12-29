@@ -203,8 +203,64 @@ def _parser():
              rf"|(?(bill)(?<![가-힣])(?:내|제|{_PERSON}|[가-힣]{{2,4}}?)(?:이|가)\s*(?:다\s*)?(?:{paid}|{did}(?![가-힣]))|(?!)))",
         bill_end=r"\s*(?:$|[!?~\n)…ㅋㅎㅠ]|\.(?!\d))",
         after_a_dish=r"(?<!은)(?<!는)(?<!을)(?<!를)(?<!랑)(?<!하고)$",
+        **_measure_patterns(dp, qty, left),
     )
     return dp, SimpleNamespace(**{name: re.compile(pattern, re.IGNORECASE) for name, pattern in patterns.items()})
+
+
+def _measure_patterns(dp, qty: str, left: str) -> dict[str, str]:
+    """The patterns of `spell_out_measures`. Whether a count is a weight or volume is checked in the code."""
+    end, about = dp._UNIT_END, r"(?:정도|쯤)"
+    had = r"(?:먹(?!으려|을)|마[시셨신심셔])"
+    nutrient = r"(?<![가-힣])(?:단백질|탄수화물|지방|당류?|식이섬유|나트륨|카페인|콜레스테롤|칼슘)(?:은|는|이|가|을)?\s*(?:약\s*)?"
+    weight = r"(?P<content>\d+(?:\.\d+)?\s*(?:mg|g|㎎|밀리그램|그램|그람))(?![A-Za-z])"
+    per = r"(?<![\d.])\d+(?:\.\d+)?\s*(?:g|ml|그램)\s*당\s*"
+    also = r"(?:(?:또|다시|나중에|이따가?|조금|좀|바로)\s*)*"
+    either = rf"(?:이?나|인지|\s*(?:아니면|또는|혹은)|\s*(?:을|를)?\s*{had}[가-힣]*(?:나|는지|던가))\s*,?\s*"
+    return dict(
+        # what is in the food, not how much of it was eaten: "단백질 30g 들어있는 쉐이크", "(단백질 20g)", "100g당 165kcal인"
+        content=rf"(?:{per})?{nutrient}{weight}\s*(?:{about}\s*)?"
+                r"(?:(?:이|가)?\s*(?:들어\s?있는|들어간|들은|든|함유된?|포함된)|인|짜리)(?![가-힣])\s*",
+        content_aside=rf"\s?\(\s*{nutrient}{weight}[^()\d]{{0,8}}\)",
+        content_per=rf"{per}(?:약\s*)?\d[\d,.]*\s*(?:kcal|칼로리|[백천만]*\s*원)\s*(?:이?고|인|짜리|하는)?(?![가-힣])\s*",
+        nutrient_end=rf"{nutrient}$",
+        roughly=rf"(?<![가-힣])(?:약|대략|대충|거의|얼추)\s*(?=(?P<qty>{qty}))",
+        # "연어 무게는 180g", "내가 먹은 양은 180g"; a bare 양 may be lamb
+        weight_label=rf"(?<=[가-힣A-Za-z,.!?)]\s)(?:(?<=(?P<ate>먹은|마신)\s)|(?:총\s*)?)(?:(?:무게|중량|분량)(?:은|는|이|가|로)?|양(?:은|이|으로))\s*"
+                     rf"(?=(?P<qty>{qty}))",
+        labelled=rf"(?<=[가-힣A-Za-z])[^\S\n]{{0,3}}[:：][^\S\n]{{0,3}}(?=(?P<qty>{qty}){end})",
+        in_brackets=rf"(?<=[가-힣A-Za-z])\s?\(\s*(?:(?:약|대략|총)\s*)?(?P<qty>{qty})\s*{about}?\s*\)(?P<verb>(?=먹|마))?",
+        weighed_piece=rf"(?:(?:(?<![A-Za-z\d.])1|(?<![가-힣])한)\s*(?:{dp._UNIT_WORDS})|(?<![가-힣])하나)"
+                      rf"\s?\(\s*(?:(?:약|대략|총)\s*)?(?P<qty>{qty})\s*{about}?\s*\)(?P<verb>(?=먹|마))?",
+        # the amount written down first, then the right one
+        arrow=rf"(?P<old>{qty})\s*(?:→|➡️?|⇒|-{{1,2}}>|=>)\s*(?=(?P<new>{qty}){end})",
+        said_as=rf"(?P<old>{qty})\s*(?:(?:이?라고|으로|로)\s*(?:적었|썼|말했|입력했|기록했|적어\s?놨)|(?:인|먹은|마신)\s*줄\s*알았)"
+                rf"(?:는데|지만|다가?)[\s,.]*(?=(?P<marked>아니\s)?{dp._ASIDE}(?P<new>{qty}))",
+        checked=r"(?<![가-힣])(?:(?:근데|그런데)\s*)?(?:(?:다시\s*)?(?:재|달아|확인해|계산해|측정해)\s?(?:보니까?|봤더니|보았더니)"
+                r"|다시\s*(?:보니까?|봤더니)|사실은?|실은|실제로는?|정확히는?|정확하게는?)[\s,]+"
+                rf"(?:{dp._SUBJECT}\s*)?(?=(?:[가-힣A-Za-z]+\s+){{0,2}}(?P<new>{qty}){dp._COPULA}(?![가-힣]))",
+        marker_end=rf"(?:{dp._RETRACTION}){dp._SPOKEN_SEP}$",
+        # a part of that amount
+        out_of=rf"(?P<of>{qty})에서\s*(?=(?P<part>{qty})\s*(?:(?:만|을|를)|{about}만?)?\s*(?:다\s*)?{had})",
+        of_which_left=rf"(?P<of>{qty})(?:인데|이?였는데|이었는데|이?고)[\s,]*(?:그\s?중에?서?\s*)?(?=(?P<part>{qty})\s*(?:은|는|을|를|만|{about})?\s*{left})",
+        less=rf"(?P<of>{qty})\s*(?:에서|중에?서?)\s*(?P<part>{qty})\s*(?:은|는|을|를|만|{about})?\s*"
+             r"(?:덜\s*(?:먹었|마셨)(?P<told>[가-힣]*)|(?:덜어\s?(?:내|놓|두)|덜)고(?:\s*(?:먹었|마셨)[가-힣]*)?)",
+        # more of it
+        times=rf"(?P<qty>{qty})\s*씩\s*(?P<n>\d{{1,2}}|두|세|네|다섯)\s*(?:번|회|차례|끼)(?:에)?(?![가-힣])",
+        and_more=rf"(?P<qty>{qty})\s*(?:을|를)?\s*(?:먹|마시|먹었|마셨)(?:고|는데|다가)\s*(?:나서\s*)?{also}(?P<more>{qty})\s*(?:을|를)?\s*(?:더|추가로)\s*(?={had})",
+        # no single amount: "100~150g", "150g인지 200g인지", "150g이나 200g", "몇백 g"
+        between=rf"(?<![A-Za-z\d./])(?P<low>\d+(?:\.\d+)?)\s*(?P<unit>{dp._UNIT_WORDS})?\s*{about}?\s*(?:[~∼〜～–]|-(?!>))\s*(?P<high>{qty})(?={end})",
+        either_or=rf"(?P<low>{qty}){either}(?P<high>{qty})(?:인지(?:\s*(?:잘\s*)?(?:모르|헷갈)[가-힣]*)?|(?:\s*(?:을|를)?\s*{had}[가-힣]*(?:나|는지|던가)(?![가-힣])))?",
+        total=rf"(?<![가-힣])(?:총|도합|합계|합쳐서?|합해서?|통틀어서?|다\s*해서)\s*(?:약\s*)?(?P<qty>{qty})(?={end})",
+        listed_and=r"(?:이랑|랑|하고|과|와)\s+(?=\S)|\s*,\s*|\s+및\s+",
+        some=rf"(?<![가-힣])(?:몇\s*[십백천]?|수[십백천])\s*{dp.MEASURE_UNIT_PATTERN}(?![A-Za-z])",
+        corrected_next=rf"{dp._RETRACTED_TAIL}(?:{dp._RETRACTION}){dp._SPOKEN_SEP}{dp._ASIDE}{qty}",
+        each=r"[\s,]*(?:은|는|을|를|도)?\s*(?:(?P<each>각각|각자|각|\d개\s*다)\s*)?(?P<qty>" + qty + r")\s*(?P<per>씩)?",
+        next_food=r"(?:이랑|랑|하고|과|와|및|,)\s*",
+        # "(연어, 두부) 먹었는데 순서대로 (180g, 90g)"
+        in_order=rf"[\s,:]*(?:은|는|을|를|도)?\s*(?:{had}[가-힣]*(?:고|는데|다|어)[\s,.]*)?(?:(?:각각|각자|순서대로|차례(?:대)?로)\s*)?"
+                 rf"(?P<counts>{qty}(?:\s*(?:,|/|이랑|랑|하고|과|와)\s*{qty})+)",
+    )
 
 
 def _bodies(dp, names) -> dict[str, str]:
@@ -288,6 +344,197 @@ def _in_the_unit_of_the_share(bare: re.Match) -> str:
             or not dp._names_no_food(p.me_or_mine.sub(" ", dp._SHARED_OUT_RE.sub(" ", dp._ATE_RE.sub(" ", between))))):
         return bare.group()
     return f"{number}{unit}"
+
+
+# ---------- weights and volumes ----------
+
+def spell_out_measures(text: str, *, add_up: bool = True) -> str:
+    """A written weight or volume in the words the parser reads: "연어(180g)" / "연어 약 180g" -> "연어 180g", "200g → 170g" /
+    "200g 먹었어. 다시 보니 170g이었어" -> "200g … 아니 170g", "500ml에서 200ml만" -> "500ml 중에서 200ml만", "100g 먹고 50g 더" -> "150g".
+    A text without such wording is returned as it is. `add_up`: False when the log already lists the servings one by one."""
+    if not re.search(r"\d|[십백천]", text or ""):
+        return text or ""
+    dp, p = _parser()
+    said = dp._measures_in_digits(text)
+
+    def measured(qty: str) -> tuple[str, float] | None:
+        return dp._measure(_number(qty), dp._unit_of(qty))
+
+    def alike(a: str, b: str) -> bool:
+        one, other = measured(a), measured(b)
+        return one[0] == other[0] if one and other else dp._unit_of(a) == dp._unit_of(b)
+
+    def bracketed(m: re.Match) -> str:
+        if not measured(m["qty"]) or p.count_end.search(dp._normalize_number_words(said[max(0, m.start() - 24):m.start()])):
+            return m.group()  # "2팩(200g)": each of them or both
+        return f" {m['qty']}{' ' if m['verb'] is not None else ''}"
+
+    def corrected(m: re.Match) -> str:
+        if not alike(m["old"], m["new"]) or dp._METRIC_RE.search(said, max(0, m.start() - 16), m.start()):
+            return m.group()  # "체중 72kg → 71kg"
+        return f"{m['old']} {'' if m.groupdict().get('marked') else '아니 '}"
+
+    def checked(m: re.Match) -> str:
+        before = [count.group() for count in p.count.finditer(said, 0, m.start())]
+        if not any(alike(count.strip(), m["new"]) for count in before) or p.marker_end.search(said, max(0, m.start() - 16), m.start()):
+            return m.group()
+        return "아니 "
+
+    def added(m: re.Match) -> str:
+        first, more = measured(m["qty"]), measured(m["more"])
+        if not (first and more and first[0] == more[0]):
+            return m.group()
+        return f"{dp._fmt_number(first[1] + more[1])}{first[0]} "
+
+    said = p.content_per.sub("", p.content.sub("", p.content_aside.sub("", said)))
+    said = p.roughly.sub(lambda m: "" if measured(m["qty"]) else m.group(), said)
+    said = p.weight_label.sub(lambda m: m.group() if not measured(m["qty"]) else "건 " if m["ate"] else "", said)
+    said = p.labelled.sub(lambda m: m.group() if p.nutrient_end.search(said[max(0, m.start() - 8):m.start()]) else " ", said)
+    said = p.weighed_piece.sub(lambda m: f"{m['qty']}{' ' if m['verb'] is not None else ''}" if measured(m["qty"]) else m.group(), said)
+    said = p.in_brackets.sub(bracketed, said)
+    said = p.arrow.sub(corrected, said)
+    said = p.checked.sub(checked, said)
+    said = p.said_as.sub(corrected, said)
+    said = p.out_of.sub(lambda m: f"{m['of']} 중에서 " if alike(m["of"], m["part"]) else m.group(), said)
+    said = p.of_which_left.sub(lambda m: f"{m['of']} 중에 " if alike(m["of"], m["part"]) else m.group(), said)
+    said = p.less.sub(lambda m: f"{m['of']} 중에 {m['part']} {'남기고' if (m['told'] or '고').endswith('고') else '남겼어'}"
+                      if alike(m["of"], m["part"]) else m.group(), said)
+    if add_up:
+        said = p.times.sub(lambda m: f"{dp._fmt_number(_number(m['qty']) * (dp._KOREAN_NUMBERS.get(m['n']) or int(m['n'])))}"
+                           f"{dp._unit_of(m['qty'])}씩" if dp._unit_of(m["qty"]) in _FINE_UNITS else m.group(), said)  # not "60kg씩 10회"
+        said = p.and_more.sub(added, said)
+    return said
+
+
+def is_nutrient_count(text: str, start: int, food: str | None) -> bool:
+    """The count at `start` is of a nutrient ("연어 먹었어 단백질 23g"), unless the `food` before it is called that ("단백질 30g")."""
+    dp, p = _parser()
+    nutrient = p.nutrient_end.search(text, max(0, start - 16), start)
+    return bool(nutrient) and not (food and dp._compact_name(text[:start]).rstrip("은는이가을").endswith(food))
+
+
+def weighed_pieces(text: str) -> set[str]:
+    """The weights written in brackets behind one piece: "200g" of "1팩(200g)"."""
+    dp, p = _parser()
+    return {dp._compact_name(m["qty"]) for m in p.weighed_piece.finditer(dp._measures_in_digits(text or ""))}
+
+
+def without_unclear_counts(text: str, names=()) -> tuple[str, set[str]]:
+    """The text without the counts that give no single amount ("100~150g", "150g인지 200g인지", "몇백 g", or "연어랑 두부 합쳐서 300g" for
+    either food), and the compact `names` they were about: how much of those was eaten stays open. A count corrected right
+    behind it is no loss: the last one is left for the correction."""
+    dp, p = _parser()
+    said, spans, bodies, together = dp._normalize_number_words(text or ""), [], _bodies(dp, names), {}
+    for m in p.total.finditer(said):
+        summed = _foods_of_total(said, m, bodies) if dp._measure(_number(m["qty"]), dp._unit_of(m["qty"])) else None
+        if summed is not None and (summed or not names):
+            again = p.corrected_next.match(said, m.end())  # "… 아니 400g" is a total too
+            spans.append((m.start(), (again or m).end(), ""))
+            together[m.start()] = summed
+    for m in p.between.finditer(said):
+        if m["unit"] in (None, "") or dp._same_unit(m["unit"], dp._unit_of(m["high"])):
+            if float(m["low"]) < _number(m["high"]):
+                spans.append((m.start(), m.end(), m["high"]))
+    spans += [(m.start(), m.end(), m["high"]) for m in p.either_or.finditer(said)]
+    spans += [(m.start(), m.end(), "") for m in p.some.finditer(said)]
+    if not spans:
+        return text, set()
+    out, end, foods = [], 0, set()
+    for start, stop, last in sorted(spans):
+        if start < end:
+            continue
+        settled = last and p.corrected_next.match(said, stop)
+        if start in together:
+            foods |= together[start]
+        elif not settled:
+            before = [(hit.end(), key) for key, body in bodies.items() for hit in re.finditer(body, said[:start], re.IGNORECASE)]
+            ahead = [key for key, body in bodies.items() if re.compile(rf"\s*(?:의|짜리)?\s*{body}", re.IGNORECASE).match(said, stop)]
+            listed = not before or re.compile(r"(?:랑|고|와|과|[,.!?\n])\s*$").search(said, max(before)[0], start)
+            foods.update(ahead[:1] if ahead and listed else [max(before)[1]] if before else [])
+        out += [said[end:start], last if settled else " "]
+        end = stop
+    return "".join([*out, said[end:]]), foods
+
+
+def _foods_of_total(text: str, total: re.Match, bodies: dict[str, str]) -> set[str] | None:
+    """The foods without a count of their own among those listed right before the `total`; None when it is not a total of
+    several foods ("연어 총 300g", "친구랑 연어 합쳐서 300g", or every food has its count)."""
+    dp, p = _parser()
+    begin = max([m.end() for m in dp._ATE_RE.finditer(text, max(0, total.start() - 80), total.start())]
+                + [m.end() for m in dp._HARD_BREAK_RE.finditer(text, max(0, total.start() - 80), total.start()) if "," not in m.group()],
+                default=max(0, total.start() - 80))
+    listed = text[begin:total.start()].strip()
+    parts = [part for part in p.listed_and.split(listed)
+             if part.strip() and not dp._names_no_food(p.count.sub(" ", part)) and not dp._OTHER_PERSON_RE.search(part)]
+    if len(parts) < 2 or all(p.count.search(part) for part in parts):
+        return None
+    return {key for key, body in bodies.items()
+            if (named := re.search(body, listed, re.IGNORECASE)) and not p.count.match(listed[named.end():].lstrip())}
+
+
+def restate_measures(text: str, names) -> str:
+    """With the foods known: "연어랑 두부 각각 150g" -> "연어 150g이랑 두부 150g", "연어랑 두부 180g, 90g" -> "연어 180g이랑 두부 90g", and an
+    order in kg or L in the g or ml of what is told of it at the same meal ("우유 1L 사서 300ml 남겼어" -> "우유 1000ml …"), so that the
+    two can be subtracted."""
+    dp, p = _parser()
+    said = dp._normalize_number_words(text or "")
+    names = [name for name in names if not p.only_somebody.fullmatch(name.strip())]  # "친구가 600g": still of the food before
+    foods, bodies = _any_food(dp, names), _bodies(dp, names)
+    now = _give_in_order(said, foods)
+    if dp._share_divisor(now) == 1.0:
+        now = _give_each(now, foods)
+    counts = [(qty, food, dp._measure(_number(qty.group()), dp._unit_of(qty.group()))) for qty, food in dp._counted_foods(now, bodies)]
+    for n in reversed(range(len(counts))):
+        qty, food, size = counts[n]
+        if food and size and dp._unit_of(qty.group()) not in _FINE_UNITS and not dp._ATE_AFTER_RE.match(now, qty.end()) and any(
+                other == food and part and part[0] == size[0] and dp._unit_of(later.group()) in _FINE_UNITS
+                and not dp._MEAL_TIME_RE.search(now, qty.end(), later.start()) for later, other, part in counts[n + 1:]):
+            now = f"{now[:qty.start()]}{dp._fmt_number(size[1])}{size[0]}{now[qty.end():]}"
+    return text if now == said else now
+
+
+_FINE_UNITS = frozenset({"g", "그램", "그람", "ml", "cc", "미리", "밀리", "밀리리터"})
+
+
+def _listed_foods(text: str, first: re.Match, foods: re.Pattern) -> list[re.Match]:
+    """`first` and the foods joined to it without a count between them."""
+    listed = [first]
+    while (joint := _parser()[1].next_food.match(text, listed[-1].end())) and (food := foods.match(text, joint.end())):
+        listed.append(food)
+    return listed
+
+
+def _give_in_order(text: str, foods: re.Pattern) -> str:
+    """As many weights as foods listed before them: each food's own. What follows them must be no further food."""
+    dp, p = _parser()
+    out, end = [], 0
+    for first in foods.finditer(text):
+        listed = _listed_foods(text, first, foods)
+        if first.start() < end or len(listed) < 2 or not (told := p.in_order.match(text, listed[-1].end())):
+            continue
+        counts = [count.group().strip() for count in p.count.finditer(told["counts"])]
+        after = re.compile(r"[^,.!?\n]*").match(text, told.end()).group()
+        if (len(counts) != len(listed) or not all(dp._measure(_number(count), dp._unit_of(count)) for count in counts)
+                or not dp._names_no_food(dp._ATE_RE.sub(" ", p.was.sub(" ", after, count=1)))):
+            continue
+        out += [text[end:first.start()], "이랑 ".join(f"{food.group()} {count}" for food, count in zip(listed, counts))]
+        end = told.end()
+    return "".join([*out, text[end:]])
+
+
+def _give_each(text: str, foods: re.Pattern) -> str:
+    """The weight said for each of the foods listed before it."""
+    dp, p = _parser()
+    out, end = [], 0
+    for first in foods.finditer(text):
+        listed = _listed_foods(text, first, foods)
+        count = p.each.match(text, listed[-1].end())
+        if (first.start() < end or len(listed) < 2 or count is None or not (count["each"] or count["per"])
+                or not dp._measure(_number(count["qty"]), dp._unit_of(count["qty"]))):
+            continue
+        out += [text[end:first.start()], "이랑 ".join(f"{food.group()} {count['qty']}" for food in listed)]
+        end = count.end()
+    return "".join([*out, text[end:]])
 
 
 # ---------- who was at the table ----------

@@ -640,8 +640,9 @@ _SPOON_UNITS = {"큰술", "큰 술", "작은술", "작은 술", "티스푼", "�
 _SAME_AMOUNT_WORDS = (
     "정도", "쯤", "먹", "마[시셨신심]", "아니", "말고", "넣", "구워", "사서", "시켜", "반(?![가-힣])",
     "[아앗엇어](?![가-힣])", "정정",  # "1큰술 아 아니다 2큰술"
-    # at most one more word: "5키로 혼자 뛰고 닭가슴살"
-    *(rf"{word}(?![가-힣])(?!\s+[가-힣]+\s)" for word in ("[둘셋넷]이서?", "혼자", "같이", "다")))
+    "중(?:에서?)?(?![가-힣])",  # "1kg 중에 300g 남겼어"
+    # at most one more word, unless it says they ate it: "5키로 혼자 뛰고 닭가슴살", but "1kg 둘이서 먹었는데 …"
+    *(rf"{word}(?![가-힣])(?!\s+(?!먹|마[시셨신심]|나[눠누])[가-힣]+\s)" for word in ("[둘셋넷]이서?", "혼자", "같이", "다")))
 _NO_OTHER_WORD = r"(?!\s+" + "".join(f"(?!{word})" for word in _SAME_AMOUNT_WORDS) + "[가-힣A-Za-z])"
 _NOT_A_PIECE_SIZE = r"(?!\s*(?:[xX×*]\s*)?\d)"  # "1000mg 2알", "1.25L x 2병"
 # the whole word, and not what was left: "밥 한 숟가락 남겼어", "한 숟가락 덜 먹었어"

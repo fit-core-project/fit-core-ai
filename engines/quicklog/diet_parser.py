@@ -41,7 +41,9 @@ from engines.food.food_units import (
     serving_grams,
     unit_to_grams as _shared_unit_to_grams,
 )
-from engines.quicklog.diet_personal import confirms_part, keep_meals_apart, restate_people, restate_portions, restate_who_had, spell_out_shares
+from engines.quicklog.diet_personal import (
+    confirms_part, is_nutrient_count, keep_meals_apart, restate_measures, restate_people, restate_portions, restate_who_had, spell_out_measures,
+    spell_out_shares, weighed_pieces, without_unclear_counts)
 
 try:
     from engines.food.food_engine import get_food_engine
@@ -79,6 +81,9 @@ class DietParseItem(BaseModel):
     _weighed: Optional[float] = PrivateAttr(default=None)
     # (food_name, amount, unit) when the user wrote this weight or volume of this very food; see `_mark_measured`.
     _measured: Optional[tuple] = PrivateAttr(default=None)
+    # The text shows that `amount` is not what it says about this food; see `_mark_unwritten`.
+    # "unclear": it gives no single amount ("100~150g"); "borrowed": that weight is another food's.
+    _unwritten: Optional[str] = PrivateAttr(default=None)
 
 
 class ParsedDietLog(BaseModel):
@@ -330,10 +335,15 @@ def _sino_value(m: re.Match) -> int:
     return total
 
 
-def _write_amounts_in_digits(text: str) -> str:
-    """"1,000g" -> "1000g", "이백 그램" -> "200g", "백 cc" -> "100ml", "3분의 1공기" -> "0.333공기", "1½공기" -> "1.5공기"."""
+def _measures_in_digits(text: str) -> str:
+    """"1,000g" -> "1000g", "이백 그램" -> "200g", "백 cc" -> "100ml"."""
     text = _THOUSANDS_RE.sub(lambda m: m.group().replace(",", ""), text)
-    text = _SINO_MEASURE_RE.sub(lambda m: f"{_sino_value(m)}{preferred_basis_unit(m['unit'])}", text)
+    return _SINO_MEASURE_RE.sub(lambda m: f"{_sino_value(m)}{preferred_basis_unit(m['unit'])}", text)
+
+
+def _write_amounts_in_digits(text: str) -> str:
+    """`_measures_in_digits`, and "3분의 1공기" -> "0.333공기", "1½공기" -> "1.5공기"."""
+    text = _measures_in_digits(text)
     text = _PART_OF_UNIT_RE.sub(lambda m: _fmt_number(int(m["a"]) / int(m["b"])), text)
     text = _FRACTION_SIGN_RE.sub(lambda m: _fmt_number(int(m["n"] or 0) + _FRACTION_SIGNS[m["sign"]]), text)
     return _QUARTER_RE.sub("0.25", text)
@@ -881,6 +891,7 @@ _CHATTER_WORDS = frozenset({
     "내일", "모레", "이따", "이따가", "나중에", "결국", "전혀", "아예", "절대", "일부러", "딱", "겨우",
     "참고", "참다가", "남김없이", "나눠", "나눠서", "노나", "반띵", "반씩", "사둔", "사온", "그중", "그중에",
     "각자", "각각", "아니", "아니다", "아니야", "정정", "중", "중에", "중에서", "나서", "뒤",
+    "아니고", "아니라", "사실", "실은", "실제로",
 })
 # Order / leftover verbs and "who ate" words: never food names.
 _ORDER_TALK_RE = re.compile(
@@ -1288,6 +1299,10 @@ def _list_was_eaten(parts: list[str], i: int) -> bool:
 
 
 _CLAUSE_END_RE = re.compile(rf"{_VERB_END}|[.!?\n](?!\d)")
+# "우유 1L 마시고 저녁에 우유 200ml": a kg or L is no unit in front of another word, so the end of its clause has to stay visible
+_MEASURE_ENDS_CLAUSE_RE = re.compile(
+    rf"(?P<qty>(?<![A-Za-z\d.])\d+(?:\.\d+)?\s*(?:kg|㎏|[킬키]로(?:그램|그람)?|l|ℓ|리터))"
+    rf"(?=\s*(?:(?:[둘셋넷]이서?|혼자|같이|다)\s*)?{_VERB_END})", re.IGNORECASE)
 _BEFORE_NOUN_RE = re.compile(r"^(?:먹(?:은|을|기|으려)|마(?:신|실|시려))|[던한]$")  # "먹은 피자", "먹었던 피자"
 _NOT_A_NAME_RE = re.compile(r"(?:더|추가로?|남은|정도|넘게|이상)(?![가-힣])")
 
@@ -1308,6 +1323,7 @@ def _food_clauses(segment: str) -> list[str]:
         foods = _foods_after_quantities(clause)
         if foods and not any(_NOT_A_NAME_RE.match(name) for name, _amount, _unit in foods):
             return clauses
+    segment = _MEASURE_ENDS_CLAUSE_RE.sub(r"\g<qty>.", segment)
     return [re.sub(f"[{_VERB_END}{_MEAL_START}]", " ", segment).strip(" :;.!?~")]
 
 
@@ -1495,11 +1511,12 @@ def _deterministic_diet_parse(user_text: str) -> ParsedDietLog:
 
 def _deterministic_corrected_parse(user_text: str) -> tuple[ParsedDietLog, str]:
     """The regex parse of the text after spoken corrections, and that text."""
-    user_text = restate_people(_restate_roles(spell_out_shares(user_text)))
+    measured = spell_out_measures(user_text)
+    user_text = restate_people(_restate_roles(spell_out_shares(without_unclear_counts(measured)[0])))
     first = restate_who_had(user_text, listed=True)
     parsed = _deterministic_diet_parse(first)
     names = [item.food_name for item in parsed.items]
-    text = restate_people(restate_who_had(user_text, names), names)
+    text = restate_people(restate_who_had(restate_measures(user_text, names), names), names)
     text = restate_portions(_corrected_text(text, names), names)
     foods = restate_who_had(text, names, listed=True)  # "아니 콜라는 내가 먹었어" is read below, but lists no second 콜라
     if foods != first:
@@ -1507,6 +1524,10 @@ def _deterministic_corrected_parse(user_text: str) -> tuple[ParsedDietLog, str]:
     # Match portions in mention order. Pin only repeated foods that span shared and solo meals.
     parsed = ParsedDietLog(items=[item.model_copy(update={"meal_type": None}) for item in parsed.items
                                   if not _REST_NAME_RE.fullmatch(item.food_name.strip(_NAME_EDGES))])  # "나머지" is no food
+    _text, unclear = without_unclear_counts(measured, names)
+    for item in parsed.items:
+        if item.amount is None and _compact_name(item.food_name) in unclear:
+            item._unwritten = "unclear"
     return keep_meals_apart(parsed, foods), text
 
 
@@ -2398,7 +2419,7 @@ def _normalize_llm_units(parsed: ParsedDietLog) -> ParsedDietLog:
 
 # every spelling of g and ml: "백 cc" and "백 밀리리터" are amounts the user wrote, like "백 ml"
 _PLACEHOLDER_AMOUNT_RE = re.compile(
-    rf"100|백\s*(?:{'|'.join(sorted(map(re.escape, _G_OR_ML_SPELLINGS), key=lambda u: (-len(u), u)))})(?![A-Za-z])",
+    rf"(?<![\d.,])100(?!\d|\.\d|\s*(?:kg|㎏|[킬키]로|kcal|칼로리|원))|백\s*(?:{'|'.join(sorted(map(re.escape, _G_OR_ML_SPELLINGS), key=lambda u: (-len(u), u)))})(?![A-Za-z])",
     re.IGNORECASE)
 
 
@@ -2424,6 +2445,104 @@ def _drop_placeholder_amounts(parsed: ParsedDietLog, user_text: str) -> ParsedDi
             item = item.model_copy(update=update)
         fixed.append(item)
     return ParsedDietLog(items=fixed)
+
+
+# One count said for several foods: "연어랑 두부 150g씩", "각 150g", "둘 다 150g".
+_FOR_EACH_FOOD_RE = re.compile(r"씩|각각|각자|(?<![가-힣])각(?=\s*\d)|[둘셋넷]\s*다|\d개\s*다|모두|전부|똑같이|같은\s*양")
+# What stands between a food and its weight and is no food itself: how much, how it was made, where, why.
+_BESIDE_THE_WEIGHT_RE = re.compile(
+    r"^(?:(?:총|합계|도합|전체|양|무게|중량|[가-힣]{0,2}량|거|것|건|걸|게|훈제|구이|볶음|조림|튀김|무침|숙성|냉동|생|날)(?:은|는|이|가|을|를|도|만)?"
+    r"|구운|삶은|데친|볶은|튀긴|말린|마른|찐|익힌|먹은|마신|남은)$"
+    r"|(?:에서|에다가?|에|으?로|대로|[가-힣]게|[가-힣]히|서|고|며|다가|니까|는데|은데|지만|용)(?:는|은|도|만)?$")
+
+
+def _may_be_food(word: str) -> bool:
+    if _OTHER_PERSON_RE.search(word):
+        return not re.search(r"(?:랑|하고|와|과)$", word)  # "남편이랑" is company; "남편이" had it
+    return _is_known_food(word) or not (_BESIDE_THE_WEIGHT_RE.search(word) or _names_no_food(word))
+
+
+def _names_of_others(said: str, logged: list[str], read: list[str]) -> list[str]:
+    """The names `read` by the regex parser that may be foods the LLM left out, so that a count behind them is theirs.
+
+    That parser takes any words before a count for a name: "소고기 무게", "구운 거", "소고기 집" of "소고기 집에서 230g". So the words that are no food
+    are cut from its end, and a name around a logged food that the text has nowhere else ("소고기 스테이크" for 소고기) is that food. What
+    another person had and a drink after a solid food are not."""
+    bodies, others = _food_bodies(logged), []
+    for key, body in _food_bodies(read).items():
+        spot = re.search(body, said, re.IGNORECASE)
+        if key in bodies or spot is None:
+            continue
+        words = said[spot.start():re.compile(r"[가-힣]*").match(said, spot.end()).end()].split()  # with its particle
+        while words and not _may_be_food(words[-1]):
+            words.pop()
+        name = _compact_name(" ".join(words))
+        end, food = max(((name.rfind(food) + len(food), food) for food in bodies if food in name), default=(0, None))
+        rest = re.sub(r"^(?:은|는|이|가|을|를|도|만)$", "", name[end:])
+        if food is not None:
+            around = _food_bodies([name])[name]
+            alone = len(re.findall(bodies[food], re.sub(around, " ", said, flags=re.IGNORECASE), re.IGNORECASE))
+            if not rest or not (alone or _OTHER_PERSON_RE.search(rest) or (_is_poured(rest) and not _is_poured(food))):
+                continue
+        if name:
+            others.append(name)
+    return others
+
+
+def _mark_unwritten(parsed: ParsedDietLog, user_text: str, text: str, unclear: set[str]) -> ParsedDietLog:
+    """Mark the items whose amount the text does not bear out, for `_drop_unwritten_amounts`. `text` is `user_text` with its
+    measures spelled out and without the `unclear` counts.
+
+    An item without a written count of its own is marked when the text gives it no single amount, or when the LLM's weight
+    or volume is written there for other foods only, or for a nutrient ("닭가슴살 150g이랑 샐러드" logged as 150 g of both). A weight
+    that the text has nowhere is the LLM's own estimate, as before."""
+    names = [item.food_name for item in parsed.items]
+    text = restate_measures(text, names)
+    said, raw = _normalize_number_words(text), _normalize_number_words(_measures_in_digits(user_text))
+    # a count of "국내산 두부" or "연어 총" is the logged 두부's or 연어's, one of "김치찌개" is not 김치's
+    counts = _counted_foods(said, _food_bodies(
+        names + _names_of_others(said, names, [item.food_name for item in _deterministic_diet_parse(text).items])))
+    counts = [(qty, food) for qty, food in counts if not is_nutrient_count(said, qty.start(), food)]
+    owners: dict[tuple, set] = {}
+    for qty, food in counts:
+        owners.setdefault(_measure(float(re.match(r"[\d.]+", qty.group())[0]), _unit_of(qty.group())), set()).add(food)
+    counted, packed = {food for _qty, food in counts}, _compact_name(said)
+    elsewhere = {_measure(float(m["n"]), m["unit"]) for m in _QTY_RE.finditer(raw)}
+    pieces = weighed_pieces(user_text)
+    marked = []
+    for item in parsed.items:
+        key, size = _compact_name(item.food_name), _measure(item.amount, item.unit)
+        if key in counted or not key or key not in packed:
+            written = next((qty for qty, food in counts if food == key), None) if item.amount == 1 and pieces else None
+            if written is not None and size is None and _compact_name(written.group()) in pieces:
+                # "1팩(200g)" logged as one pack: the LLM read its weight too
+                number = re.match(r"[\d.]+", written.group())[0]
+                item = _rescale_to(item, float(number), _unit_of(written.group()), same_portion=True)
+            marked.append(item)
+            continue
+        others = owners.get(size, set()) if size else set()
+        borrowed = size is not None and not _FOR_EACH_FOOD_RE.search(said) and (
+            None not in others if others else size in elsewhere)
+        if key in unclear or borrowed:
+            item = item.model_copy()
+            item._unwritten, item._consumed = "unclear" if key in unclear else "borrowed", None
+        marked.append(item)
+    return ParsedDietLog(items=marked)
+
+
+def _drop_unwritten_amounts(parsed: ParsedDietLog) -> ParsedDietLog:
+    """The marked items as foods without an amount. What the eater said they had of them ("나는 200g") has settled by now. The
+    macros of a borrowed weight are converted to one serving, like those of a placeholder."""
+    items = []
+    for item in parsed.items:
+        if item._unwritten and item._settled != "count" and item.amount is not None:
+            serving = serving_grams(item.food_name) if item._unwritten == "borrowed" else None
+            grams = _portion_grams(item.food_name, item.amount, item.unit)
+            if serving and grams:
+                item = _scale_item(item, serving / grams)
+            item = item.model_copy(update={"amount": None, "unit": None})
+        items.append(item)
+    return ParsedDietLog(items=items)
 
 
 # "영수증 … / 나는 국수 1그릇", "그중 내가 먹은 건": what follows is the eater's own portion.
@@ -2853,8 +2972,11 @@ _FRACTION_PHRASE_RE = re.compile(
     r"\s*(?P<p>(?:이상|정도|넘게|쯤|이나|만|은|는|을|를)(?:만|은|는)?)?"
     r"\s*(?P<verb>남[기김겼긴]|버[리림렸]|먹(?!을|으려)|마시|마셨|마심|드셨)?")
 _EATER_JUST_BEFORE_RE = re.compile(r"(?:나는|난|내가|저는|제가)\s*$")
+# "우유 500ml 중에 절반 마셨어": behind 중에 a bare half is no flavour
+_HALF_OF_TOTAL_RE = re.compile(r"(?:(?<=중\s)|(?<=중에\s)|(?<=중에서\s))(?:절반|반)(?=\s*(?:먹(?!을|으려)|마[시셨신심]))")
 _HALF_WORD_RE = re.compile(
-    r"(?<![가-힣])(?:(?:절반|반)\s*(?:정도만|정도|쯤|만|은)(?![가-힣])|(?:절반|반)(?=\s*(?:남[기김겼긴]|버[리림렸])))")
+    r"(?<![가-힣])(?:(?:절반|반)\s*(?:정도만|정도|쯤|만|은)(?![가-힣])|(?:절반|반)(?=\s*(?:남[기김겼긴]|버[리림렸])))"
+    rf"|{_HALF_OF_TOTAL_RE.pattern}")
 # "반만 먹은 피자", "반 남긴 라면": the food stands after its fraction.
 _ADNOMINAL_RE = re.compile(r"(?:(?<=긴)|은|던|었던|겼던)\s+")
 # "3개 남겼어", "2개 빼고 다 먹었어", "2개는 못 먹었어"
@@ -2876,7 +2998,8 @@ def _text_fractions(view: "_TextView") -> dict[int, tuple[float, bool]]:
         left = verb[:1] in ("남", "버")
         if m["half"]:
             # a bare "반 먹음" may be a flavour ("후라이드 반 양념 반 먹음")
-            if not left and not (verb and (particle or _EATER_JUST_BEFORE_RE.search(view.text[:m.start()]))):
+            if not left and not _HALF_OF_TOTAL_RE.match(view.text, m.start()) and not (
+                    verb and (particle or _EATER_JUST_BEFORE_RE.search(view.text[:m.start()]))):
                 continue
             value = 0.5
         else:
@@ -2933,11 +3056,18 @@ def _order_named_before(view: "_TextView", n: int, left: re.Match) -> tuple[int,
 
 
 def _without_left_items(items: list[DietParseItem], user_text: str) -> list[DietParseItem]:
-    """The regex parse reads "만두 10개랑 김밥 2줄 …, 만두는 3개 남겼어" as 13 pieces: the 3 left are no food."""
+    """The regex parse reads "만두 10개랑 김밥 2줄 …, 만두는 3개 남겼어" as 13 pieces: the 3 left are no food. Nor is there a second
+    김밥 in "… 김밥은 반만 먹었어"."""
     view = _TextView(items, user_text)
     left = set()
     for n, owner in enumerate(view.owners):
         qty = view.quantity_after(n)
+        if items[owner].amount is None and (topic := re.compile(r"\s*[은는]\s*").match(view.text, view.mentions[n][1])):
+            part = _FRACTION_PHRASE_RE.match(view.text, topic.end())
+            if part and part["verb"] and any(
+                    view.mentions[k][2] == view.mentions[n][2] and view.meals[k] == view.meals[n]
+                    and view.owners[k] != owner and view.quantity_after(k) for k in range(n)):
+                left.add(owner)
         if qty and _LEFT_AFTER_RE.match(view.text, qty.end()):
             earlier = _order_named_before(view, n, qty)
             if earlier is not None and view.owners[earlier[0]] != owner:
@@ -3078,7 +3208,7 @@ def _apply_portion_context(parsed: ParsedDietLog, user_text: str) -> ParsedDietL
         if portion != 1.0:
             if item.amount is not None:
                 scaled = scaled.model_copy(update={"amount": round(item.amount * portion, 4)})
-            else:  # no amount = one serving, of which only a part was eaten
+            elif item._unwritten != "unclear":  # no amount = one serving, of which only a part was eaten
                 scaled = scaled.model_copy(update={"amount": round(portion, 4), "unit": item.unit or "인분"})
         out.append(scaled)
     return ParsedDietLog(items=out)
@@ -3794,6 +3924,9 @@ def _personal_target(view: _TextView, markers: list[re.Match], qty: re.Match) ->
         return None  # "케이크를 둘이서 1조각 먹었어"
     if orders or view.items[owner].amount is None:
         return owner
+    if _share_divisor(view.source) == 1.0 and any(
+            named_end <= plan.start() < pos and not (plan["keep"] or plan["skip"]) for plan in view.uneaten):
+        return owner  # "연어 150g 먹으려다 100g만 먹었어"
     made = view.quantity_after(last)  # "교자 6개 구워서 4개 먹었어"
     return owner if (made is not None and _share_divisor(view.source) == 1.0 and not _QTY_RE.search(text, made.end(), pos)
                      and _only_cooked(view, made.end())) else None
@@ -5028,7 +5161,10 @@ def parse_diet_log(user_text: str) -> str:
         parsed = _normalize_llm_units(parsed)
         # the LLM's spoons are one word now ("큰술"), so the text is read that way too: one log, one spelling
         names = [item.food_name for item in parsed.items]
-        written = restate_people(spell_out_shares(_SPACED_SPOON_RE.sub(r"\g<n>\g<size>술", user_text)))
+        said, unclear = without_unclear_counts(spell_out_measures(user_text, add_up=len(set(names)) == len(names)), names)
+        parsed = _mark_unwritten(parsed, user_text, said, unclear)
+        written = restate_people(spell_out_shares(_SPACED_SPOON_RE.sub(r"\g<n>\g<size>술", said)))
+        written = restate_measures(written, names)
         written = restate_people(restate_who_had(written, names), names)  # as without an LLM: "아니 만두 4개는 내 거였어"
         text = _corrected_text(written, names, parsed.items)
         parsed = _drop_negated_items(parsed, text)
@@ -5041,7 +5177,7 @@ def parse_diet_log(user_text: str) -> str:
         parsed = _settle_personal_amounts(parsed, text)
         parsed = _reconcile_amounts_with_text(parsed, text)
         # "아니 피자는 셋이서 먹고": who had a dish is no new amount of it
-        parsed = _apply_spoken_correction(parsed, restate_who_had(text, names, listed=True))
+        parsed = _drop_unwritten_amounts(_apply_spoken_correction(parsed, restate_who_had(text, names, listed=True)))
         parsed = _restore_brand_prefix(parsed, text)
         parsed = _apply_ordered_dish_serving(parsed, text)
         parsed = _apply_half_half_text(parsed, text)
