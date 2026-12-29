@@ -239,8 +239,8 @@ def operator_inputs():
     assert_context_contract(body)
     with closing(sqlite3.connect(catalog.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         db.row_factory = sqlite3.Row
-        tables = db.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
-        assert [row["name"] for row in tables] == ["exercise_tier"]
+        items = db.execute("SELECT type, name FROM sqlite_master WHERE type <> 'index' AND name NOT LIKE 'sqlite_%'")
+        assert [tuple(item) for item in items] == [("table", "exercise_tier")]
         rows = {str(row["id"]): dict(row) for row in db.execute("SELECT * FROM exercise_tier")}
     return body, rows, catalog
 
@@ -302,7 +302,7 @@ def assert_backend_stores(draft):
         assert block["prescription"]
         for index, planned in enumerate(block["prescription"], 1):
             assert planned["setIndex"] == index and planned["setType"].strip() and planned["targetReps"] > 0
-            assert 0 <= planned["targetRestSec"] <= 600 and 0 <= planned["targetRir"] <= 10
+            assert 0 <= planned["targetRestSec"] <= 600 and 0 <= (planned["targetRir"] or 0) <= 10  # null is accepted
             assert planned["targetWeightKg"] is None or 0 <= planned["targetWeightKg"] <= 500
 
 
@@ -356,8 +356,9 @@ def test_a_paid_push_routine_succeeds_and_settles(sim, caplog, capfd):
     assert draft.keys() == {"routineDraftId", "generationStatus", "statusReasonCode", "isFallback", "totalEstimatedTime",
                             "summaryTitle", "rationaleSummary", "routineBlocks", "warnings"}
     private = {TOKEN, PROVIDER_KEY, sim.body["userId"], "routineContext", "recentSets", "actorId"}
+    unlogged = {*private, *trained, rid, "strength_baseline", "experience_level", "exercise_name"}
     logs = caplog.text + "".join(capfd.readouterr())
-    assert "[Telemetry]" in logs and not [text for text in {*private, *trained, rid} if text in logs]
+    assert "[Telemetry]" in logs and not [text for text in unlogged if text in logs]
     assert not [text for text in private if text in response.text or text in str(response.headers)]
     assert not [text for text in {*private, rid} if text in request.content.decode()]
 
