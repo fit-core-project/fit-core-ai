@@ -1942,6 +1942,12 @@ def _restore_brand_prefix(parsed: ParsedDietLog, user_text: str) -> ParsedDietLo
         best = None
         if name:
             for idx in range(len(words)):
+                # “먹은 건 망고” ends the topic with 건 (= 것은). Only a separate modifier,
+                # as in “먹은 건 건 망고”, may turn the food into a dried product.
+                if idx and words[idx] == "건" and words[idx - 1].endswith(
+                    ("먹은", "마신", "고른", "시킨", "주문한", "사온", "구입한", "섭취한", "준비한", "챙긴", "먹을")
+                ):
+                    continue
                 joined = ""
                 for end in range(idx, min(idx + 3, len(words))):
                     if end > idx and _JOINER_RE.search(words[end - 1]):
