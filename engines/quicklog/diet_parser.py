@@ -3530,13 +3530,35 @@ def _eaten_after_all(view: _TextView, refusal: re.Match) -> bool:
     return ate is not None and ate.start() < limit and _names_no_food(text[end:ate.start()])
 
 
+# Said of a food that was cancelled, turned down, left whole or taken out of the log (`undo`). Kept apart from
+# `_UNEATEN_RE`, which the meal and storage rules read as well. Only what was done: not "취소하려다", "거절 못 하고",
+# "포기하지 않고", "취소한 줄 알았는데", nor "뜯지도 않고 먹었어".
+_WAS_DONE = r"(?:했|하고|해서|한(?=\s)|함|됐|돼서|되고|되어|되었|된(?=\s)|됨|당했|당하고|시켰)(?!\s*줄)[가-힣]*"
+_NOT_THEN_EATEN = r"[가-힣]*(?![가-힣])(?!\s*(?:(?:다|그냥)\s*)?(?:먹|마[시셨셔]))"
+_SET_ASIDE_RE = re.compile(
+    r"(?P<undo>(?<![가-힣])(?:빼|지워|삭제해|제외해|취소해)\s*(?:줘|주세요|주라|달라)[가-힣]*"
+    r"|(?:기록|추가|입력|저장)하지\s*(?:마|말)[가-힣]*)"
+    rf"|(?:취소|환불|반품|거절|사양|생략|포기){_WAS_DONE}"
+    r"|건너(?:뛰고|뛰었|뛰어서|뜀)[가-힣]*|(?<![가-힣])뺐[가-힣]*"
+    r"|(?<![가-힣])(?:손|입)(?:도|은|을|에도|에)?\s*(?:(?:전혀|아예)\s*)?(?:안|못)\s*(?:댔|댐|대고|대서|댄|대었)" + _NOT_THEN_EATEN
+    + r"|(?<![가-힣])(?:건드리|손대|입대|뜯|열|따|까|개봉하)지(?:도|는|를)?\s*(?:않(?!은)|못(?=[했함하]))" + _NOT_THEN_EATEN
+    + r"|(?<![가-힣])(?:다|전부|모두|몽땅|통째로|그대로)\s*(?:남겼|남기고|남김|버렸|버리고|버림)[가-힣]*"
+    r"|(?<![가-힣])그대로\s*(?:두고|뒀|놔두고|놔뒀)[가-힣]*"
+    r"|(?:냄새|향)만\s*맡[가-힣]*|(?:구경|보기|쳐다보기)만\s*(?:했|하고|함|해)[가-힣]*")
+_OFFERED_RE = re.compile(r"(?<![가-힣])(?:권|추천)[가-힣]*")  # "맥주 권하길래 거절했어"
+_DID_NOT_RE = re.compile(
+    r"(?:안|못)\s*(?:먹었|먹음|먹고|마셨|마시고|마심)(?!어야|\s*싶)|(?:먹|마시)지(?:는|도|를)?\s*(?:않|못)")
+_ANOTHER_DAY_RE = re.compile(r"오늘|어제|그제|내일|지금|이번")
+
+
 def _unconsumed_mentions(view: _TextView) -> set[int]:
     """Indexes of the mentions the text says were not eaten."""
     text, mentions = view.text, view.mentions
     out = {n for n, (_start, end, _key) in enumerate(mentions)
            if _EXCLUDED_AFTER_RE.match(text, end) or _NEGATION_MARK_AFTER_RE.match(text, end)}
-    for m in view.uneaten:
-        if m["keep"] or m["skip"] or _PARTLY_BEFORE_RE.search(text[max(0, m.start() - 12):m.start()]):
+    for m in sorted([*view.uneaten, *_SET_ASIDE_RE.finditer(text)], key=lambda found: found.start()):
+        said, aside = m.groupdict(), m.re is _SET_ASIDE_RE
+        if said.get("keep") or said.get("skip") or _PARTLY_BEFORE_RE.search(text[max(0, m.start() - 12):m.start()]):
             continue
         clause = view.clause_start(m.start())
         inside = [n for n, (start, end, _key) in enumerate(mentions) if start >= clause and end <= m.start()]
@@ -3544,17 +3566,40 @@ def _unconsumed_mentions(view: _TextView) -> set[int]:
             continue
         n = inside[-1]
         gap = text[mentions[n][1]:m.start()]
+        counted = bool(_QTY_RE.search(gap) or _PART_STATED_RE.search(gap))
+        if aside:
+            if _PART_STATED_RE.search(gap) or (said["undo"] and counted):
+                continue  # "반은 다 남겼어", "콜라 1캔은 빼줘": the rest of it was eaten
+            gap = _OFFERED_RE.sub(" ", gap)
         if not _names_no_food(gap):
             continue  # "김밥 1줄 떡볶이는 안 먹었어": the refused food is one that is not logged
         if _MEAL_WORD_RE.search(gap) and not re.match(r"\s*(?:은|는|도|만)", gap):
             continue  # "김밥 1줄 저녁은 안 먹음": the refused thing is the meal
         if _eaten_after_all(view, m) or _refuses_only_a_part(view, n, m.start()):
             continue
-        out.add(n)
+        named = [n]
         while n - 1 in inside and _AND_GAP_RE.fullmatch(text[mentions[n - 1][1]:mentions[n][0]]):
             n -= 1  # "콜라랑 사이다는 안 마셨어"
-            out.add(n)
+            named.append(n)
+        out.update(named)
+        if not counted and (aside or _DID_NOT_RE.match(m.group())):
+            for n in named:
+                out.update(_only_ordered_before(view, n, undo=bool(said.get("undo"))))
     return out | _taken_back_mentions(view, out)
+
+
+def _only_ordered_before(view: _TextView, n: int, *, undo: bool) -> list[int]:
+    """The earlier mention of a food refused at mention `n`, when it only ordered or listed the food ("피자랑 콜라
+    시켰는데 콜라는 안 마셨어"). With `undo` ("라면은 빼줘") also one that was said to be eaten."""
+    start, _end, key = view.mentions[n]
+    earlier = [k for k in range(n) if view.mentions[k][2] == key and view.meals[k] == view.meals[n]]
+    if len(earlier) != 1:
+        return []
+    since = view.mentions[earlier[0]][1]
+    between = view.text[since:start]
+    if _OTHER_PERSON_RE.search(between) or _ANOTHER_DAY_RE.search(between):
+        return []  # "콜라 2캔 시켰는데 동생은 콜라 안 마셨어"
+    return earlier if undo or not any(since <= ate.start() < start for ate in view.ate) else []
 
 
 def _refuses_only_a_part(view: _TextView, n: int, refusal: int) -> bool:
@@ -3596,9 +3641,28 @@ def _taken_back_mentions(view: _TextView, refused: set[int]) -> set[int]:
     return out
 
 
+_WATER_NAME_RE = re.compile(
+    r"(?:따뜻한|시원한|차가운|뜨거운|미지근한|찬|얼음|정수기)?물|생수|냉수|온수|water", re.IGNORECASE)
+# Water as a word of its own: not in 국물, 선물 or 물냉면, nor what a food was cooked, washed or mixed with ("물에 말아").
+_WATER_SAID_RE = re.compile(
+    r"(?<![국선건나해동식곡작괴인보사유폐눈콧빗닷약우그재고])물"
+    r"(?=$|[^가-힣]|[은는을도이]|만(?!두)|과(?!일)|하고|까지|[한두세반잔컵병]|모금|마[시셨셔심신]|먹"
+    r"|(?:에|로)(?!\s*(?:말|타|탄|풀|끓|삶|데[치친]|불[리려린]|넣|씻|헹)))"
+    r"|생수|냉수|온수|수분|워터|water|삼다수|탄산수|정수|약수", re.IGNORECASE)
+_BODY_WORDS = frozenset({"체중", "몸무게", "체지방", "체지방률", "골격근량", "인바디", "혈압", "혈당", "걸음수"})
+
+
+def _is_made_up(name: str, view: _TextView) -> bool:
+    """No food at all (a workout, a body value), or water next to other items when the text never has it. Other names
+    are not checked: the LLM may rightly call a food something else than the text does."""
+    if name in _NON_FOOD_WORDS or name in _BODY_WORDS:
+        return True
+    return len(view.items) > 1 and bool(_WATER_NAME_RE.fullmatch(name)) and not _WATER_SAID_RE.search(view.text)
+
+
 def _drop_negated_items(parsed: ParsedDietLog, user_text: str) -> ParsedDietLog:
-    """Drop every item whose mentions all say it was not eaten (안/못, X, 말고, 대신, 예정, 싶다, 참음).
-    Decided by the text (or the LLM's `eaten: false`), never by calories."""
+    """Drop every item whose mentions all say it was not eaten (안/못, X, 말고, 대신, 예정, 싶다, 참음, 취소, 거절,
+    손도 안 댐, 빼줘) and what is no food. Decided by the text (or the LLM's `eaten: false`), never by calories."""
     if not parsed.items:
         return parsed
     view = _TextView(parsed.items, user_text)
@@ -3610,7 +3674,7 @@ def _drop_negated_items(parsed: ParsedDietLog, user_text: str) -> ParsedDietLog:
         key = _compact_name(item.food_name)
         own = ({n for n, owner in enumerate(view.owners) if owner == index}
                or {n for n, mention in enumerate(view.mentions) if mention[2] == key})
-        if item._not_eaten or (own <= refused if own else nothing_eaten):
+        if item._not_eaten or _is_made_up(key, view) or (own <= refused if own else nothing_eaten):
             continue
         kept.append(item)
     return ParsedDietLog(items=kept)
