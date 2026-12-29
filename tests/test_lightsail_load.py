@@ -71,7 +71,7 @@ def put(*path, value):
     (put("observed", 700, "availableMiB", value=249), "observation: least MiB"),
     (put("observed", 700, "aiPeakMiB", value=601), "observation: AI peak"),
     (put("observed", 1440, "oomKills", value=3), "observation: out-of-memory"),
-    (put("direct", "loadedP95Ms", value=120.2), "direct recording"),
+    (put("direct", "loadedP95Ms", value=120.04), "direct recording"),
 ])
 def test_one_value_outside_its_limit_fails(change, named):
     given = evidence()
@@ -142,9 +142,9 @@ def test_the_command_reports_the_result_in_its_exit_code(change, code, tmp_path,
 
 # Observation
 
-MEMINFO = "MemTotal:        1953000 kB\nMemFree:  100 kB\nMemAvailable:     971776 kB\n"
+MEMINFO = "MemTotal:        1953000 kB\nMemFree:  100 kB\nMemAvailable:     972799 kB\n"
 VMSTAT = "nr_free_pages 9\npswpin 30\npswpout 12\noom_kill_x 7\noom_kill 1\n"
-STATUS = "Name:\tuvicorn\nVmPeak:\t 1163264 kB\nVmHWM:\t  473088 kB\nVmRSS:\t  400000 kB\n"
+STATUS = "Name:\tuvicorn\nVmPeak:\t 1163264 kB\nVmHWM:\t  473089 kB\nVmRSS:\t  400000 kB\n"
 
 
 def test_linux_counters_are_read_and_a_missing_one_is_none(tmp_path):
@@ -153,7 +153,8 @@ def test_linux_counters_are_read_and_a_missing_one_is_none(tmp_path):
         (tmp_path / name).write_text(content)
     found = load.sample(42, tmp_path)
     assert found.pop("at") > 0
-    assert found == {"availableMiB": 949, "aiPeakMiB": 462, "oomKills": 1, "swapPages": 42}
+    # Never rounded towards a pass: 949.999 available and 462.001 used.
+    assert found == {"availableMiB": 949, "aiPeakMiB": 463, "oomKills": 1, "swapPages": 42}
     assert load.sample(43, tmp_path)["aiPeakMiB"] is None
     (tmp_path / "vmstat").write_text("pswpin 30\n")
     found = load.sample(42, tmp_path)

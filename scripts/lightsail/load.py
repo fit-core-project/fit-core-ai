@@ -352,12 +352,11 @@ def sample(pid: int, proc: Path = Path("/proc")) -> dict:
             return None
         return int(found[1]) if found else None
 
-    def mib(kib: int | None) -> int | None:
-        return None if kib is None else kib // 1024
-
+    # Rounded against a pass: what is available down, what is used up.
+    available, peak = find("meminfo", "MemAvailable"), find(f"{pid}/status", "VmHWM")
     swapped = find("vmstat", "pswpin"), find("vmstat", "pswpout")
-    return {"at": time.time(), "availableMiB": mib(find("meminfo", "MemAvailable")),
-            "aiPeakMiB": mib(find(f"{pid}/status", "VmHWM")), "oomKills": find("vmstat", "oom_kill"),
+    return {"at": time.time(), "availableMiB": None if available is None else available // 1024,
+            "aiPeakMiB": None if peak is None else math.ceil(peak / 1024), "oomKills": find("vmstat", "oom_kill"),
             "swapPages": None if None in swapped else sum(swapped)}
 
 
@@ -447,7 +446,7 @@ def judge(load: dict, observed: list[dict], direct: dict) -> dict:
 
     before, during, size = (_number(direct.get(name)) for name in ("baselineP95Ms", "loadedP95Ms", "samples"))
     enough = before and during and size and before > 0 and size >= LEAST_SAMPLES
-    gate("direct recording p95, loaded / baseline", round(during / before, 3) if enough else None,
+    gate("direct recording p95, loaded / baseline", during / before if enough else None,
          lambda v: v <= DIRECT_WORSE)
 
     results = {item["result"] for item in gates}
