@@ -1,7 +1,7 @@
 # routineContext integration
 
 `engines/routine_context.py` parses the private `routineContext` object of `POST /api/ai/generate-routine`.
-It is wired to nothing yet. The file catalog mode in `main.py` has to call it:
+The file catalog mode in `main.py` calls it after internal authentication. The code below illustrates the contract.
 
 ```python
 from engines.routine_context import RoutineContextError, parse_routine_context
@@ -17,7 +17,7 @@ def api_generate_routine(req: RoutineRequest, ...):
     # then the existing try block; only database mode calls get_user_profile_context / get_recent_sets
 ```
 
-- Keep this before the existing `try`. Its `except Exception` would turn the 422 into a 500.
+- Keep the explicit HTTPException handler before the generic 500 response.
 - In file mode a missing or refused context is an error. Never fall back to the database or to an empty profile.
 - In database mode ignore the field.
 - `actorId == userId` proves that the two parts belong together, not who is calling. `InternalAiAccess` lets every

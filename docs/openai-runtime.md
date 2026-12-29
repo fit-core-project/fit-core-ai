@@ -28,8 +28,34 @@
 - 네트워크와 DB 없이 `python scripts/build_exercise_catalog.py <새 파일>`로 만든다. 원본은 `scripts/exercise_tier.xlsx`다. 기존 파일은 덮어쓰지 않으며, 출력된 두 설정값을 그대로 쓴다. `scripts/`는 이미지에 없으므로 배포 전에 만들어 읽기 전용으로 마운트한다.
 - `FITCORE_AI_EXERCISE_CATALOG_PATH`는 절대 경로, `FITCORE_AI_EXERCISE_CATALOG_SHA256`은 파일 전체의 SHA-256이다. 요청과 준비 상태 확인 때마다 체크섬, 174행, 필수 열과 값을 다시 검사한다.
 - 둘 중 하나라도 설정되어 있으면 파일만 사용한다. 파일이 없거나 비었거나 손상되었거나 체크섬이 다르면 ROUTINE이 준비 상태에서 빠지고, 루틴 요청은 송신 기록과 모델 호출 없이 500으로 끝난다. SQL 테이블로 넘어가지 않는다. 사유는 `[exercise catalog] routine closed:` 로그에 경로 없이 남는다.
-- 둘 다 없으면 기존처럼 DATABASE_URL의 `exercise_tier`를 읽지만, 준비 상태에는 ROUTINE이 나오지 않는다.
-- 파일은 `exercise_tier`만 대신한다. 루틴은 여전히 DATABASE_URL의 `user_profiles`, `workout_sessions`, `workout_sets`를 읽고, 의견 저장과 의견 기반 순위는 `routine_feedback`을 쓴다. 프로필에는 저장된 부상 부위가 있으므로 조회에 실패하면 루틴을 만들지 않는다. 준비 상태는 DB를 열지 않아 이 테이블들의 누락을 알 수 없다. ROUTINE을 열기 전에 따로 확인한다.
+- 둘 다 없으면 기존처럼 DATABASE_URL에서 `exercise_tier`, `user_profiles`, `workout_sessions`, `workout_sets`를 읽고, 프로필이나 기록 조회에 실패하면 루틴을 만들지 않는다. 준비 상태에는 ROUTINE이 나오지 않는다.
+- 파일을 쓰면 루틴 생성은 사용자 데이터를 SQL에서 읽지 않는다. DATABASE_URL에 `exercise_tier`, `user_profiles`, `workout_sessions`, `workout_sets`, `routine_feedback`이 없어도 된다. 프로필과 최근 기록은 BE가 요청마다 `routineContext`로 보낸다. 비용 예약 확인은 별개다. `FITCORE_AI_CLAIM_URL`이 없으면 DATABASE_URL의 원장을 쓰며, 이때는 준비 상태에 아무 기능도 나오지 않는다.
+- 의견은 계속 `POST /api/ai/routine-feedback`으로 DATABASE_URL의 `routine_feedback`에 저장한다. 파일을 쓰는 루틴은 이를 읽지 않으므로 의견 기반 순위를 쓸 수 없다. `ENABLE_FEEDBACK_AWARE_RANKING=true`여도 경고 로그만 남기고 의견 없이 순위를 정한다.
+
+### BE가 보내는 routineContext
+
+`POST /api/ai/generate-routine` 본문 최상위의 객체다. 파일을 쓸 때만 필수이고, 파일을 쓰지 않으면 무시한다.
+
+```json
+{"userId": "user-1", "timeAvailableMin": 45, "routineContext": {
+  "version": 1, "actorId": "user-1",
+  "profile": {"goal_type": "strength", "split_type": "PPL", "split_label": "push", "experience_level": "intermediate",
+    "strength_baseline": [{"exerciseId": "30", "exerciseNameSnapshot": "바벨 벤치프레스", "workingWeightKg": 100, "reps": 5}],
+    "equipment_access": ["BARBELL"], "pain_areas": [{"body_part": "knees", "side": "left", "severity": "mild"}]},
+  "recentSets": [{"exercise_id": "30", "exercise_name": "바벨 벤치프레스", "primary_muscle": "chest", "weight_kg": 82.5,
+    "reps": 8, "rir": 2, "rpe": null, "is_failure": false, "equipment_type": "BARBELL", "movement_type": "COMPOUND"}]}}
+```
+
+- 바깥 키 네 개는 모두 필수이고 다른 키는 거부한다. `version`은 정수 1, `actorId`는 최상위 `userId`와 같은 문자열이다. 프로필이 없으면 `profile`을 null로, 기록이 없으면 `recentSets`를 빈 배열로 명시한다. `recentSets`는 최대 90개다.
+- `profile`과 `recentSets` 안의 키는 `engines/schemas.py`의 `UserProfileContext`, `RecentSetRecord`와 같은 snake_case만 허용한다. `strength_baseline`만 저장된 JSON을 그대로 보내면 AI가 SQL 조회 때와 같은 방식으로 정규화한다. 문자열은 255자까지이고 중괄호, 줄바꿈, 제어 문자가 있으면 거부한다. 숫자는 문자열로 보내지 않으며 `reps`는 정수다.
+- 최근 기록은 BE가 기존 SQL 조회와 같게 고른다. 최근 3회 세션의 working 세트를 최신순으로 보낸다. AI는 이 범위와 순서를 확인하지 않고, `primary_muscle`, `equipment_type`, `movement_type`을 파일에서 채우지도 않는다.
+- 저장된 부상 부위가 있으면 `pain_areas`를 반드시 보낸다. 빠지면 부상이 없는 것으로 처리한다.
+- BE는 자신이 인증한 사용자의 저장 데이터로 이 객체를 만든다. 앱이나 브라우저가 보낸 `routineContext`는 버린다. AI는 내부 토큰과 예약 헤더가 확인되지 않으면 403으로 거부한다.
+- 객체가 없거나 형식이 다르면 송신 기록과 모델 호출 없이 422(`Invalid routine context`)로 끝나고 SQL로 대신 채우지 않는다. 개인 데이터이므로 AI는 요청 처리 중에만 사용하고 로그, 파일, 응답에 남기지 않는다. BE와 프록시도 본문을 기록하지 않는다.
+- 준비 상태는 BE가 이 객체를 보내는지 알 수 없다. BE를 먼저 배포한 뒤 파일 설정을 켠다. 순서가 바뀌면 ROUTINE이 준비된 것으로 나오는데도 모든 루틴 요청이 422가 된다.
+
+### 파일의 한계
+
 - 스프레드시트에는 `substitute_exercise_ids`가 없어 파일의 해당 열은 비어 있다. 운영 DB에 대체 운동 매핑이 있다면 파일을 쓰는 동안 그 가산점과 추가 후보는 적용되지 않는다. 통증과 장비 필터는 그대로다.
 
 ## 요청 한도

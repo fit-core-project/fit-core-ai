@@ -1,10 +1,12 @@
 """The routine's exercise catalog: verified file or nothing. Synthetic and offline.
 
-The user database here has the profile, history and feedback tables but no exercise_tier, which is the
-production fault. Claims and model replies come from memory, so no test opens a connection.
+With a file, the authenticated backend sends the profile and the recent sets, and the routine opens no database.
+Without one, everything still comes from SQL. The user database here has the profile, history and feedback tables
+but no exercise_tier, which is the production fault. Claims and model replies come from memory.
 """
 import hashlib
 import json
+import logging
 import re
 import socket
 import sqlite3
@@ -15,11 +17,12 @@ from uuid import uuid4
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker
 
 import database
+from dev_logs import dev_log_buffer
 
 with mock.patch("dotenv.load_dotenv"):  # A developer's .env must not be read or decide a result.
     import main
@@ -36,6 +39,7 @@ from tests.test_private_dispatch import URL, Peer, http_reply, sign
 PUSH = ("chest", "front-deltoids", "triceps")
 BODY = {"userId": "new-user", "targetSplitLabel": "push", "targetMuscles": list(PUSH), "timeAvailableMin": 60,
         "readinessLevel": "normal", "goal": "hypertrophy"}
+PRIVATE = "PRIVATE-MARKER"
 OTHER_FEATURES = ["DIET", "WORKOUT", "SUPPLEMENT"]
 
 
@@ -58,13 +62,48 @@ def of_muscle(muscle):
     return [row for row in synthetic_rows() if row["primary_muscle"] == muscle]
 
 
+def profile(**changes):
+    return {"goal_type": "hypertrophy", "split_type": "PPL", "split_label": "push", "experience_level": "intermediate",
+            "strength_baseline": [], "equipment_access": [], "pain_areas": [], **changes}
+
+
+def context(**changes):
+    """The private object that the backend adds to BODY. Exactly these four keys, all required."""
+    return {"version": 1, "actorId": BODY["userId"], "profile": profile(), "recentSets": [], **changes}
+
+
+def with_context(**changes):
+    return {**BODY, "routineContext": context(**changes)}
+
+
+def performed(row, **changes):
+    return {"exercise_id": str(row["id"]), "exercise_name": row["name_kr"], "primary_muscle": row["primary_muscle"],
+            "weight_kg": 60, "reps": 8, "rir": 2, "rpe": None, "is_failure": False,
+            "equipment_type": row["equipment_req"], "movement_type": row["movement_type"], **changes}
+
+
 class World:
     """One in-memory claim service and model below the real app, on a user database without a catalog table."""
     def __init__(self, monkeypatch, folder):
-        self.monkeypatch, self.folder, self.sent = monkeypatch, folder, []
+        self.monkeypatch, self.folder, self.sent, self.opened = monkeypatch, folder, [], []
         self.peer = Peer()
         self.peer.answer = lambda body: http_reply("X-Fitcore-Mac: " + sign("fitcore-approved-v1:", body, TOKEN))
         self.reply = self.routine_reply
+
+    def database(self, *statements):
+        """Change the user database without the application's engine, which records each use in self.opened."""
+        with closing(sqlite3.connect(self.folder / "users.db")) as connection, connection:
+            for statement in statements:
+                connection.execute(*([statement] if isinstance(statement, str) else statement))
+
+    def drop_every_table(self):
+        with closing(sqlite3.connect(self.folder / "users.db")) as connection:
+            tables = [name for (name,) in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+        assert {"user_profiles", "workout_sessions", "workout_sets", "routine_feedback"} <= set(tables)
+        self.database(*(f"DROP TABLE {table}" for table in tables))
+
+    def prompt(self):
+        return self.sent[-1]["messages"][0]["content"]
 
     def claims(self):
         return [body for body in self.peer.bodies() if body.startswith(b"CLAIM|")]
@@ -96,7 +135,7 @@ class World:
                 "substitution_candidates": []} for name, number, muscle in picks]}, ensure_ascii=False)
 
     def post(self, route="generate-routine", body=None, model="gpt-5.4-mini", limits=("98304", "4096")):
-        return TestClient(main.app).post(f"/api/ai/{route}", json=BODY if body is None else body, headers={
+        return TestClient(main.app).post(f"/api/ai/{route}", json=with_context() if body is None else body, headers={
             **AUTH, "X-Fitcore-Reservation-Id": str(uuid4()), "X-Fitcore-Model": model,
             "X-Fitcore-Max-Input": limits[0], "X-Fitcore-Max-Output": limits[1]})
 
@@ -105,11 +144,13 @@ class World:
         assert response.status_code == 200
         return response.json()["readyFeatures"]
 
-    def refuses_the_routine(self):
+    def refuses_the_routine(self, opened=False):
+        """The context sent here is valid, so only the catalog can be the reason."""
         response = self.post()
         assert (response.status_code, response.json()) == (500, {"detail": "Routine generation unavailable"})
         assert response.headers["x-fitcore-usage"] == "UNUSED"
         assert self.sent == [] and self.claims() == []
+        assert bool(self.opened) is opened
         assert self.ready() == OTHER_FEATURES
         return True
 
@@ -146,6 +187,7 @@ def world(monkeypatch, tmp_path):
     world.sessions = sessionmaker(bind=engine)
     monkeypatch.setattr(database, "engine", engine)
     monkeypatch.setattr(database, "SessionLocal", world.sessions)
+    event.listen(engine, "engine_connect", lambda connection: world.opened.append(connection))
     yield world
     engine.dispose()
 
@@ -155,12 +197,13 @@ def world(monkeypatch, tmp_path):
 def test_without_a_file_the_missing_table_stops_the_routine_before_any_claim(world):
     with world.sessions() as db, pytest.raises(OperationalError, match="no such table: exercise_tier"):
         get_candidate_exercises(db, list(PUSH), [], [])
-    assert world.refuses_the_routine()
+    assert world.refuses_the_routine(opened=True)
 
 
 # The repair
 
-def test_the_push_routine_is_dispatched_once_from_the_verified_file(world):
+def test_the_push_routine_is_dispatched_once_from_the_verified_file_without_any_sql_table(world):
+    world.drop_every_table()
     path = world.configure()
     before = path.read_bytes()
     assert world.ready() == ["ROUTINE", *OTHER_FEATURES]
@@ -180,25 +223,171 @@ def test_the_push_routine_is_dispatched_once_from_the_verified_file(world):
     assert {catalog[block["exerciseId"]]["primary_muscle"] for block in blocks} == set(PUSH)
     assert all(catalog[block["exerciseId"]]["name_kr"] == block["exerciseName"] for block in blocks)
     assert 0 < draft["totalEstimatedTime"] <= 60
+    assert world.opened == []
     assert path.read_bytes() == before
     assert sorted(p.name for p in world.folder.iterdir()) == sorted([path.name, "users.db"])
 
 
 def test_the_tracked_spreadsheet_builds_a_file_that_serves_the_same_request(world):
+    world.drop_every_table()
     world.configure(spreadsheet_rows())
     response = world.post()
     assert response.json()["isFallback"] is False and len(world.sent) == len(world.claims()) == 1
+    assert world.opened == []
     known = {str(row["id"]) for row in spreadsheet_rows() if row["primary_muscle"] in PUSH}
     assert {block["exerciseId"] for block in response.json()["routineBlocks"]} <= known
+
+
+# With a file, the profile and the history are what the backend sent, never what the user database holds
+
+def store_conflicting_rows(world):
+    """Another profile and history for the same user. Any read of them would show in the prompt or the routine."""
+    world.database(
+        ("UPDATE user_profiles SET split_label = 'LOCAL-ROW', pain_areas = ?", ('[{"area": "chest"}]',)),
+        "INSERT INTO workout_sessions VALUES ('s1', 'new-user', '2026-12-28')",
+        ("INSERT INTO workout_sets VALUES ('s1', ?, 'LOCAL-ROW', 90, 8, 2, NULL, 0, 'working', 1)",
+         (str(of_muscle("front-deltoids")[0]["id"]),)))
+
+
+def weights(response):
+    muscles = {str(row["id"]): row["primary_muscle"] for row in synthetic_rows()}
+    found = {muscle: set() for muscle in PUSH}
+    for block in response.json()["routineBlocks"]:
+        found[muscles[block["exerciseId"]]].update(item["targetWeightKg"] for item in block["prescription"])
+    return found
+
+
+def test_the_routine_uses_the_history_that_was_sent_and_not_the_stored_one(world):
+    store_conflicting_rows(world)
+    world.configure()
+    first = world.post()
+    # The server prescribes a load only from personal evidence, so without any there is none.
+    assert weights(first) == {muscle: {None} for muscle in PUSH}
+
+    known = {str(row["id"]): row for row in synthetic_rows()}
+    chest, triceps = (next(known[block["exerciseId"]] for block in first.json()["routineBlocks"]
+                           if known[block["exerciseId"]]["primary_muscle"] == muscle) for muscle in ("chest", "triceps"))
+    lift = {"exerciseId": str(triceps["id"]), "exerciseNameSnapshot": triceps["name_kr"], "workingWeightKg": 40, "reps": 10}
+    response = world.post(body=with_context(
+        profile=profile(split_label="sent-label", strength_baseline=[lift]), recentSets=[performed(chest)]))
+    assert response.json()["isFallback"] is False
+    assert f"[RECENT SETS - reference only]\n- {chest['name_kr']}: 60.0kg x 8 @RIR2\n" in world.prompt()
+    assert "split: PPL (sent-label)" in world.prompt()
+    for key in (lift["exerciseId"], lift["exerciseNameSnapshot"]):  # Indexed by both, as the SQL loader does
+        assert f"- {key}: 40.0kg x 10 reps" in world.prompt()
+    found = weights(response)
+    assert None not in found["chest"] and found["triceps"] - {None} and found["front-deltoids"] == {None}
+    assert "LOCAL-ROW" not in str(world.sent) and world.opened == []
+
+
+@pytest.mark.parametrize("key", ["body_part", "area"])
+def test_an_injury_that_was_sent_removes_its_exercises(world, key):
+    """This replaces the refusal when user_profiles is missing: a saved injury must still reach the filter."""
+    world.configure()
+    world.post()
+    assert "primary=triceps," in world.prompt()
+    response = world.post(body=with_context(profile=profile(pain_areas=[{key: "triceps", "severity": "mild"}])))
+    assert response.json()["isFallback"] is False
+    assert "primary=chest," in world.prompt() and "primary=triceps," not in world.prompt()
+    assert weights(response)["triceps"] == set()
+
+
+def test_an_explicitly_empty_context_is_accepted_and_not_filled_from_sql(world):
+    store_conflicting_rows(world)
+    world.configure()
+    response = world.post(body=with_context(profile=None, recentSets=[]))
+    assert response.status_code == 200 and response.json()["isFallback"] is False
+    assert "[USER PROFILE]\n" not in world.prompt() and "[RECENT SETS - reference only]" not in world.prompt()
+    assert "LOCAL-ROW" not in world.prompt() and weights(response)["chest"] and world.opened == []
+
+
+def test_ninety_recent_sets_are_accepted(world):
+    world.configure()
+    row = of_muscle("chest")[0]
+    sets = [performed(row, exercise_name=f"보낸 기록 {number}") for number in range(90)]
+    assert world.post(body=with_context(recentSets=sets)).json()["isFallback"] is False
+    assert len(re.findall(r"^- 보낸 기록 \d+: ", world.prompt(), re.M)) == 90
+
+
+def without(key):
+    return {**BODY, "routineContext": {name: value for name, value in context().items() if name != key}}
+
+
+@pytest.mark.parametrize("body", [
+    pytest.param(BODY, id="missing"), pytest.param({**BODY, "routineContext": None}, id="null"),
+    pytest.param({**BODY, "routineContext": {}}, id="empty"),
+    *(pytest.param(without(key), id=f"no-{key}") for key in context()),
+    pytest.param(with_context(note=PRIVATE), id="unknown-key"),
+    *(pytest.param(with_context(version=value), id=f"version-{value!r}") for value in (2, "1", True, 1.0)),
+    pytest.param(with_context(actorId="someone-else"), id="other-actor"),
+    pytest.param({**with_context(), "userId": "someone-else"}, id="other-user"),
+    pytest.param({**with_context(actorId=None), "userId": None}, id="no-user"),
+    pytest.param(with_context(profile={}), id="empty-profile"),
+    pytest.param(with_context(profile=profile(user_note=PRIVATE)), id="unknown-profile-key"),
+    pytest.param(with_context(profile={"goalType": "strength", "splitType": "PPL"}), id="camel-profile"),
+    pytest.param(with_context(recentSets=None), id="null-sets"),
+    pytest.param(with_context(recentSets=[performed(of_muscle("chest")[0])] * 91), id="91-sets"),
+    pytest.param(with_context(recentSets=[{"exerciseName": PRIVATE, "reps": 8}]), id="camel-set"),
+    pytest.param(with_context(recentSets=[performed(of_muscle("chest")[0], set_type=PRIVATE)]), id="unknown-set-key"),
+])
+def test_a_context_outside_the_contract_is_refused_before_any_claim_or_query(world, body):
+    store_conflicting_rows(world)
+    with_table(world)
+    world.configure()
+    response = world.post(body=body)
+    assert (response.status_code, response.json()) == (422, {"detail": "Invalid routine context"})
+    assert response.headers["x-fitcore-usage"] == "UNUSED"
+    assert world.sent == [] and world.claims() == [] and world.opened == []
+
+
+@pytest.mark.parametrize("keyless", [False, True])
+def test_a_context_without_the_internal_token_is_refused(world, keyless):
+    """Keyless local development is admitted without a token, but may not supply personal context either."""
+    world.configure()
+    if keyless:
+        world.monkeypatch.setenv("APP_ENV", "local")
+        for name in ("OPENAI_API_KEY", "FITCORE_AI_INTERNAL_TOKEN", "FITCORE_AI_PAID_ENABLED"):
+            world.monkeypatch.delenv(name)
+    response = TestClient(main.app).post("/api/ai/generate-routine", json=with_context())
+    assert (response.status_code, response.json()) == (403, {"detail": "Forbidden"})
+    assert world.sent == [] and world.claims() == [] and world.opened == []
+
+
+@pytest.mark.parametrize("outcome", ["success", "fallback", "refused"])
+def test_the_context_stays_out_of_the_response_the_logs_and_the_claim(world, outcome, caplog, capfd):
+    caplog.set_level(logging.DEBUG)
+    path = world.configure()
+    lift = {"exerciseId": None, "exerciseNameSnapshot": f"{PRIVATE}-lift", "workingWeightKg": 40, "reps": 10}
+    body = with_context(
+        profile=profile(split_label=f"{PRIVATE}-split", experience_level=f"{PRIVATE}-level", strength_baseline=[lift],
+                        pain_areas=[{"body_part": f"{PRIVATE}-pain", "side": None, "severity": None}]),
+        recentSets=[performed(of_muscle("chest")[0], exercise_name=f"{PRIVATE}-set")])
+    if outcome == "fallback":
+        world.reply = lambda payload: f"not JSON {PRIVATE}"
+    elif outcome == "refused":
+        body["routineContext"][PRIVATE] = PRIVATE
+    response = world.post(body=body)
+
+    if outcome == "refused":
+        assert response.status_code == 422 and world.sent == []
+    else:
+        assert response.status_code == 200 and response.json()["isFallback"] is (outcome == "fallback")
+        assert response.json()["routineBlocks"] and len(world.sent) == 1
+        assert all(f"{PRIVATE}-{part}" in world.prompt() for part in ("split", "level", "lift", "pain", "set"))
+        assert "actorId" not in str(world.sent) and BODY["userId"] not in str(world.sent)
+    streams = capfd.readouterr()
+    for text in (response.text, str(response.headers), caplog.text, streams.out, streams.err,
+                 str(dev_log_buffer.tail(300)), str(world.peer.wire)):
+        assert not any(private in text for private in (PRIVATE, BODY["userId"], "routineContext", "actorId"))
+    assert sorted(p.name for p in world.folder.iterdir()) == sorted([path.name, "users.db"])
 
 
 # Fail closed. The table in the user database is valid here, so any fallback to it would show.
 
 def with_table(world):
-    with closing(sqlite3.connect(world.folder / "users.db")) as connection, connection:
-        connection.execute(f"CREATE TABLE exercise_tier ({', '.join(COLUMNS)})")
-        connection.executemany(f"INSERT INTO exercise_tier VALUES ({', '.join('?' * len(COLUMNS))})",
-                               [tuple(row.values()) for row in synthetic_rows()])
+    marks = ", ".join("?" * len(COLUMNS))
+    world.database(f"CREATE TABLE exercise_tier ({', '.join(COLUMNS)})",
+                   *((f"INSERT INTO exercise_tier VALUES ({marks})", tuple(row.values())) for row in synthetic_rows()))
 
 
 def changed(**values):
@@ -264,6 +453,16 @@ def test_one_setting_without_the_other_never_selects_the_table(world, unset):
     assert world.refuses_the_routine()
 
 
+def test_a_broken_file_closes_a_routine_that_would_need_no_exercise(world):
+    """Without a target the candidate query never reads the file, so the route has to verify it itself."""
+    body = {**with_context(), "targetSplitLabel": None, "targetMuscles": []}
+    world.configure()
+    assert world.post(body=body).json()["statusReasonCode"] == "emptyCandidate"
+    world.configure(sha256="0" * 64)
+    assert world.post(body=body).status_code == 500
+    assert world.sent == [] and world.claims() == [] and world.opened == []
+
+
 def test_a_file_edited_after_it_was_approved_closes_the_routine(world):
     path = world.configure()
     assert "ROUTINE" in world.ready()
@@ -288,8 +487,16 @@ def test_an_uppercase_checksum_is_the_same_checksum(world):
 
 def test_the_sql_table_still_serves_the_routine_but_is_not_reported_ready(world):
     with_table(world)
-    assert world.post().json()["isFallback"] is False and len(world.sent) == 1
+    assert world.post(body=BODY).json()["isFallback"] is False and len(world.sent) == 1
     assert world.ready() == OTHER_FEATURES
+
+
+def test_without_a_file_a_sent_context_is_ignored(world):
+    with_table(world)
+    world.database("UPDATE user_profiles SET split_label = 'LOCAL-ROW'")
+    sent = {"actorId": "someone-else", "profile": profile(split_label=PRIVATE), "note": PRIVATE}
+    assert world.post(body={**BODY, "routineContext": sent}).json()["isFallback"] is False
+    assert "split: PPL (LOCAL-ROW)" in world.prompt() and PRIVATE not in world.prompt()
 
 
 def test_another_paid_route_ignores_a_broken_catalog(world):
@@ -301,40 +508,47 @@ def test_another_paid_route_ignores_a_broken_catalog(world):
 
 
 @pytest.mark.parametrize("table", ["user_profiles", "workout_sessions"])
-def test_the_file_does_not_hide_a_missing_user_table(world, table):
-    """Saved injuries come from the profile, so a routine without it must not be generated."""
-    world.configure()
-    with closing(sqlite3.connect(world.folder / "users.db")) as connection, connection:
-        connection.execute(f"DROP TABLE {table}")
+def test_without_a_file_a_missing_user_table_still_stops_the_routine(world, table):
+    """Saved injuries come from the profile, so a SQL routine without it must not be generated."""
+    with_table(world)
+    world.database(f"DROP TABLE {table}")
     response = world.post()
     assert response.status_code == 500 and response.headers["x-fitcore-usage"] == "UNUSED"
     assert world.sent == [] and world.claims() == []
 
 
-def test_feedback_is_stored_in_the_user_database_and_still_ranks_the_file(world):
-    path = world.configure()
-    before = path.read_bytes()
+def test_feedback_ranks_the_sql_routine_but_never_the_file_routine(world):
+    with_table(world)
     chest = [str(row["id"]) for row in of_muscle("chest")]
     world.monkeypatch.setenv("ENABLE_FEEDBACK_AWARE_RANKING", "true")
 
     def score(exercise_id):
-        world.post()
-        return int(re.search(rf"\(ID: {exercise_id}, score=(-?\d+)", world.sent[-1]["messages"][0]["content"])[1])
+        assert world.post().json()["isFallback"] is False
+        return int(re.search(rf"\(ID: {exercise_id}, score=(-?\d+)", world.prompt())[1])
 
-    neutral = score(chest[0])
-    for _ in range(10):
+    def store():
         stored = TestClient(main.app).post("/api/ai/routine-feedback", headers=AUTH, json={
             "routine_draft_id": "synthetic", "user_id": "new-user", "completed": True, "rating": 5,
             "edited_exercises": [{"original_exercise_id": "999", "replacement_exercise_id": chest[0],
                                   "reason": "other"}]})
         assert stored.status_code == 201
+
+    neutral = score(chest[0])
+    for _ in range(10):
+        store()
     assert score(chest[0]) > neutral
+
+    path = world.configure()
+    before = path.read_bytes()
+    store()  # The feedback route itself still writes to the user database.
+    world.opened.clear()
+    assert score(chest[0]) == neutral and world.opened == []
     assert path.read_bytes() == before
 
 
-# Queries on verified rows
+# Query utilities on verified rows. The file routine no longer calls the history query.
 
-def test_history_finds_its_exercise_by_id_then_by_name(world):
+def test_the_history_query_finds_its_exercise_by_id_then_by_name(world):
     first, second, third = of_muscle("chest")[:3]
     with closing(sqlite3.connect(world.folder / "users.db")) as connection, connection:
         connection.execute("INSERT INTO workout_sessions VALUES ('s1', 'lifter', '2026-12-28')")
@@ -350,7 +564,6 @@ def test_history_finds_its_exercise_by_id_then_by_name(world):
         (None, None, None)]
     assert [(r.exercise_id, r.weight_kg, r.reps, r.rir) for r in records][:2] == [
         (str(first["id"]), 60.0, 8, 2.0), (None, 60.0, 8, 2.0)]
-    assert world.post(body={**BODY, "userId": "lifter"}).json()["isFallback"] is False
 
 
 def test_the_file_and_the_table_give_the_same_candidates(world):
