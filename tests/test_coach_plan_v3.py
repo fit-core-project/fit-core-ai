@@ -490,3 +490,11 @@ def test_version_3_is_offered_only_when_version_1_is(readiness, monkeypatch, nam
 def test_the_capability_needs_the_token(readiness):  # noqa: F811
     _, response = readiness("y" * 32)
     assert response.status_code == 403 and "x-fitcore-coach-plan-v3" not in response.headers
+
+@pytest.mark.parametrize("slot", ["미확인조건", "미확인수량"])
+def test_anonymous_conditions_are_not_values(slot):
+    asked = coach_plan_v3.parse_request({**BODY, "terms": ["운동", slot, "기록"]})
+    rendered = coach_plan_v3.render(asked)
+    assert "[" in rendered and "]" in rendered and slot not in rendered
+    with pytest.raises(ValueError):
+        coach_plan_v3.parse_request({**BODY, "terms": ["운동", slot + "15", "기록"]})
