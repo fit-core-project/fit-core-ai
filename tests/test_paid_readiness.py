@@ -228,3 +228,19 @@ def test_one_ready_feature_is_enough_and_none_is_not(monkeypatch):
     assert answer() == {"paidReady": True, "readyFeatures": ["WORKOUT"]}
     monkeypatch.setenv("OPENAI_NLP_MODEL", "gpt-5.4")
     assert answer() == CLOSED
+
+
+@pytest.mark.parametrize("versions", [[], ["0"], ["1", "1"], ["2"], ["1"]])
+def test_negotiated_planner_requires_a_single_exact_version(versions, monkeypatch):
+    headers = [*AUTH.items(), *(("X-Fitcore-Coach-Plan", version) for version in versions)]
+    response = get(headers)
+    assert response.status_code == 200
+    expected = {"paidReady": True, "readyFeatures": ALL}
+    if versions == ["1"]:
+        expected["coachPlanVersion"] = 1
+    assert response.json() == expected
+    assert response.headers.get_list("X-Fitcore-Coach-Plan") == ["1"]
+    monkeypatch.setattr(paid_readiness, "ready_features", lambda: ["ROUTINE"])
+    disabled = get(headers)
+    assert disabled.json() == {"paidReady": True, "readyFeatures": ["ROUTINE"]}
+    assert "X-Fitcore-Coach-Plan" not in disabled.headers

@@ -74,7 +74,12 @@ def paid_readiness(request: Request) -> JSONResponse:
         raise HTTPException(status_code=403, detail="Forbidden")
     ready = ready_features()
     headers = {"Cache-Control": "no-store"}
+    payload = {"paidReady": bool(ready), "readyFeatures": ready}
     if _FEATURES["coach"] in ready:
         # The coach planner's contract version (CAPABILITY.md). A header, because a backend may read the body strictly.
         headers["X-Fitcore-Coach-Plan"] = str(VERSION)
-    return JSONResponse({"paidReady": bool(ready), "readyFeatures": ready}, headers=headers)
+        # A caller explicitly negotiating the planner contract also requires a typed
+        # version in JSON. Leave all non-negotiated responses byte-for-byte compatible.
+        if request.headers.getlist("x-fitcore-coach-plan") == [str(VERSION)]:
+            payload["coachPlanVersion"] = VERSION
+    return JSONResponse(payload, headers=headers)

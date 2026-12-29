@@ -25,10 +25,12 @@ X-Fitcore-Coach-Plan: 1
 | present exactly once, value exactly `1` | The route exists, speaks contract version 1 and is configured to call a model now. |
 | absent, repeated or any other value | Do not reserve and do not call. Use the answer without AI selection. |
 
-- The JSON body is unchanged, so a backend that reads it strictly keeps working. An older AI host never sends the header.
+- The standard JSON body is unchanged, so a backend that reads it strictly keeps working. An older AI host never sends the header.
 - The header is sent only while `WORKOUT` is in `readyFeatures`, because the planner spends a `WORKOUT` reservation.
 - Like the rest of readiness it reads configuration only. It does not prove that the provider accepts the key or that the
   claim service answers, and it authorizes nothing: each call still needs its own reservation and claim.
+
+Callers requesting the planner specifically send a single `X-Fitcore-Coach-Plan: 1` request header. Only for that request when ready, the host also returns `coachPlanVersion` as the integer 1 in the JSON body. Older hosts cannot confirm this version. The backend must not reserve or dispatch unless both WORKOUT and the version are present.
 
 ## What to reserve
 
