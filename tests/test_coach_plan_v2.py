@@ -377,7 +377,8 @@ def test_readiness_adds_one_header_and_changes_nothing_else(world, readiness, mo
     assert response.content == before.content and ("coachPlanVersion" in response.json()) is negotiated
     assert response.headers.get_list("x-fitcore-coach-plan") == ["1"]
     assert response.headers.get_list("x-fitcore-coach-plan-v2") == ["1"]
-    assert {*response.headers} - {*before.headers} == {"x-fitcore-coach-plan-v2"}
+    # Version 3 needs the same word list and is told by a header of its own (test_coach_plan_v3).
+    assert {*response.headers} - {*before.headers} == {"x-fitcore-coach-plan-v2", "x-fitcore-coach-plan-v3"}
 
 
 @pytest.mark.parametrize("name,value", [

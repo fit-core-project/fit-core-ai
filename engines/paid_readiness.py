@@ -84,6 +84,7 @@ def paid_readiness(request: Request) -> JSONResponse:
         if request.headers.getlist("x-fitcore-coach-plan") == [str(VERSION)]:
             payload["coachPlanVersion"] = VERSION
         # Version 2 is told by its own header alone. A host without its word list would refuse every such request.
+        # Version 3 takes the same words, so it is offered exactly when version 2 is.
         if coach_plan_v2.TERMS:
-            headers["X-Fitcore-Coach-Plan-V2"] = "1"
+            headers["X-Fitcore-Coach-Plan-V2"] = headers["X-Fitcore-Coach-Plan-V3"] = "1"
     return JSONResponse(payload, headers=headers)
