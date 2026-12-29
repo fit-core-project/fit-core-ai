@@ -2489,6 +2489,62 @@ def _names_of_others(said: str, logged: list[str], read: list[str]) -> list[str]
     return others
 
 
+# What may follow a food's name: a particle or the end of the word. "김치찌개" is no 김치.
+_NAME_END = rf"(?=(?:이랑|랑|하고|과|와|에다가?|에는?|을|를|은|는|이|가|도|만|의|까지|{_COPULA})?(?![가-힣A-Za-z]))"
+# "80g의 (매콤한 / 구운 / 국내산) 두부": a word that describes the food behind it.
+_DESCRIBING = rf"(?:[가-힣]*[{''.join(map(chr, range(0xAC00 + 4, 0xD7A4, 28)))}]|[가-힣]+산|냉동|훈제|수제|생)\s+"
+_ABOUT_RE = re.compile(r"(?<![가-힣])(?:약|대략|거의|딱|총|한)\s*$")
+_NEXT_FOOD_BEGINS_RE = re.compile(r"(?:랑|고|와|과|에|에다가?|[,.!?\n])\s*$")
+_NAME_PARTICLE_RE = re.compile(r"(?:은|는|이|가|을|를|도|만)\s*")
+
+
+def _amounts_behind_foods(text: str, names) -> str:
+    """"현미밥에 80g의 오이무침" -> "현미밥에 오이무침 80g", for the readers that give a weight or volume to the food before it.
+
+    An amount stays in front when it may be about something else: the food right before it ("두부 120g의 샐러드"), a nutrient, or each
+    of several foods ("각 100g의 …"). Counts move along ("2공기의 현미밥에 80g의 …"), or they would be read as the next food's. The text
+    stays as it is when a food has an amount on both sides ("80g의 오이무침 2접시"), and without 의 also when every weight and volume
+    is given to the right food anyway."""
+    said, bodies = _normalize_number_words(text or ""), _food_bodies(names)
+    if not bodies:
+        return text
+    foods = "|".join(sorted(bodies.values(), key=len, reverse=True))
+    behind = re.compile(rf"\s*(?:(?P<of>의|짜리)\s*(?P<how>(?:{_DESCRIBING}){{0,2}}?))?(?P<food>{foods}){_NAME_END}", re.IGNORECASE)
+    own = re.compile(rf"\s*(?:{_NAME_PARTICLE_RE.pattern})?{_QTY_PLAIN}", re.IGNORECASE)
+    named = [hit.span() for hit in re.finditer(foods, said, re.IGNORECASE)]
+    owners = {qty.start(): food for qty, food in _counted_foods(said, bodies)}
+    out, end, taken, misread = [], 0, None, False  # `taken`: the last food with its amount in front
+
+    def is_of_the_food_behind(start: int, ahead: re.Match) -> bool:
+        lead = _ABOUT_RE.sub("", said[:start])
+        if re.search(r"각(?:각|자)?\s*$", lead) or is_nutrient_count(said, start, None):
+            return False
+        if any(_is_known_food(re.sub(r"[은는]$", "", word)) for word in (ahead["how"] or "").split()):
+            return False
+        before = max((span for span in named if span[1] <= start), default=None)
+        gap = lead[before[1]:] if before else lead
+        if not gap.strip():
+            return before is None or before[0] == taken
+        if _NEXT_FOOD_BEGINS_RE.search(gap):
+            return True
+        return bool(ahead["of"] or before is None) and bool(
+            (before and _NAME_PARTICLE_RE.fullmatch(gap)) or not _may_be_food(lead.split()[-1]))
+
+    for qty in re.finditer(_QTY_PLAIN, said, re.IGNORECASE):
+        ahead = behind.match(said, qty.end())
+        if qty.start() < end or ahead is None or not is_of_the_food_behind(qty.start(), ahead):
+            continue
+        again = own.match(said, ahead.end())
+        if again and not behind.match(said, again.end()):
+            return text
+        taken = ahead.start("food")
+        if _measure(float(re.match(r"[\d.]+", qty.group())[0]), _unit_of(qty.group())):
+            misread = misread or ahead["of"] == "의" or owners[qty.start()] != _compact_name(ahead["food"])
+        out += [said[end:qty.start()], said[ahead.start("how" if ahead["of"] else "food"):ahead.end()], " ", qty.group()]
+        end = ahead.end()
+    return "".join([*out, said[end:]]) if misread else text
+
+
 def _mark_unwritten(parsed: ParsedDietLog, user_text: str, text: str, unclear: set[str]) -> ParsedDietLog:
     """Mark the items whose amount the text does not bear out, for `_drop_unwritten_amounts`. `text` is `user_text` with its
     measures spelled out and without the `unclear` counts.
@@ -2497,7 +2553,7 @@ def _mark_unwritten(parsed: ParsedDietLog, user_text: str, text: str, unclear: s
     or volume is written there for other foods only, or for a nutrient ("닭가슴살 150g이랑 샐러드" logged as 150 g of both). A weight
     that the text has nowhere is the LLM's own estimate, as before."""
     names = [item.food_name for item in parsed.items]
-    text = restate_measures(text, names)
+    text = restate_measures(_amounts_behind_foods(text, names), names)
     said, raw = _normalize_number_words(text), _normalize_number_words(_measures_in_digits(user_text))
     # a count of "국내산 두부" or "연어 총" is the logged 두부's or 연어's, one of "김치찌개" is not 김치's
     counts = _counted_foods(said, _food_bodies(
@@ -5175,7 +5231,7 @@ def parse_diet_log(user_text: str) -> str:
         parsed = _drop_placeholder_amounts(parsed, user_text)
         text = restate_portions(text, names)
         parsed = _settle_personal_amounts(parsed, text)
-        parsed = _reconcile_amounts_with_text(parsed, text)
+        parsed = _reconcile_amounts_with_text(parsed, _amounts_behind_foods(text, names))
         # "아니 피자는 셋이서 먹고": who had a dish is no new amount of it
         parsed = _drop_unwritten_amounts(_apply_spoken_correction(parsed, restate_who_had(text, names, listed=True)))
         parsed = _restore_brand_prefix(parsed, text)
