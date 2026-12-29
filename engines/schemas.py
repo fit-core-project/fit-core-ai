@@ -41,6 +41,8 @@ class RoutineRequest(BaseModel):
     user_note: Optional[str] = None
     preferred_exercise_ids: List[str] = Field(default_factory=list)
     unpreferred_exercise_ids: List[str] = Field(default_factory=list)
+    # Private backend context, unverified until parse_routine_context accepts it. Never dumped or printed.
+    routine_context: dict | None = Field(default=None, exclude=True, repr=False)
 
 
 # ==========================================
