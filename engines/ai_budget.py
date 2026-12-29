@@ -21,6 +21,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.responses import JSONResponse
 
+from engines.isolation import isolated
 from engines.llm_router import resolve_llm_provider
 
 _PAID = {
@@ -29,7 +30,8 @@ _PAID = {
     "/api/ai/coach-plan": "coach",
 }
 # These never reach a model, so the internal token alone admits them and nothing is reserved.
-_TOKEN_ONLY = {"/api/ai/stt", "/api/ai/routine-feedback"}
+_FEEDBACK = "/api/ai/routine-feedback"
+_TOKEN_ONLY = {"/api/ai/stt", _FEEDBACK}
 # The coach planner spends a WORKOUT reservation, but neither route can use a hold opened by the other.
 _FEATURES = {"nlp": "WORKOUT", "diet": "DIET", "routine": "ROUTINE", "supplement": "SUPPLEMENT", "coach": "WORKOUT"}
 _PREFIX = "x-fitcore-"
@@ -50,8 +52,11 @@ _CLAIM_BODY = re.compile(
 
 
 def _claims_are_remote() -> bool:
-    """Presence decides, not validity. A blank or malformed URL denies, it never selects local SQL."""
-    return "FITCORE_AI_CLAIM_URL" in os.environ
+    """Presence decides, not validity. A blank or malformed URL denies, it never selects local SQL.
+
+    An isolated host has no SQL to select, so there even a missing URL denies.
+    """
+    return "FITCORE_AI_CLAIM_URL" in os.environ or isolated()
 
 
 def _remote_approves(kind: str, *fields) -> bool:
@@ -288,12 +293,14 @@ class InternalAiAccess:
         if feature is None and path not in _TOKEN_ONLY:
             return await self.app(scope, receive, send)
         # Local, keyless rule-only development cannot reach the OpenAI transport.
-        if not (resolve_llm_provider().is_production or os.getenv("OPENAI_API_KEY")
+        if not (isolated() or resolve_llm_provider().is_production or os.getenv("OPENAI_API_KEY")
                 or os.getenv("FITCORE_AI_INTERNAL_TOKEN")):
             return await self.app(scope, receive, send)
         headers = Headers(scope=scope)
         if not _authenticated(headers):
             return await JSONResponse({"detail": "Forbidden"}, status_code=403)(scope, receive, send)
+        if path == _FEEDBACK and isolated():  # It would be stored where the withdrawal purge cannot reach it.
+            return await JSONResponse({"detail": "Not found"}, status_code=404)(scope, receive, send)
         if feature is None:
             return await self.app(scope, receive, send)  # local STT, feedback write
         hold = _hold(headers, feature)

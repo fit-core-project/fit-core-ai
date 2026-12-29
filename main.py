@@ -23,6 +23,7 @@ from dev_logs import dev_log_buffer, install_stdout_capture
 from engines.ai_budget import InternalAiAccess, _current as current_hold
 from engines.coach_plan import router as coach_plan_router
 from engines.db_queries import get_recent_sets, get_user_profile_context
+from engines.isolation import isolated, require_safe_start
 from engines.log_redaction import sanitize_exception_for_log, summarize_text_for_log
 from engines.llm_router import resolve_llm_provider
 from engines.paid_readiness import router as paid_readiness_router
@@ -62,6 +63,7 @@ def get_supplement_engine() -> SupplementRAGEngine:
 async def lifespan(app: FastAPI):
     global whisper_model, supplement_rag
 
+    require_safe_start()
     logger.info("\n" + "=" * 40)
     logger.info("[server startup] loading optional AI engines")
 
@@ -207,7 +209,7 @@ def api_generate_routine(req: RoutineRequest, db: Session = Depends(get_db)):
         raw_context = getattr(req, "routine_context", None)
         if raw_context is not None:
             req.routine_context = None  # Nothing after this may see it. Without a catalog file it is ignored.
-        if any(name in os.environ for name in _CATALOG_ENV):
+        if isolated() or any(name in os.environ for name in _CATALOG_ENV):
             profile, recent_sets = _catalog_mode_context(raw_context, req.user_id)
             # No session: a missing profile or history must never be looked up in SQL instead.
             return generate_smart_routine(req, None, profile=profile, recent_sets=recent_sets)
