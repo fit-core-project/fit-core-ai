@@ -1592,6 +1592,7 @@ class FoodSearchEngine:
 
         # An explicitly named fresh variety is stronger evidence than a related drink or prepared dish.
         lookup = self._csv_lookup() if self._vector_store is not None else None
+        acceptable_varieties = set()
         if lookup and (_read_state(food_name) or _name_key(food_name) in lookup.produce):
             # Keep a confirmed cooking state even when vectors yield no admissible row.
             # If several cultivars fit, the vector ranking may still choose among them.
@@ -1602,6 +1603,10 @@ class FoodSearchEngine:
                 return self._nutrition_result(
                     dict(record.metadata), 1.0, analysis.normalized_query, food_name, amount, unit, small_portion,
                     whole_name=True)
+
+            if record and matching:
+                acceptable_varieties = {build_food_candidate_dedupe_key(row) for row in matching}
+                fallback = record
 
         result_groups = None
         if self._vector_store is not None:
@@ -1638,6 +1643,10 @@ class FoodSearchEngine:
         if reordered and not any(_compact_name(c) == "".join(analysis.normalized_query.split()) for c in candidates):
             # the exact dish in MFDS word order beats the generic head row (돈가스 for 고구마돈가스)
             candidates = reordered + [c for c in candidates if c.dedupe_key != reordered[0].dedupe_key]
+        if acceptable_varieties and (not candidates or candidates[0].dedupe_key not in acceptable_varieties):
+            return self._nutrition_result(
+                dict(fallback.metadata), 1.0, analysis.normalized_query, food_name, amount, unit, small_portion,
+                whole_name=True)
         state = self._stated_state(analysis, search_queries)
         if state and candidates and self._in_another_state(candidates[0].document.metadata or {}, state, food_name):
             # Embeddings put every state of a food side by side, but 건표고버섯 has 8 times the energy of the
