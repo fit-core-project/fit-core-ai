@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from engines.supplement.query_understanding import EntityType, IntentType, ParsedSupplementQuery
+from engines.supplement.query_understanding import ALIAS_REGISTRY, EntityType, IntentType, ParsedSupplementQuery
 
 
 _RISK_INTENTS = {
@@ -99,13 +99,16 @@ def document_answer(question: str, parsed_query: ParsedSupplementQuery, docs: li
     # "식후 복용이 무난합니다" right after a warning reads like permission: there, timing waits to be asked for
     # and never next to an emergency, where "저녁에 먹고" only says when it began
     with_timing = not describes_urgent_symptom(question) and (
-        IntentType.TIMING in intents or not (rules or _has_risk_context(parsed_query))
+        IntentType.TIMING in intents or asks_about_meals(question) or not (rules or _has_risk_context(parsed_query))
     )
     lines = [line for doc in rules for line in _quoted_lines(doc)]
     too_long: list[str] = []
+    # what one ingredient is for is asked next to the risks of another one: each gets the use it was asked for
+    explained = [] if describes_urgent_symptom(question) else _asked_about(question, parsed_query, _PURPOSE_RE)[0]
     profiles = {
         id(doc): _profile_lines(doc.page_content or "", question if with_timing else None,
-                                with_uses=IntentType.GOAL_BASED_RECOMMENDATION in intents)
+                                with_uses=IntentType.GOAL_BASED_RECOMMENDATION in intents
+                                or any(_profile_doc_for(entity.canonical, [doc]) for entity in explained))
         for doc in docs if _doc_source(doc) == "ingredient_profile"
     }
     several = len(_profile_names(docs)) > 1
@@ -291,8 +294,10 @@ def compose_supplement_response(
         selected_docs,
         allow_follow_up=used_kb_fallback,
     )
-    answer = _apply_coverage_honesty(answer, question, parsed_query, selected_docs)
-    answer = _apply_efficacy_policy(answer, question, parsed_query, selected_docs)
+    if answer and not any(marker in answer for marker in _HONEST_LEAD_MARKERS):
+        # each part of the question that the documents leave open is said, not only the first one found
+        gaps = _coverage_notes(question, parsed_query, selected_docs)
+        answer = " ".join([*gaps, _apply_efficacy_policy(answer, question, parsed_query, selected_docs)])
     answer, caution = _dedupe_answer_and_caution(
         answer, caution, parsed_query, risk_query=risk_query,
         keep={_normalized_sentence_key(sentence) for doc in selected_docs for line in _quoted_lines(doc)
@@ -777,7 +782,38 @@ _BEDTIME_NEEDLES = ("저녁", "밤", "수면", "잠")
 _LEAD_TIME = r"(?:(?:\d+|한|두|세)\s*(?:시간|분)\s*)?"
 _BEFORE_SLEEP = rf"(?:잠자기|잠들기|(?<!갑)자기|취침|수면)\s*{_LEAD_TIME}직?전"  # not "갑자기 전보다", "취침약"
 _EMPTY_STOMACH = r"(?<![가-힣])빈\s*속"  # not "헤모글로빈 속"
-_MEAL_CUE_RE = re.compile("|".join([*_MEAL_NEEDLES, _EMPTY_STOMACH, r"(?<![가-힣])식\s+[전후]"]))
+# "뭐 먹기 전에", "간식 먹고 나서", "뭘 좀 먹어 놓고", "밥을 먼저 먹어야": something to eat, never the supplement. A bare "뭘 먹어야"
+# or "뭘 먼저 먹고" asks which supplement to take, unless "... 먹기 전에" stands before it.
+_SOME_FOOD = r"(?:뭔가|무언가|간식|밥|(?<!많은\s)(?<!좋은\s)음식|(?:뭐|뭘|무엇)(?=\s*(?:좀|이?라도)))"
+_AS_OBJECT = r"(?:이?라도|이?든|[을를은는도])?\s*(?:(?:하나|좀|조금|간단히|가볍게|먼저|미리|꼭|안)\s*)*"
+_FOOD_ORDER = (
+    rf"(?:{_SOME_FOOD}|(?:뭐|뭘|무엇)(?![을를]?\s*먼저)){_AS_OBJECT}"
+    rf"(?:(?:먹|드시)기\s*{_LEAD_TIME}(?:바로\s*|직)?전|(?:먹은|드신)\s*(?:[직이]?후|뒤|다음|상태)"
+    rf"|(?:먹|드시)고서?\s*(?:나서|난|바로|먹|드|{_LEAD_TIME}[후뒤])"
+    r"|(?:먹어|드셔)\s*(?:놓고|두고|(?:놓은|둔)\s*(?:후|뒤|다음)))"
+    rf"|(?:{_SOME_FOOD}|(?:먹|드시|복용하)기\s*전에\s*(?:먼저\s*)?(?:뭐|뭘|무엇)){_AS_OBJECT}"
+    r"(?:(?:먹|드시)고(?!\s*(?:있|싶))"
+    r"|(?:먹어|드셔)(?:야(?!\s*(?:할|하는)\s*(?:영양|보충|성분|제품|약))|\s*(?:[놓놔놨둬둔둘뒀]|두(?![통근]))))"
+)
+# "아침을 자주 거르는데", "끼니를 건너뛴 날", "저녁 먹고 바로", "흡수가 잘 되려면": about meals without one of the words above
+_MEAL_ASKED = "|".join((
+    _FOOD_ORDER,
+    r"(?:아침|점심|저녁|식사|밥|끼니)(?:밥|\s*식사)?[을를은는도만]?\s*(?:(?:자주|매일|거의|늘|맨날|항상|가끔|잘|그냥|통)\s*)?"
+    r"(?:(?:안|못)\s*먹|거르|거른|거를|걸[러렀]|굶|건너|스킵|생략|빼먹)",
+    r"끼니|단식|(?<![가-힣])속이?\s*(?:빈|비었|비어)|(?:아침|점심|저녁|밥)(?:밥|\s*식사)?[을를은는]?\s*먹(?:고|은|기)|밥(?:이?랑|하고|과)",
+    r"흡수(?:율|력)?[가이를을도에는]?\s*(?:(?:더|제일|가장)\s*)?(?:잘|좋|높|올[리려라]|늘[리려]|낫|나은|나아(?![지져졌])|유리)|잘\s*흡수",
+    r"(?:empty|full) stomach|(?:with|without|before|after|skip\w*)\s+(?:a |my |any )?(?:meals?|food|eating|breakfast|lunch|dinner)\b"
+    r"|\babsor(?:b|ption)",
+))
+_MEAL_ASKED_RE = re.compile(_MEAL_ASKED, re.IGNORECASE)
+_MEAL_CUE_RE = re.compile("|".join([*_MEAL_NEEDLES, _EMPTY_STOMACH, r"(?<![가-힣])식\s+[전후]", _MEAL_ASKED]), re.IGNORECASE)
+# "예전에 먹고 속이 쓰려서 관뒀는데": the lines on food say what the document advises then
+_UPSET_STOMACH_RE = re.compile(r"(?<![가-힣])속[이도]?\s*(?:쓰[리려렸린]|불편|안\s*좋|울렁|더부룩|메스꺼|뒤집)|속쓰림|메스[꺼껍]|울렁|위장\s*불편")
+# (how the question words a form of the ingredient, how the documents call it)
+_FORMS = (
+    (re.compile(r"탄산\s*칼슘|칼슘\s*(?:탄산염|카보네이트)|calcium\s*carbonate", re.IGNORECASE), "탄산칼슘"),
+    (re.compile(r"(?:구연산|시트르산)\s*칼슘|칼슘\s*(?:구연산염|시트레이트)|calcium\s*citrate", re.IGNORECASE), "구연산칼슘"),
+)
 _BEDTIME_CUE_RE = re.compile("|".join([*_BEDTIME_NEEDLES, _BEFORE_SLEEP]))
 _TIME_CUE = (
     rf"(?:(?:(?:아침|점심|저녁|밤)\s*)?(?:(?:식사?|운동)\s*(?:전후|[전후])|공복|{_EMPTY_STOMACH}|{_BEFORE_SLEEP})|저녁|밤)"
@@ -886,8 +922,17 @@ def _select_timing_lines(question: str, timing: dict[str, str]) -> list[str]:
         keys.extend(["general", "before_bed"])
     if not keys:
         keys.append("general")
-    lines = [timing[key] for key in dict.fromkeys(keys) if timing.get(key)]
-    return list(dict.fromkeys(lines))
+    if _UPSET_STOMACH_RE.search(asked):
+        keys.append("with_food")
+    keys.extend(key for wording, form in _FORMS if wording.search(asked) for key, line in timing.items() if form in line)
+    lines = list(dict.fromkeys(timing[key] for key in dict.fromkeys(keys) if timing.get(key)))
+    # a line that another one already holds word for word is not said twice
+    return [line for line in lines if not any(line != other and line.rstrip(".") in other for other in lines)]
+
+
+def asks_about_meals(question: str) -> bool:
+    """Whether the question is about meals or absorption, also in a wording the parser has no timing intent for."""
+    return bool(_MEAL_ASKED_RE.search(_EXCLUDED_CUE_RE.sub(" ", question or "")))
 
 
 def _caution_keywords(question: str, parsed_query: ParsedSupplementQuery) -> set[str]:
@@ -1396,6 +1441,247 @@ def _dict_get(data: dict[str, Any], *keys: str) -> Any:
     return None
 
 
+# ---------- Which ingredient each part of the question is about ----------
+# "크레아틴 주의사항이랑 유산균은 어디에 좋은지": the parser lists the names and the intents of the whole question, not
+# which belongs to which. Read only to pick documented fields and to name what is missing; it never removes a warning.
+_NAME = "▮"  # stands in the text for every character of a name
+_JOINED_NAMES = r" ?(?:영양제|보충제|제품)?(?: ?(?:이?랑|하고|[와과]|및|그리고|또는|이?나|[,/·+&]))*(?: {modifier})? ?"
+_JOINED_RE = re.compile(_JOINED_NAMES.format(modifier=r"(?:고용량|고함량)"))
+_JOINED_STRICT_RE = re.compile(_JOINED_NAMES.format(modifier=r"(?!)"))
+_PART_END_RE = re.compile(
+    r"[?!.;\n]+|,|(?<=[가-힣])(?:고(?! ?(?:나[서면니]|있|싶|계[시세신셔]))|데|며|지만|면서|[는은인]지)(?= )"
+)
+# "홍삼 먹고 있는데 마그네슘은 언제 먹나요?", "홍삼 말고": mentioned, not asked about
+_BACKGROUND_RE = re.compile(
+    r"(?:[을를은는도만]|이?랑)? ?(?:제품을? ?)?(?:(?:매일|계속|지금|이미) ?)?"
+    r"(?:(?:먹|복용하|섭취하)(?:고 ?있|는데|는 ?중)|먹었는데|복용 ?중|말고|대신|빼고|외에|끊고|안 ?먹고)"
+)
+_COMPANION_RE = re.compile(r"(?:이?랑|[와과]|하고) ?(?:(?:같이|함께|동시에) ?)?(?:먹|마[시셔]|복용|섭취)")  # "커피랑 먹으면"
+_ALL_OF_THEM_RE = re.compile(r"각각|둘 ?다|셋 ?다|모두|전부")
+_SAME_OF_ANOTHER_RE = re.compile(  # "아연은요?", "아연도 알려주세요"
+    rf" ?(?:(?:그리고|또|그럼|그러면) ?)?{_NAME}+(?:은|는|도|이?랑)?(?:이?요)? ?"
+    r"(?:어때요?|어떤가요|어떤지|궁금해요?|알려 ?(?:주세요|줘요?))?[?!.,;\n ]*"
+)
+
+
+def _asked(pattern: str) -> re.Pattern[str]:
+    """Every literal space is optional: the spacing of a question varies."""
+    return re.compile(pattern.replace(" ", " ?"), re.IGNORECASE)
+
+
+_THE_NAME = rf"(?:{_NAME}+(?:[을를은는이가도]|하고|이?랑)? )?"  # "왜 마그네슘을 먹나요"
+_TAKE = r"(?:먹|챙겨|복용|섭취|드[시세셔])"
+_SAME_REQUEST = r"(?:(?![는은인]지|[랑와과]).)"  # "왜 먹는지랑 주의할 점" are two requests
+_NOT_FOR_ANOTHER_REASON = "".join(  # "같이 먹는 이유", "아침에 먹는 이유", "안 먹는 이유"
+    rf"(?<!{word})(?<!{word}\x20)" for word in ("같이", "함께", "따로", "나눠", "안", "못", "에")
+)
+# What an ingredient is for, as opposed to why it is a problem ("왜 먹으면 안 되나요") or what the user takes it for
+# ("수면 용도로 먹어도 되나요"). Whether it does something ("수면에 도움 되나요") is an efficacy question.
+_PURPOSE_RE = _asked("|".join((
+    rf"왜 {_THE_NAME}(?:(?:꼭|굳이|다들|사람들이|각각|둘 다|모두) )?(?:{_TAKE}|필요|좋|쓰|사용하)"
+    rf"(?!고 나[서면니]|(?:으|하)면(?! 좋)|지 ?(?:말|않|못)|{_SAME_REQUEST}{{0,12}}(?:안 [되돼된좋]|않|위험|문제|조심|주의|불편|피해야))",
+    _NOT_FOR_ANOTHER_REASON
+    + r"(?:먹는|복용하는|섭취하는|챙겨 먹는|(?:먹어|복용해|섭취해)야 [하되]는|드시는|쓰는|사용하는|필요한|좋은|복용|섭취)"
+    r" (?:이유|목적|용도|까닭)(?!으?로)",
+    rf"(?:무슨|어떤|뭔) {_THE_NAME}(?:용도|목적|역할|효능|효과|기능|작용|도움|이점|장점)",
+    r"효능(?![이을도]? (?:떨어|줄|감소|없어|사라))|쓰임|이점|장점|(?<!안)(?<!안\x20)좋은 점|역할|용도(?!로|에)",
+    r"(?:어디에?|뭐에|무엇에|어떤 (?:데|곳|점|면|부분)(?:에서|[에이])?) (?:(?:주로|특히) )?(?:좋|쓰|쓸|쓴|사용|먹|도움|효과)",
+    rf"(?:(?:먹으|복용하|섭취하)면|{_NAME}+[은는이가]?) (?:뭐가|어디가|무엇이) 좋|(?:뭐|뭘|무엇을) 하는 (?:거|것|건|성분|영양[제소])",
+    rf"(?:뭐|뭣|무엇) 때문에 {_TAKE}|(?:뭘|무엇을) 위해 {_TAKE}|기대 (?:할 수 있는 )?(?:효과|효능)",
+    r"효과(?:가|는|를|도|란|에)? (?:(?:대해|좀) )?(?:뭐|뭔|무엇|무슨|어떤|알려|궁금|설명|말해)",
+    r"효과(?:이?랑|[와나]|하고|및) |효과[?!., ]*$",
+    rf"\bused for\b|\bbenefits?\b|\bpurpose\b|\bwhat does {_NAME}+ do\b|\b(?:is|are) {_NAME}+ (?:good )?for\b"
+    r"|\bwhy (?:do|should|would) (?:i|we|you|people) (?:take|need)\b",
+)))
+_WHY_CARE_RE = _asked("|".join((
+    rf"왜 {_THE_NAME}(?:(?:더|특히|그렇게|많이) )?"
+    r"(?:조심|주의|위험|피해|피하|삼가|안 [되돼된좋먹]|못 먹|문제|나[쁘빠쁜]|해[로롭]|무리|부담|말라|금지|금기)",
+    rf"왜 {_THE_NAME}{_TAKE}{_SAME_REQUEST}{{0,10}}(?:안 [되돼된좋]|말[라아]|위험|문제|나[쁘빠쁜])",
+    r"(?:조심|주의|위험|피해야|피하는|안 되는|안 좋은|나쁜|해로운|말라는|못 먹는)[^과와랑]{0,8}(?:이유|원리|까닭|기전|메커니즘)",
+    r"\bwhy .{0,30}(?:avoid|careful|dangerous|risky|bad)\b",
+)))
+_HIGH_DOSE_RE = _asked(
+    r"고용량|고함량|고단위|메가 도스|과다 (?:복용|섭취|하게)|과량|과용|많이 (?:먹|복용|섭취|드[시세셔])|megadose|high[- ]dose"
+)
+_LONG_TERM_RE = _asked(r"오래 (?:먹|복용|섭취|드[시세셔])|오랫 동안|장기 (?:복용|섭취|간|적)|long[- ]term")
+# 신장 is also a body height ("신장 180cm") and a stone is not a disease of the kidney
+_WEAK_ORGAN = (
+    r"(?:에는|에도|[이은도에가을])? (?:(?:왜|많이|좀|조금) )?"
+    r"(?:안 좋|나[쁘빠쁜]|약[하한해]|무리|부담|망가|손상|해[로롭]|위험|문제|상[하한할해])"
+)
+_KIDNEY_RE = _asked(
+    r"(?:콩팥|신장) (?:기능|질환|환자|수치|이상|병|투석|염)|(?:콩팥|신장)" + _WEAK_ORGAN
+    + r"|\bkidneys?\b(?! stones?)|\brenal\b"
+)
+_LIVER_RE = _asked(r"(?<![가-힣])간(?: (?:기능|수치|질환|환자)|" + _WEAK_ORGAN + r")|\bliver\b")
+# (the user's wording, the words the rules have for it, whether it is said of one ingredient)
+_RESTATED_CONTEXTS = (
+    (_KIDNEY_RE, ("신장질환",), False),
+    (_LIVER_RE, ("간질환",), False),
+    (_HIGH_DOSE_RE, ("고용량", "과량"), True),
+    (_LONG_TERM_RE, ("장기 복용", "장기복용"), True),
+)
+
+
+@dataclass(frozen=True)
+class _Named:
+    """Names said together ("크레아틴이랑 유산균은") and where they stand."""
+    start: int
+    end: int
+    entities: tuple[Any, ...]
+    unlisted: tuple[str, ...]
+    background: bool
+
+
+def _collapsed(question: str | None) -> str:
+    plain = (question or "").lower().replace(_NAME, " ")
+    return re.sub(r"\s+", lambda m: "\n" if "\n" in m.group() else " ", plain).strip()
+
+
+def _name_re(name: str) -> str:
+    if name.isascii():
+        amount = r"(?<!\d )" if len(name) <= 2 else ""  # "300 mg" is no magnesium
+        return rf"(?<![a-z0-9]){amount}{re.escape(name)}(?![a-z])"
+    return (r"(?<![가-힣])" if len(name) == 1 else "") + re.escape(name)
+
+
+def _named_groups(text: str, parsed_query: ParsedSupplementQuery, *, strict: bool) -> list[_Named]:
+    ingredients = {entity.canonical for entity in _supplement_entities(parsed_query)}
+    found: dict[tuple[int, int], list[Any]] = {}  # "칼마디" names three of them in one place
+    for entity in parsed_query.entities:
+        if entity.type not in (EntityType.SUPPLEMENT_INGREDIENT, EntityType.DRUG_OR_DRUG_CLASS, EntityType.FOOD_OR_COMPOUND):
+            continue
+        if entity.type != EntityType.SUPPLEMENT_INGREDIENT and entity.canonical in ingredients:
+            continue  # 카페인 and 칼슘 also parse as foods
+        names = {entity.text.lower()} | {
+            alias.lower() for entry in ALIAS_REGISTRY for alias in entry.aliases
+            if entry.entity_type == entity.type and entry.canonical == entity.canonical and len(alias) > 1
+            and not (alias.isascii() and len(alias) == 2)
+        }
+        for name in names - {""}:
+            for match in re.finditer(_name_re(name), text):
+                found.setdefault(match.span(), []).append(entity)
+    for match in _UNLISTED_NAME_RE.finditer(text):
+        found.setdefault(match.span(), []).append(match.group())
+
+    groups: list[_Named] = []
+    joined = _JOINED_STRICT_RE if strict else _JOINED_RE
+    last_end = 0
+    for (start, end), names in sorted(found.items(), key=lambda item: (item[0][0], -item[0][1])):
+        if start < last_end:
+            continue  # part of a longer name
+        last_end = end
+        group = _Named(start, end, tuple(n for n in names if not isinstance(n, str)),
+                       tuple(n for n in names if isinstance(n, str)), bool(_BACKGROUND_RE.match(text, end)))
+        if groups and joined.fullmatch(text, groups[-1].end, start):
+            before = groups.pop()
+            group = _Named(before.start, end, (*before.entities, *group.entities), (*before.unlisted, *group.unlisted),
+                           group.background)
+        groups.append(group)
+    return groups
+
+
+def _parts(text: str) -> list[tuple[int, int, bool]]:
+    """(start, end, whether it opens a sentence) of each clause."""
+    parts, start, opens = [], 0, True
+    for match in _PART_END_RE.finditer(text):
+        parts.append((start, match.end(), opens))
+        start, opens = match.end(), match.group()[0] in "?!.;\n"
+    return [*parts, (start, len(text), opens)]
+
+
+def _asked_about(question: str | None, parsed_query: ParsedSupplementQuery, cue: re.Pattern[str], *,
+                 modifier: bool = False) -> tuple[list[Any], list[str]]:
+    """The named ingredients, and the other names, that the parts of the question matching `cue` are about.
+
+    A cue belongs to the names before it in its clause, else to those after it, else to what was said before. When that
+    leaves several, all of them count: a use too many is a smaller fault than one that is missing. `modifier` is for a
+    word about the way of taking ("고용량 비타민C"), which belongs to the name next to it on either side.
+    """
+    text = _collapsed(question)
+    groups = _named_groups(text, parsed_query, strict=modifier)
+    masked = text
+    for group in groups:
+        masked = masked[:group.start] + _NAME * (group.end - group.start) + masked[group.end:]
+    asked: list[_Named] = []
+    same_again = False
+    sentence = 0
+    for start, end, opens in _parts(masked):
+        sentence = start if opens else sentence
+        inside = [group for group in groups if start <= group.start < end]
+        clause = masked[start:end]
+        matches = list(cue.finditer(clause))
+        for match in matches:
+            asked.extend(_named_for(match, clause, start, sentence, groups, inside, modifier=modifier))
+        if matches:
+            same_again = True
+        elif inside:
+            same_again = same_again and bool(_SAME_OF_ANOTHER_RE.fullmatch(clause))
+            asked.extend(inside if same_again else [])
+    entities = list(dict.fromkeys(entity for group in asked for entity in group.entities))
+    return (
+        [entity for entity in _supplement_entities(parsed_query) if entity in entities],
+        list(dict.fromkeys([*(e.text for e in entities if e.type != EntityType.SUPPLEMENT_INGREDIENT),
+                            *(name for group in asked for name in group.unlisted)])),
+    )
+
+
+def _named_for(match: re.Match[str], clause: str, start: int, sentence: int, groups: list[_Named],
+               inside: list[_Named], *, modifier: bool) -> list[_Named]:
+    begin, end = start + match.start(), start + match.end()
+    spanned = [group for group in inside if begin <= group.start < end]
+    if spanned:
+        return spanned
+    before = [group for group in inside if group.end <= begin]
+    after = [group for group in inside if group.start >= end]
+    if modifier and after and not (before and re.fullmatch(r" ?[은는이가을를도의]? ?", clause[before[-1].end - start:match.start()])):
+        if re.fullmatch(r" ?(?:의|으?로)? ?", clause[match.end():after[0].start - start]):
+            return after[:1]
+    earlier = [group for group in groups if group.start < start]
+    if _ALL_OF_THEM_RE.search(clause) and sum(len(g.entities) + len(g.unlisted) for g in before) < 2 and earlier:
+        return _in_question([*earlier, *before])
+    if before:
+        before = _supplements_first(before)
+        companion = len(before) > 1 and _COMPANION_RE.match(clause, before[-1].end - start)
+        return before[-2:-1] if companion else before[-1:]
+    if after:
+        return after[:1]
+    if earlier:
+        in_sentence = [group for group in earlier if group.start >= sentence]
+        return _in_question(in_sentence)[-1:] or _in_question(earlier)
+    return [] if modifier else _in_question(groups)
+
+
+def _in_question(groups: list[_Named]) -> list[_Named]:
+    groups = _supplements_first(groups)
+    return [group for group in groups if not group.background] or groups
+
+
+def _supplements_first(groups: list[_Named]) -> list[_Named]:
+    """In "유산균은 항생제 먹을 때 왜 먹나요?" the medicine only says when: it is asked about where no supplement is."""
+    return [
+        group for group in groups
+        if group.unlisted or any(entity.type == EntityType.SUPPLEMENT_INGREDIENT for entity in group.entities)
+    ] or groups
+
+
+def why_care_is_asked_of(question: str, parsed_query: ParsedSupplementQuery) -> set[str]:
+    """Canonical names of the ingredients whose reason for care the question asks for ("왜 조심해야 하나요")."""
+    return {entity.canonical for entity in _asked_about(question, parsed_query, _WHY_CARE_RE)[0]}
+
+
+def restated_contexts(question: str, parsed_query: ParsedSupplementQuery) -> list[tuple[set[str], set[str] | None]]:
+    """What the rules call 신장질환 or 고용량 when the user words it otherwise ("신장이 나쁜", "많이 먹으면"): the words the
+    rules have for it and, when it is said of an ingredient, the canonical names it is said of."""
+    text = _collapsed(question)
+    contexts: list[tuple[set[str], set[str] | None]] = []
+    for wording, words, of_one in _RESTATED_CONTEXTS:
+        if wording.search(text):
+            named = _asked_about(question, parsed_query, wording, modifier=True)[0] if of_one else []
+            contexts.append((set(words), {entity.canonical for entity in named} if of_one else None))
+    return contexts
+
+
 # ---------- Efficacy questions without KB evidence (policy 2026-11-11) ----------
 # "마그네슘 수면에 도움 돼요?" / "비타민D 먹으면 골다공증 예방되나요?": the curated KB lists what an
 # ingredient is used for, not whether it achieves a health outcome. The answer must say that
@@ -1431,9 +1717,23 @@ _OUTCOME_RE = re.compile(
 )
 
 
+_EFFICACY_RE = re.compile("|".join([*map(re.escape, _EFFICACY_NEEDLES), _OUTCOME_RE.pattern]))
+# "신장에 안 좋다고 하던데", "더 안 좋아지나요": a harm is not an effect the documents would have to confirm
+_HARM_RE = re.compile(
+    r"안\s?좋[가-힣]*|나[빠쁘쁜][가-힣]*|악화[가-힣]*|위험해[가-힣]*|기능[이도은]?\s?(?:많이\s?)?떨어[가-힣]*|어지[러럽럼][가-힣]*"
+)
+
+
+# "식전이 나아요, 식후가 나아요?", "흡수에 낫나요": which time is better, not whether anything gets better
+_BETTER_TIME_RE = re.compile(
+    r"(?:[전후뒤때]|공복|빈\s?속|식사|나서|다음|아침|점심|저녁|밤|흡수|먹어\s?(?:[놓두]고|[놓두]는\s?(?:게|것이|편이)))"
+    r"[이가에은는도]{0,2}\s?(?:먹는\s?(?:게|것이|편이)\s?)?"
+    r"(?:(?:더|훨씬|제일|가장)\s?)?(?:낫[나는]|나아요|나은)"
+)
+
+
 def _is_efficacy_question(question: str) -> bool:
-    q = question or ""
-    return any(needle in q for needle in _EFFICACY_NEEDLES) or bool(_OUTCOME_RE.search(q))
+    return bool(_EFFICACY_RE.search(question or ""))
 
 
 def _claim_words(question: str, entity_texts: set[str]) -> list[str]:
@@ -1449,6 +1749,7 @@ def _claim_words(question: str, entity_texts: set[str]) -> list[str]:
 
 
 def _apply_efficacy_policy(answer: str, question: str, parsed_query: ParsedSupplementQuery, docs: list[Any]) -> str:
+    question = _BETTER_TIME_RE.sub(" ", _HARM_RE.sub(" ", question or ""))
     if not answer or not _is_efficacy_question(question):
         return answer
     # "공복에 먹어도 효과 있어요?", "커피랑 먹으면 효과 없어지나요?": timing / pairing questions that
@@ -1467,21 +1768,36 @@ def _apply_efficacy_policy(answer: str, question: str, parsed_query: ParsedSuppl
         return answer  # out-of-KB ingredient: the unknown-ingredient template already says so
     if any(marker in answer for marker in _HONEST_LEAD_MARKERS):
         return answer
-    entity = entities[0]
-    label = _entity_label(entity.canonical)
-    entity_texts = {getattr(e, "text", "") for e in parsed_query.entities}
-    profile = _profile_doc_for(entity.canonical, docs)
-    uses = _list_items(getattr(profile, "page_content", "") or "", "Common uses") if profile is not None else []
-    claims = _claim_words(question, entity_texts)
-    documented = [use for use in uses if any(claim and claim in use for claim in claims)]
-    if documented:
-        lead = (
-            f"근거 문서에는 {label}{_josa(label, '이', '가')} '{documented[0]}' 용도로 안내되어 있지만, "
-            "질문하신 효과를 직접 확인한 근거가 없습니다."
-        )
-    else:
-        lead = f"확보된 근거 문서에서는 {label}의 그런 효과를 확인할 수 없습니다."
-    return f"{lead} 아래 내용은 일반적인 참고 정보이며 개인에 따라 다를 수 있습니다. {answer}"
+    about, others = _asked_about(question, parsed_query, _EFFICACY_RE)
+    if others and not about:
+        return answer  # the effect of a medicine or a drink
+    explained = _asked_about(question, parsed_query, _PURPOSE_RE)[0] if generic_only else []
+    claims = _claim_words(question, {getattr(e, "text", "") for e in parsed_query.entities})
+    leads: list[str] = []
+    unconfirmed: list[str] = []
+    listed: list[str] = []
+    for entity in about or entities[:1]:
+        if not _documented(entity, docs):
+            continue  # said already: nothing is documented about it
+        label = _entity_label(entity.canonical)
+        uses = _documented_uses(entity, docs)
+        matching = [use for use in uses if any(claim and claim in use for claim in claims)]
+        if entity in explained:  # "무슨 효과가 있나요": claims nothing, and the uses are shown or said to be missing
+            listed.extend([label] if uses else [])
+        elif matching:
+            leads.append(
+                f"근거 문서에는 {label}{_josa(label, '이', '가')} '{matching[0]}' 용도로 안내되어 있지만, "
+                "질문하신 효과를 직접 확인한 근거가 없습니다."
+            )
+        else:
+            unconfirmed.append(label)
+    if unconfirmed:
+        leads.append(f"확보된 근거 문서에서는 {', '.join(unconfirmed)}의 그런 효과를 확인할 수 없습니다.")
+    if listed:
+        leads.append(f"확보된 근거 문서에는 {', '.join(listed)}의 용도만 안내되어 있고, 질문하신 효과를 직접 확인한 근거는 없습니다.")
+    if not leads:
+        return answer
+    return f"{' '.join(leads)} 아래 내용은 일반적인 참고 정보이며 개인에 따라 다를 수 있습니다. {answer}"
 
 
 # ---------- Say what the KB does not cover (policy 2026-11-11) ----------
@@ -1495,6 +1811,12 @@ _UNCOVERED_SUPPLEMENT_NAMES = (
     "감마리놀렌산", "녹차추출물", "카테킨", "키토산", "공액리놀레산", "알로에", "레시틴", "비타민k", "비타민 k",
     "세인트존스워트", "nac", "엔에이씨", "아세틸시스테인", "퀘르세틴", "nmn", "베르베린", "크롬", "요오드",
     "마카", "쏘팔", "타트체리", "엘더베리", "에키네시아", "비타민 젤리", "젤리 비타민", "빌베리", "여주",
+)
+_UNLISTED_NAME_RE = re.compile(  # not 마카롱, 마카다미아
+    r"(?<![가-힣a-z0-9])(?:" + "|".join(
+        re.escape(name) + (r"(?![a-z])" if name[-1].isascii() else "")
+        for name in sorted((*_UNCOVERED_SUPPLEMENT_NAMES, "타우린", "taurine"), key=len, reverse=True)
+    ) + r")(?!롱|다미아)"
 )
 _CONTEXT_WORDS = {
     "pregnancy": ("임신", "임산부"),
@@ -1516,6 +1838,20 @@ _CONDITION_WORDS = {
     "liver disease": ("간 질환", "간질환", "간 기능", "간수치", "간 수치", "간 손상", "간 건강", "간 상태"),
     "hypertension": ("혈압", "고혈압"),
 }
+# "신장질환은 없고", "임신 중은 아니에요". Read only to leave out a note on what is missing, never a warning, so what may have
+# changed since ("없었는데"), a doubt ("없는지 모르겠어요") and a double negative count as not denied.
+_DENIED = (
+    r" ?(?:질환|병)?(?: ?(?:기능|수치|검사|건강|상태|쪽|진단|병력|문제|이상|계획|중|한 건|한 것))*[은는이가도엔에]{0,2}"
+    r" ?(?:(?:전혀|딱히|따로|아예|특별히|별로) ?)?"
+    r"(?:없(?:고|는데(?!도)|어요|어서|습니다|으니|지만|거든)|아니(?:고|에요|예요|지만|라서|거든)|아닌데|아닙니다|정상(?:이고|인데|이에요|입니다|이라))"
+    # "임신은 아니지만 준비 중이에요", "신장질환은 없는데 수치가 높대요"
+    r"(?![^?!.\n]{0,20}(?:준비|계획|시도|가능성|의심|수치|높|안 ?좋|나[쁘빠]|가족력))"
+)
+_DENIED_CONTEXT_WORDS = {
+    context: re.compile("(?:" + "|".join(map(re.escape, words)) + ")" + _DENIED)
+    for context, words in {**_CONTEXT_WORDS, **_CONDITION_WORDS}.items()
+}
+_DENIED_CONTEXT_RE = re.compile("|".join(pattern.pattern for pattern in _DENIED_CONTEXT_WORDS.values()))
 _SYMPTOM_WORDS = ("가스", "더부룩", "메스꺼", "설사", "변비", "두드러기", "속쓰림", "복통", "트림", "두통", "어지러")
 
 
@@ -1538,6 +1874,37 @@ def _kb_text_for(canonical: str, sources: set[str]) -> str:
     )
 
 
+_ALL_SOURCES = {"ingredient_profile", "safety_rule", "interaction_rule"}
+
+
+def _documented(entity: Any, docs: list[Any]) -> bool:
+    canonical = entity.canonical.lower()
+    return bool(_kb_text_for(canonical, _ALL_SOURCES)) or any(
+        canonical in _doc_supplement_canonicals(getattr(doc, "metadata", {}) or {}) for doc in docs
+    )
+
+
+def _documented_uses(entity: Any, docs: list[Any]) -> list[str]:
+    profile = _profile_doc_for(entity.canonical, docs)
+    text = (getattr(profile, "page_content", "") or "") if profile is not None \
+        else _kb_text_for(entity.canonical.lower(), {"ingredient_profile"})
+    return _list_items(text, "Common uses")
+
+
+def _covers_condition(entity: Any, context: str) -> bool:
+    """Whether the documents about this ingredient speak of the condition. A warning about stones is none about
+    kidney disease."""
+    text = _kb_text_for(entity.canonical.lower(), _ALL_SOURCES).replace("신장결석", " ")
+    return any(word in text for word in _CONTEXT_WORDS.get(context) or _CONDITION_WORDS[context])
+
+
+def _condition_label(context: str, entities: list[Any]) -> str:
+    stones = context == "kidney disease" and any(
+        "신장결석" in _kb_text_for(entity.canonical.lower(), _ALL_SOURCES) for entity in entities
+    )
+    return "신장질환" if stones else _CONDITION_WORDS[context][0]  # "신장" would contradict the line about stones
+
+
 def _doc_entity_canonicals(meta: dict) -> set[str]:
     """Every entity a rule is about (supplements and drugs / foods), expanded."""
     values: set[str] = set()
@@ -1552,11 +1919,32 @@ def _doc_entity_canonicals(meta: dict) -> set[str]:
 _UNSPECIFIC_MEDICATION_TEXTS = {"처방약", "복용 중인 약", "약물", "medication", "medicine", "처방 받", "처방받"}
 
 
-def _uncovered_pair_lead(entity: Any, label: str, parsed_query: ParsedSupplementQuery) -> str | None:
+_MAX_NAMED_PAIRS = 3
+
+
+def _uncovered_pair_lead(entities: list[Any], parsed_query: ParsedSupplementQuery) -> str | None:
     """"아연이랑 마그네슘 같이", "당뇨약 먹는데 프로틴": a combination question for which no curated
-    interaction / safety rule names both sides. The LLM then answers from general knowledge."""
+    interaction / safety rule names both sides. Pairs with a medicine are named first."""
     if not set(parsed_query.intents) & {IntentType.SUPPLEMENT_INTERACTION, IntentType.DRUG_INTERACTION}:
         return None
+    pairs: dict[frozenset[str], tuple[bool, str]] = {}
+    for entity in entities:
+        label = _entity_label(entity.canonical)
+        for other in _uncovered_partners(entity, parsed_query):
+            with_medicine = other.type == EntityType.DRUG_OR_DRUG_CLASS
+            pairs.setdefault(frozenset({entity.canonical.lower(), other.canonical.lower()}),
+                             (not with_medicine, f"{label}{_josa(label, '과', '와')} {other.text or other.canonical}"))
+    if not pairs:
+        return None
+    named = [text for _rank, text in sorted(pairs.values(), key=lambda pair: pair[0])]
+    more = " 등" if len(named) > _MAX_NAMED_PAIRS else ""
+    return (
+        f"확보된 근거 문서에는 {', '.join(named[:_MAX_NAMED_PAIRS])}{more}의 병용에 대한 자료가 없어, "
+        "아래 내용은 각 성분 자료와 일반적인 참고 정보입니다."
+    )
+
+
+def _uncovered_partners(entity: Any, parsed_query: ParsedSupplementQuery) -> list[Any]:
     canonical = entity.canonical.lower()
     others = [
         e for e in parsed_query.entities
@@ -1565,6 +1953,7 @@ def _uncovered_pair_lead(entity: Any, label: str, parsed_query: ParsedSupplement
         # "복용 중인 약" names no specific pair; "고지혈증약", "녹내장 안약" do
         and not (e.canonical.lower() == "medication" and e.text in _UNSPECIFIC_MEDICATION_TEXTS)
     ]
+    uncovered = []
     for other in others:
         other_forms = _expand_canonical(other.canonical.lower())
         other_names = {other.text, _entity_label(other.canonical)} - {"", None}
@@ -1579,85 +1968,125 @@ def _uncovered_pair_lead(entity: Any, label: str, parsed_query: ParsedSupplement
             for text, meta, source in _curated_kb()
         )
         if not covered:
-            other_label = other.text or other.canonical
-            return (
-                f"확보된 근거 문서에는 {label}{_josa(label, '과', '와')} {other_label}의 병용에 대한 자료가 없어, "
-                "아래 내용은 각 성분 자료와 일반적인 참고 정보입니다."
-            )
-    return None
+            uncovered.append(other)
+    return uncovered
 
 
-def _uncovered_context_notes(entities: list[Any], parsed_query: ParsedSupplementQuery) -> list[str]:
+def _asked_contexts(question: str, parsed_query: ParsedSupplementQuery) -> list[str]:
+    """The user's contexts and conditions, also in a wording the parser has no entity for ("신장이 나쁜")."""
+    text = _DENIED_CONTEXT_RE.sub(" ", _collapsed(question))
+    denied = text != _collapsed(question)
+    contexts = [entity.canonical.lower() for entity in parsed_query.entities]
+    contexts.extend(name for name, wording in (("kidney disease", _KIDNEY_RE), ("liver disease", _LIVER_RE)) if wording.search(text))
+    known = {**_CONTEXT_WORDS, **_CONDITION_WORDS}
+    return [
+        context for context in dict.fromkeys(contexts) if context in known
+        # "임신은 아니고요": nobody asked what is documented for it, unless it comes up again
+        and not (denied and _DENIED_CONTEXT_WORDS[context].search(_collapsed(question)) and not any(w in text for w in known[context]))
+    ]
+
+
+def _uncovered_context_notes(entities: list[Any], contexts: list[str]) -> list[str]:
     """One sentence for each context or condition of the user that the documents of some named ingredient lack."""
     notes: list[str] = []
-    for context in dict.fromkeys(e.canonical.lower() for e in parsed_query.entities):
-        words = _CONTEXT_WORDS.get(context) or _CONDITION_WORDS.get(context)
-        if not words:
-            continue
-        labels = [
-            _entity_label(entity.canonical) for entity in entities
-            if not any(word in _kb_text_for(entity.canonical.lower(), {"ingredient_profile", "safety_rule", "interaction_rule"})
-                       for word in words)
-        ]
-        if labels:
-            about = _CONTEXT_LABEL.get(context) or f"{words[0]} 관련"
-            notes.append(f"{', '.join(dict.fromkeys(labels))}의 {about} 안전성 자료도 확보된 근거 문서에는 없습니다.")
+    for context in contexts:
+        lacking = [entity for entity in entities if not _covers_condition(entity, context)]
+        if lacking:
+            about = _CONTEXT_LABEL.get(context) or f"{_condition_label(context, lacking)} 관련"
+            notes.append(f"{_labels(lacking)}의 {about} 안전성 자료도 확보된 근거 문서에는 없습니다.")
     return notes
 
 
-def _apply_coverage_honesty(answer: str, question: str, parsed_query: ParsedSupplementQuery, docs: list[Any]) -> str:
-    if not answer or any(marker in answer for marker in _HONEST_LEAD_MARKERS):
-        return answer
-    entities = [e for e in parsed_query.entities if e.type == EntityType.SUPPLEMENT_INGREDIENT]
+def _labels(entities: list[Any]) -> str:
+    return ", ".join(dict.fromkeys(_entity_label(entity.canonical) for entity in entities))
+
+
+def _undocumented_notes(question: str, entities: list[Any], parsed_query: ParsedSupplementQuery, docs: list[Any]) -> list[str]:
+    """Names the question asks about that no document is about, next to one that is documented."""
+    curated = "\n".join(text for text, _meta, _source in _curated_kb()).lower()
+    unlisted = [
+        name for group in _named_groups(_collapsed(question), parsed_query, strict=False) if not group.background
+        for name in group.unlisted if name not in curated
+    ]
+    names = [*(_entity_label(entity.canonical) for entity in entities), *unlisted]
+    selected = "\n".join(getattr(doc, "page_content", "") or "" for doc in docs).lower()
+    mentioned = [name for name in names if name.lower() in selected]  # 비타민A in the record of a multivitamin
+    unknown = [name for name in names if name not in mentioned]
+    notes = []
+    if unknown:
+        notes.append(f"확보된 근거 문서에는 {', '.join(dict.fromkeys(unknown))}에 대한 자료가 없습니다.")
+    if mentioned:
+        notes.append(f"확보된 근거 문서에는 {', '.join(dict.fromkeys(mentioned))}{_josa(mentioned[-1], '을', '를')} 따로 다룬 자료가 없습니다.")
+    return notes
+
+
+# (what is asked about the way of taking an ingredient, how it is called, the words of a document that speaks to it)
+_WAYS_OF_TAKING = (
+    (_HIGH_DOSE_RE, "고용량 복용", ("고용량", "고함량", "과량", "과다")),
+    (_LONG_TERM_RE, "장기 복용", ("장기", "오래")),
+)
+
+
+def _coverage_notes(question: str, parsed_query: ParsedSupplementQuery, docs: list[Any]) -> list[str]:
+    """What the documents lack, for each part of the question and the ingredient it is about."""
+    entities = _supplement_entities(parsed_query)
     if not entities:
         named = next((name for name in _UNCOVERED_SUPPLEMENT_NAMES if name in (question or "").lower()), None)
-        if named:
-            return f"확보된 근거 문서에는 {named}에 대한 자료가 없어, 아래 내용은 일반적인 참고 정보입니다. {answer}"
-        return answer
-    entity = entities[0]
-    label = _entity_label(entity.canonical)
-    canonical = entity.canonical.lower()
+        return [f"확보된 근거 문서에는 {named}에 대한 자료가 없어, 아래 내용은 일반적인 참고 정보입니다."] if named else []
     if not _curated_kb():
-        return answer  # KB files unavailable: nothing to judge coverage against
-    profile_text = _kb_text_for(canonical, {"ingredient_profile"})
-    rule_text = _kb_text_for(canonical, {"safety_rule", "interaction_rule"})
-    if not profile_text and not rule_text:
-        lead = f"확보된 근거 문서에는 {label}에 대한 자료가 없어, 아래 내용은 일반적인 참고 정보입니다."
-        return f"{lead} {answer}"
-    covered_text = profile_text + "\n" + rule_text
-    pair_lead = _uncovered_pair_lead(entity, label, parsed_query)
+        return []  # KB files unavailable: nothing to judge coverage against
+    documented = [entity for entity in entities if _documented(entity, docs)]
+    if not documented:
+        return [f"확보된 근거 문서에는 {_labels(entities)}에 대한 자료가 없어, 아래 내용은 일반적인 참고 정보입니다."]
+    covered = {entity: _kb_text_for(entity.canonical.lower(), _ALL_SOURCES) for entity in documented}
+    notes = _undocumented_notes(question, [e for e in entities if e not in documented], parsed_query, docs)
+
+    if not describes_urgent_symptom(question):
+        explained, others = _asked_about(question, parsed_query, _PURPOSE_RE)
+        names = [_entity_label(entity.canonical) for entity in explained if entity in documented and not _documented_uses(entity, docs)]
+        names.extend(entity.text for entity in parsed_query.entities if entity.text in others)  # a medicine or a drink
+        if names:
+            notes.append(f"확보된 근거 문서에는 {', '.join(names)}의 용도에 대한 자료가 없습니다.")
+    for wording, way, words in _WAYS_OF_TAKING:
+        lacking = [entity for entity in _asked_about(question, parsed_query, wording, modifier=True)[0]
+                   if entity in documented and not any(word in covered[entity] for word in words)]
+        if lacking:
+            notes.append(f"확보된 근거 문서에는 {_labels(lacking)}의 {way}에 대한 자료가 없습니다.")
+
+    contexts = _asked_contexts(question, parsed_query)
+    pair_lead = _uncovered_pair_lead(documented, parsed_query)
     if pair_lead:
         # the pair is not all that is missing: "임신 중인데 마그네슘이랑 아쉬와간다" has a pregnancy rule for one only
-        missing = _uncovered_context_notes(entities, parsed_query)
-        return " ".join([pair_lead, *missing, answer])
-    if len(entities) > 1:  # the checks below speak for the first ingredient only
-        answer = " ".join([*_uncovered_context_notes(entities[1:], parsed_query), answer])
-    contexts =[e.canonical.lower() for e in parsed_query.entities if e.canonical.lower() in _CONTEXT_WORDS]
-    for context in contexts:
-        if not any(word in covered_text for word in _CONTEXT_WORDS[context]):
-            lead = (
-                f"확보된 근거 문서에는 {label}의 {_CONTEXT_LABEL[context]} 안전성에 대한 구체적인 자료가 없습니다. "
-                "복용 전 반드시 의사 또는 약사와 상담하세요."
-            )
-            return f"{lead} {answer}"
+        notes.extend([pair_lead, *_uncovered_context_notes(documented, contexts)])
+    else:
+        first = documented[0]
+        label = _entity_label(first.canonical)
+        for context in contexts:
+            if _covers_condition(first, context):
+                continue
+            if context in _CONTEXT_WORDS:
+                notes.append(f"확보된 근거 문서에는 {label}의 {_CONTEXT_LABEL[context]} 안전성에 대한 구체적인 자료가 없습니다.")
+            else:  # "투석 중인데 셀레늄 괜찮나요?": the condition is not in any curated text for this ingredient
+                notes.append(f"확보된 근거 문서에는 {label}의 {_condition_label(context, [first])} 관련 안전성 자료가 없습니다.")
+            notes.append("복용 전 반드시 의사 또는 약사와 상담하세요.")
+        notes.extend(_uncovered_context_notes(documented[1:], contexts))
+
+    def lacking_any(words: list[str]) -> list[Any]:
+        """The ingredients a sentence with these words is about, as far as no document about them has one."""
+        about = _asked_about(question, parsed_query, re.compile("|".join(map(re.escape, words))))[0]
+        asked = [entity for entity in documented if entity in about] or ([] if about else documented[:1])
+        return [entity for entity in asked if not any(word in covered[entity] for word in words)]
+
     for topic_words, topic_label in _TOPICS:
-        asked_topics = [w for w in topic_words if w in (question or "")]
-        if asked_topics and not any(w in covered_text for w in asked_topics):
-            # "냉장 보관해야 돼요?", "비건인데 동물성 성분 들었나요?": topics the KB does not cover
-            return (f"확보된 근거 문서에는 {label}의 {topic_label}에 대한 자료가 없어, 아래 내용은 일반적인 참고 정보입니다. "
-                    f"{answer}")
-    for entity_ in parsed_query.entities:
-        words = _CONDITION_WORDS.get(entity_.canonical.lower())
-        if entity_.type == EntityType.CONDITION and words and not any(w in covered_text for w in words):
-            # "투석 중인데 셀레늄 괜찮나요?": the condition is not in any curated text for this ingredient
-            return (f"확보된 근거 문서에는 {label}의 {words[0]} 관련 안전성 자료가 없습니다. "
-                    f"복용 전 반드시 의사 또는 약사와 상담하세요. {answer}")
-    asked_symptoms = [w for w in _SYMPTOM_WORDS if w in (question or "")]
-    if asked_symptoms and not any(w in covered_text for w in asked_symptoms):
-        lead = (
-            f"확보된 근거 문서에서는 {label} 복용 후 이런 증상에 대한 자료를 확인할 수 없습니다. "
+        # "냉장 보관해야 돼요?", "비건인데 동물성 성분 들었나요?": topics the KB does not cover
+        asked_topics = [word for word in topic_words if word in (question or "")]
+        if asked_topics and (lacking := lacking_any(asked_topics)):
+            notes.append(f"확보된 근거 문서에는 {_labels(lacking)}의 {topic_label}에 대한 자료가 없어, 아래 내용은 일반적인 참고 정보입니다.")
+    asked_symptoms = [word for word in _SYMPTOM_WORDS if word in (question or "")]
+    if asked_symptoms and (lacking := lacking_any(asked_symptoms)):
+        notes.append(
+            f"확보된 근거 문서에서는 {_labels(lacking)} 복용 후 이런 증상에 대한 자료를 확인할 수 없습니다. "
             "증상이 계속되면 복용을 중단하고 의사 또는 약사와 상담하세요."
         )
-        return f"{lead} {answer}"
-    return answer
+    return list(dict.fromkeys(notes))
 
