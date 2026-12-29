@@ -187,6 +187,9 @@ FOOD_UNIT_GRAMS: dict[str, dict[str, float]] = {
     "아몬드": {"알": 1.2, "개": 1.2, "줌": 25.0},
     "땅콩": {"알": 1.0, "개": 1.0, "줌": 25.0},
     "호두": {"알": 4.0, "개": 4.0, "줌": 25.0},
+    # the same handful whichever nut it is (also the 25 g nut serving below), not a generic 100 g
+    **{nuts: {"줌": 25.0} for nuts in ("견과", "견과류", "믹스넛", "캐슈넛")},
+    "베이컨": {"장": 20.0, "줄": 20.0},  # a strip is the slice (장 default), not a 230 g roll of 김밥
     "달걀흰자": {"개": 33.0},
     "계란흰자": {"개": 33.0},
     "망고": {"개": 250.0},
@@ -252,7 +255,7 @@ SERVING_GRAMS_BY_SUFFIX: dict[str, float] = {
     "떡볶이": 300.0, "순대": 200.0, "정식": 500.0, "청국장": 300.0, "계란찜": 200.0, "수제비": 600.0,
     "찜": 400.0, "볶음탕": 500.0, "잡채": 200.0, "물회": 600.0, "프라푸치노": 473.0, "모카": 355.0,
     "마끼아또": 355.0, "녹차라떼": 355.0, "초코라떼": 355.0, "콜드브루": 473.0, "회": 250.0, "토스트": 40.0, "버블티": 600.0,
-    "아몬드": 25.0, "견과": 25.0, "땅콩": 25.0, "호두": 25.0, "족발": 250.0, "보쌈": 250.0, "삼겹살": 200.0,
+    "아몬드": 25.0, "견과": 25.0, "견과류": 25.0, "땅콩": 25.0, "호두": 25.0, "족발": 250.0, "보쌈": 250.0, "삼겹살": 200.0,
     "불고기": 200.0, "제육볶음": 250.0, "돈까스": 200.0, "돈가스": 200.0, "탕수육": 300.0,
     "꿔바로우": 300.0, "샐러드": 250.0, "치킨": 300.0, "감자튀김": 120.0,
     # 음료 (한 잔): 카페 에이드·스무디·차는 톨 사이즈보다 큰 컵이 기본
@@ -265,6 +268,7 @@ _CUP_SERVING_MIN_G = 100.0
 _CUP_SERVING_MAX_G = 250.0
 _LIQUID_NAME_RE = re.compile(
     r"커피|라떼|아메리카노|티$|차$|에이드|주스|스무디|쉐이크|음료|우유|식혜|콜라|사이다|맥주|국$|탕$|수프|스프")
+_RICE_DISH_RE = re.compile(r"(?<!국)밥$")
 # Units that mean "one serving of this dish" rather than a fixed weight.
 _SERVING_UNITS = {"인분", "그릇", "접시", "개", "마리", "판", "공기", "대접", "뚝배기", "잔", "serving", "bowl", "plate"}
 
@@ -367,9 +371,19 @@ def _unit_key(unit: str | None) -> str:
     return _UNIT_SPELLINGS.get(spelled, u)
 
 
+# The same vessel or pack by another name, unless the food has its own weight for it (막걸리 한 사발).
+_UNIT_SYNONYMS = {"봉": "봉지", "사발": "그릇"}
+
+
+def _weighed_unit(food_name: str | None, unit: str | None) -> str:
+    """The unit whose weight counts for `unit` of `food_name`."""
+    u = _unit_key(unit)
+    return u if u not in _UNIT_SYNONYMS or u in food_unit_overrides(food_name) else _UNIT_SYNONYMS[u]
+
+
 def unit_to_grams(food_name: str | None, unit: str | None) -> float | None:
     """Grams per one `unit` of `food_name`. None for gram-like or unknown units."""
-    u = _unit_key(unit)
+    u = _weighed_unit(food_name, unit)
     if not u or u in GRAM_UNITS:
         return None
     overrides = food_unit_overrides(food_name)
@@ -392,7 +406,7 @@ def resolve_portion_grams(food_name: str | None, amount, unit: str | None) -> fl
     amount = _portion_amount(amount)
     if amount is None:
         return None
-    u = _unit_key(unit)
+    u = _weighed_unit(food_name, unit)
     if u in GRAM_UNITS:
         return amount
     if u in _MG_UNITS:
@@ -427,6 +441,8 @@ def resolve_portion_grams(food_name: str | None, amount, unit: str | None) -> fl
         serving = serving_grams(food_name)
         if serving is not None and _CUP_SERVING_MIN_G <= serving <= _CUP_SERVING_MAX_G:
             return amount * serving
+    if u == "공기" and u not in overrides and _RICE_DISH_RE.search(_food_key(food_name)):
+        return amount * UNIT_DEFAULT_GRAMS["공기"]  # one rice bowl of it, as `category_portion_grams` has it for 밥류 rows
     if u not in overrides and u in _SERVING_UNITS:
         serving = serving_grams(food_name)
         if serving is not None:
@@ -447,7 +463,7 @@ def portion_confidence(food_name: str | None, amount, unit: str | None) -> str:
     "suffix":   a head-noun guess (양념치킨 -> 치킨 조각, 잡채밥 -> 밥 = one rice bowl).
     "default":  a generic unit default with nothing known about the food (개 = 100 g).
     """
-    u = _unit_key(unit)
+    u = _weighed_unit(food_name, unit)
     if any(u in units for units in (GRAM_UNITS, _MG_UNITS, _KG_UNITS, _GEUN_UNITS, _LITER_UNITS)):
         return "explicit"
     key = _food_key(food_name)

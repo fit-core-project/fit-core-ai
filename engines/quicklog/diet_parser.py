@@ -236,7 +236,9 @@ _TIME_RE = re.compile(r"(\d{1,2})시\s*(\d{1,2})?\s*분?|(\d{1,2}):(\d{2})")
 
 _BASE_UNIT_WORDS = (
     "g|그램|ml|공기|개|알|인분|스쿱|조각|캔|병|그릇|봉지|팩|컵|잔|장|모|줄|쪽|"
-    "줌|접시|마리|판|송이|통|봉|입|사발|대접|리터"
+    "줌|접시|마리|판|송이|통|봉|입|사발|대접|리터|"
+    "뚝배기|냄비|피스|덩이|"  # food_units weighs them. 점, 젓가락 and 토막 have no known weight and stay unread.
+    "근(?![데처육력래])"  # 600 g, but not "1/2 근데"
 )
 # A count may end the sentence as its predicate: "1개였어", "6개야" ("1줄이었어" is covered by 이), or the
 # clause: "라면은 1개고 김밥은 …".
@@ -270,14 +272,19 @@ _KOREAN_NUMBERS = {
     "다섯": 5, "여섯": 6, "일곱": 7, "여덟": 8, "아홉": 9, "열": 10, "열댓": 12, "스무": 20,
     "반": 0.5,
 }
+_NATIVE_TENS = {"열": 10, "스물": 20, "서른": 30, "마흔": 40, "쉰": 50}
+_NATIVE_ONES = {"한": 1, "두": 2, "세": 3, "네": 4, "다섯": 5, "여섯": 6, "일곱": 7, "여덟": 8, "아홉": 9}
+_KOREAN_NUMBERS.update({ten: value for ten, value in _NATIVE_TENS.items() if ten != "스물"})
+_KOREAN_NUMBERS.update({ten + one: tens + ones for ten, tens in _NATIVE_TENS.items() for one, ones in _NATIVE_ONES.items()})
 _KOREAN_NUMBER_UNIT_RE = re.compile(
-    r"(?<![가-힣])(?P<num>열댓|다섯|여섯|일곱|여덟|아홉|하나|스무|한|두|둘|세|셋|석|네|넷|넉|열|반)"
+    rf"(?<![가-힣])(?P<num>(?:{'|'.join(_NATIVE_TENS)})\s?(?:{'|'.join(_NATIVE_ONES)})|서른|마흔|쉰|"
+    r"열댓|다섯|여섯|일곱|여덟|아홉|하나|스무|한|두|둘|세|셋|석|네|넷|넉|열|반)"
     rf"\s*(?P<unit>{_UNIT_WORDS})"
     r"(?=[\s,.!?~)(]|$|만|씩|정도|쯤|이랑|랑|에|을|를|은|는|도|하고|과|와|이|가|의|밖에|나(?![가-힣])"
     rf"|{_COPULA_START}|{_CHANGED_TO_AHEAD})"
 )
 # "한 열댓개" / "한 3개": 한 = "about", not one.
-_APPROX_HAN_RE = re.compile(r"(?<![가-힣])한\s+(?=\d|열댓|다섯|여섯|일곱|여덟|아홉|스무|열)")
+_APPROX_HAN_RE = re.compile(r"(?<![가-힣])한\s+(?=\d|열댓|다섯|여섯|일곱|여덟|아홉|스무|스물|서른|마흔|쉰|열)")
 # "1 작은 술" is the unit 작은술, not one piece.
 _SPACED_SPOON_RE = re.compile(
     rf"(?P<n>(?:\d|(?<![가-힣])(?:{'|'.join(_KOREAN_NUMBERS)}))\s*)(?P<size>큰|작은)\s+술{_UNIT_END}")
@@ -301,8 +308,40 @@ def _fmt_number(value: float) -> str:
     return str(int(value)) if float(value).is_integer() else f"{value:.3f}".rstrip("0")
 
 
+# Amounts written in another notation. Each needs its unit right behind it: "3분의 1은 내가" is a share and
+# "사과 1,계란 2개" are two foods.
+_THOUSANDS_RE = re.compile(rf"(?<![\d.,])\d{{1,3}}(?:,\d{{3}})+(?=(?:\.\d+)?\s*{MEASURE_UNIT_PATTERN}(?![A-Za-z]))")
+_PART_OF_UNIT_RE = re.compile(rf"(?<![\d./])(?P<b>[1-9]\d?)\s*분의\s*(?P<a>\d{{1,2}})(?=\s*(?:{_UNIT_WORDS}){_UNIT_END})")
+_FRACTION_SIGNS = {"½": 1 / 2, "⅓": 1 / 3, "⅔": 2 / 3, "¼": 1 / 4, "¾": 3 / 4}
+_FRACTION_SIGN_RE = re.compile(
+    rf"(?<![\d.,/])(?P<n>\d*)(?P<sign>[{''.join(_FRACTION_SIGNS)}])(?=\s*(?:{_UNIT_WORDS}){_UNIT_END})")
+_QUARTER_RE = re.compile(rf"(?<![가-힣])반의\s?반(?=\s*(?:{_UNIT_WORDS}){_UNIT_END})")
+_SINO_DIGITS = {digit: value for value, digit in enumerate("일이삼사오육칠팔구", 1)}
+_SINO_MEASURE_RE = re.compile(
+    r"(?<![가-힣])(?=[이삼사오육칠팔구]?[십백천])(?P<k>[이삼사오육칠팔구]?천)?(?P<h>[이삼사오육칠팔구]?백)?(?P<t>[이삼사오육칠팔구]?십)?"
+    rf"(?P<o>[일이삼사오육칠팔구])?\s*(?P<unit>g|ml|cc|㎖|그램|그람|밀리리터|밀리|미리리터|미리|씨씨){_UNIT_END}", re.IGNORECASE)
+
+
+def _sino_value(m: re.Match) -> int:
+    total = _SINO_DIGITS.get(m["o"], 0)
+    for part, size in ((m["k"], 1000), (m["h"], 100), (m["t"], 10)):
+        if part:
+            total += _SINO_DIGITS.get(part[:-1], 1) * size
+    return total
+
+
+def _write_amounts_in_digits(text: str) -> str:
+    """"1,000g" -> "1000g", "이백 그램" -> "200g", "백 cc" -> "100ml", "3분의 1공기" -> "0.333공기", "1½공기" -> "1.5공기"."""
+    text = _THOUSANDS_RE.sub(lambda m: m.group().replace(",", ""), text)
+    text = _SINO_MEASURE_RE.sub(lambda m: f"{_sino_value(m)}{preferred_basis_unit(m['unit'])}", text)
+    text = _PART_OF_UNIT_RE.sub(lambda m: _fmt_number(int(m["a"]) / int(m["b"])), text)
+    text = _FRACTION_SIGN_RE.sub(lambda m: _fmt_number(int(m["n"] or 0) + _FRACTION_SIGNS[m["sign"]]), text)
+    return _QUARTER_RE.sub("0.25", text)
+
+
 def _normalize_number_words(text: str) -> str:
     """Rewrite Korean number words / fractions before a unit as digits for the regex parser."""
+    text = _write_amounts_in_digits(text)
     text = _SPACED_SPOON_RE.sub(r"\g<n>\g<size> 술", _APPROX_HAN_RE.sub("", text))  # one space, as in _UNIT_WORDS
     # Bare counting words without a unit ("햄버거 하나", "사과 둘") are pieces.
     text = re.sub(r"(?<![가-힣])(하나|둘|셋|넷)(?=[\s,.!?~)]|$|랑|이랑|하고|만|씩|도|를|을|는|은|와|과|에|만"
@@ -311,7 +350,7 @@ def _normalize_number_words(text: str) -> str:
     text = _FRACTION_UNIT_RE.sub(
         lambda m: f"{_fmt_number(int(m['a']) / max(1, int(m['b'])))}{m['unit']}", text)
     text = _KOREAN_NUMBER_UNIT_RE.sub(
-        lambda m: f"{_fmt_number(_KOREAN_NUMBERS[m['num']])}{m['unit']}", text)
+        lambda m: f"{_fmt_number(_KOREAN_NUMBERS[''.join(m['num'].split())])}{m['unit']}", text)
     text = _AND_HALF_RE.sub(lambda m: f"{_fmt_number(float(m['n']) + 0.5)}{m['unit']}", text)
     return _read_in_advance(text) if "미리" in text else text
 
@@ -684,7 +723,7 @@ def _replace_corrected_topic(text: str, names) -> str:
 
 
 # Units that may measure the same food in turn ("떡볶이 1접시 아니 2인분", "주스 1병 아니 1잔").
-_ALIKE_SERVINGS = frozenset({"인분", "그릇", "접시", "대접", "사발"})
+_ALIKE_SERVINGS = frozenset({"인분", "그릇", "접시", "대접", "사발", "뚝배기"})
 _ALIKE_UNITS = (_ALIKE_SERVINGS, frozenset({"잔", "컵", "캔", "병", "팩"}), frozenset({"개", "조각", "알", "쪽", "장"}))
 _WHOLE_UNITS = frozenset({"판", "마리", "통", "모", "송이", "줄"})  # eaten in parts: "피자 1판 아니 2조각"
 
@@ -1381,7 +1420,7 @@ def _without_role_words(part: str) -> list[str]:
 
 
 def _deterministic_diet_parse(user_text: str) -> ParsedDietLog:
-    text = (user_text or "").strip()
+    text = _write_amounts_in_digits((user_text or "").strip())  # before "3분의 1" of a bowl is cut as a share
     if not text:
         return ParsedDietLog(items=[])
 
@@ -3010,7 +3049,7 @@ def _apply_portion_context(parsed: ParsedDietLog, user_text: str) -> ParsedDietL
 
 # Units a table orders together; more than one serving is a table's order too.
 _TABLE_UNITS = frozenset({"판", "마리", "병", "통", "모", "냄비", "근", "kg", "l", "리터"})
-_SERVING_COUNT_UNITS = frozenset({"", "인분", "그릇", "접시", "대접", "사발", "세트"})
+_SERVING_COUNT_UNITS = frozenset({"", "인분", "그릇", "접시", "대접", "사발", "뚝배기", "세트"})
 _ONE_PERSON_MAX_G = 300.0
 _ALSO_AFTER_RE = re.compile(rf"\s*(?:{_QTY_PLAIN})?\s*도(?![가-힣])", re.IGNORECASE)
 
