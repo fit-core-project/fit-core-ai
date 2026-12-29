@@ -42,6 +42,7 @@ from engines.food.food_units import (
     GRAM_UNITS,
     UNIT_DEFAULT_GRAMS,
     category_portion_grams,
+    is_measure_unit,
     preferred_basis_unit,
     resolve_portion_grams,
     serving_grams,
@@ -711,6 +712,20 @@ def _bears_out(estimate: dict, measured: dict, other: dict) -> bool:
     profile, near, far = map(_energy_profile, (estimate, measured, other))
     return (_may_be_one_dish(profile, near) and not _may_be_one_dish(profile, far)
             and _profile_gap(profile, far) >= _CLEARLY_NEARER * _profile_gap(profile, near))
+
+
+# Eaten in dry pieces with air between and inside them, so 100 ml of a fried dish weigh less than 100 g.
+_FRIED_CATEGORY = "튀김류"
+
+
+def _is_one_fried_dish(by_weight: dict, by_volume: dict) -> bool:
+    """Whether the g and ml rows of a fried dish are one recipe, of which a volume only holds less: the same macros
+    give its energy, and 100 ml have no more of it than 100 g. Both rows must be complete. A stew of the same macros
+    may be another one with more water, so this says nothing about other categories."""
+    if not by_weight.get("major_category") == by_volume.get("major_category") == _FRIED_CATEGORY:
+        return False
+    weighed, poured = _energy_profile(by_weight), _energy_profile(by_volume)
+    return poured[0] <= weighed[0] and _same_macros(weighed, poured)
 
 
 def _agreeing_rows(records: list[FoodCanonicalRecord]) -> list[tuple[list[float | None], FoodCanonicalRecord]]:
@@ -1707,7 +1722,8 @@ class FoodSearchEngine:
     def measured_nutrition(self, food_name: str, amount, unit, estimate: dict) -> Optional[dict]:
         """The nutrition of a portion the user weighed or poured, when the rows of that very name per 100 g and per
         100 ml are different recipes, and `estimate` bears out the one of the logged basis (see `_bears_out`). None
-        for everything else: the unit alone does not tell the recipe.
+        for everything else: the unit alone does not tell the recipe. Only the weight of a fried dish needs no
+        estimate when its two rows are one recipe (see `_is_one_fried_dish`): just one of them was measured by weight.
 
         `estimate` has the macros and kcal of the whole portion (the keys of the result) from a source other than
         this table. The caller must know that the measure is the user's own."""
@@ -1728,7 +1744,8 @@ class FoodSearchEngine:
         measured, other = rows
         eaten = {"basis_value": grams, "protein_g": estimate.get("protein_g"), "carb_g": estimate.get("carbs_g"),
                  "fat_g": estimate.get("fat_g"), "kcal": estimate.get("kcal")}
-        if not _bears_out(eaten, measured, other):
+        weighed = want == "g" and is_measure_unit(unit)  # not a 근, whose weight depends on the food
+        if not (weighed and _is_one_fried_dish(measured, other)) and not _bears_out(eaten, measured, other):
             return None
         return self._nutrition_result(dict(measured), 1.0, query, food_name, amount, unit, False,
                                       whole_name=True, as_it_is=True)
