@@ -18,7 +18,7 @@ import httpx
 from fastapi import APIRouter, HTTPException, Request
 from starlette.responses import JSONResponse
 
-from engines import coach_plan_v2, coach_plan_v3
+from engines import coach_composition, coach_plan_v2, coach_plan_v3
 from engines.ai_budget import Reservation, _current, begin_call
 from engines.llm_router import resolve_llm_provider
 
@@ -106,6 +106,8 @@ def is_closed_request(payload: dict) -> bool:
         model, content, max_output = payload["model"], payload["input"][0]["content"], payload["max_output_tokens"]
         if type(content) is coach_plan_v3.Message:  # Version 3 sends a sentence that knows its checked fields.
             rebuilt = coach_plan_v3.rebuild_request(model, content, max_output)
+        elif content.startswith('{"style":'):
+            rebuilt = coach_composition.build_request(model, coach_composition.parse_content(content), max_output)
         elif content.startswith("{"):  # Version 2 sends a JSON object, version 1 capital letters and spaces.
             rebuilt = coach_plan_v2.build_request(model, coach_plan_v2.parse_content(content), max_output)
         else:
@@ -139,6 +141,11 @@ def _accept(raw: bytes) -> tuple[dict, Callable[[str, int], dict], Callable[[str
     if len(raw) > _MAX_BODY and not (second or third):
         raise HTTPException(status_code=413, detail="Coach plan request too large")
     try:
+        if body.get("version") == coach_composition.VERSION:
+            composition = coach_composition.parse_request(body)
+            return ({"version": coach_composition.VERSION, "blocks": [], "closing": ""},
+                    lambda model, cap: coach_composition.build_request(model, composition, cap),
+                    coach_composition.read_plan)
         if third:
             asked = coach_plan_v3.parse_request(body)
             return ({"version": coach_plan_v3.VERSION, **coach_plan_v3.NOTHING},
