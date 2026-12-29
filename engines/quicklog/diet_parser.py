@@ -2007,25 +2007,53 @@ def _mark_measured(parsed: ParsedDietLog, user_text: str) -> ParsedDietLog:
 
 
 def _stands_alone(view: "_TextView", n: int, size: tuple[str, float]) -> bool:
-    """Mention `n` is followed by `size`, and nothing up to the foods beside it gives another amount or state."""
+    """`size` stands right behind mention `n` or right before it ("300g 콩수프"), and nothing up to the foods beside
+    it gives another amount or state."""
     qty, before = view.quantity_after(n), view.quantity_after(n - 1) if n else None
-    if qty is None or _measure(float(qty["n"]), qty["unit"]) != size:
-        return False
-    start = view.mentions[n][0]
+    start, tail = view.mentions[n][:2]
     begin = before.end() if before else view.mentions[n - 1][1] if n else 0
     end = view.mentions[n + 1][0] if n + 1 < len(view.mentions) else len(view.text)
-    return not (_QTY_RE.search(view.text, begin, start) or _QTY_RE.search(view.text, qty.end(), end)
-                or _ANOTHER_FACT_RE.search(view.text, max(begin, view.clause_start(start)), start)
-                or _ANOTHER_FACT_RE.search(view.text, qty.end(), end))
+    head = start
+    if qty is not None:
+        tail = qty.end()
+    else:
+        # an amount right behind the food before is that food's ("밥 200g 콩수프"): `begin` is past it
+        qty = next((q for q in _QTY_RE.finditer(view.text, begin, start) if not view.text[q.end():start].strip()), None)
+        if qty is None:
+            return False
+        head = qty.start()
+    return _measure(float(qty["n"]), qty["unit"]) == size and not (
+        _QTY_RE.search(view.text, begin, head) or _QTY_RE.search(view.text, tail, end)
+        or _ANOTHER_FACT_RE.search(view.text, max(begin, view.clause_start(start)), start)
+        or _ANOTHER_FACT_RE.search(view.text, tail, end))
 
 
-def _measured_hit(engine, item: DietParseItem):
+def _name_table(engine):
+    """The food engine's rows by name; None for an engine without the food CSV (test doubles, older engines)."""
+    lookup = getattr(engine, "_csv_lookup", None)
+    return lookup() if callable(lookup) else None
+
+
+def _is_listed_as(engine, food_name: str, listed: str | None) -> bool:
+    """The table writes this very dish under its category ("조림 돌배조림" for 돌배조림), and in no other way: not
+    무침 고춧가루 for 고춧가루, nor one of two categories that have such a dish."""
+    table, key = _name_table(engine), _compact_name(food_name).casefold()
+    category, _, dish = (listed or "").casefold().partition(" ")
+    if not dish or _compact_name(dish) != key or not key.endswith(category) or key in getattr(table, "named", {}):
+        return False
+    names = {_compact_name(row.metadata.get("name")).casefold() for row in getattr(table, "variant", {}).get(key, ())}
+    return names == {category + key}
+
+
+def _measured_hit(engine, item: DietParseItem, listed: str | None = None):
     """The row of the basis the user measured in, for a food whose g and ml rows are different recipes, if the
-    model's estimate bears that row out."""
+    model's estimate bears that row out. `listed`: the name the search found the food under."""
     lookup = getattr(engine, "measured_nutrition", None)  # test doubles and older engines have none
     if not callable(lookup) or item._measured != (item.food_name, item.amount, item.unit):
         return None
-    return lookup(item.food_name, item.amount, item.unit,
+    if listed is not None and not _is_listed_as(engine, item.food_name, listed):
+        return None
+    return lookup(listed or item.food_name, item.amount, item.unit,
                   {key: getattr(item, key) for key in (*_MACRO_FIELDS, "kcal")})
 
 
@@ -2035,6 +2063,20 @@ def _is_unsupported_choice(engine, item: DietParseItem, db_hit: dict) -> bool:
     conflicting = getattr(engine, "has_conflicting_bases", None)
     return (callable(conflicting) and _has_estimate(item)
             and any(conflicting(name) for name in (item.food_name, db_hit.get("matched_name"))))
+
+
+def _is_thin_like_its_rows(engine, item: DietParseItem) -> bool:
+    """The estimate looks too thin for a food, but the table measured a dish of this very name that is no richer
+    (미역국: 9 kcal per 100 ml). The estimate then says what it means, whichever of its recipes was eaten."""
+    kcal, density = _llm_macro_density(item)
+    if not kcal or density is None or density >= _MIN_LLM_DENSITY:
+        return False
+    table, key = _name_table(engine), _compact_name(item.food_name).casefold()
+    rows = getattr(table, "exact", {}).get(key) or getattr(table, "variant", {}).get(key, ())
+    measured = [min(row["kcal"], _macro_kcal(row["protein_g"], row["carb_g"], row["fat_g"])) * 100.0 / row["basis_value"]
+                for row in (record.metadata for record in rows) if row.get("basis_value")
+                and None not in map(row.get, ("kcal", "protein_g", "carb_g", "fat_g"))]
+    return bool(measured) and density >= min(measured) * _MINOR_VARIATION
 
 
 def _engine_search(engine, item: DietParseItem):
@@ -2047,6 +2089,7 @@ def _engine_search(engine, item: DietParseItem):
 
 
 _MACRO_FIELDS = ("protein_g", "carbs_g", "fat_g")
+_MINOR_VARIATION = 0.85  # the 15 % the food engine allows two measurements of one recipe
 # The state a raw-ingredient row was measured in ("… 말린것을 삶은 것" -> 삶은), and one written before a food.
 _ROW_STATE_RE = re.compile(r"(생|삶은|구운|찐|데친|볶은|튀긴|말린)\s*것(?=[\s(]|$)")
 _STATE_FIRST_RE = re.compile(r"^(?:(삶은|구운|데친|볶은|튀긴|말린|마른)\s*|([생날군건찐])(\s*))(\S.*)$")
@@ -2223,7 +2266,7 @@ def _enrich_macros_by_name(parsed: ParsedDietLog) -> ParsedDietLog:
                 if db_hit is None:
                     db_hit = _engine_search(engine, item.model_copy(update={"unit": lookup_unit}))
                     if db_hit and _is_unsupported_choice(engine, item, db_hit):
-                        db_hit = None
+                        db_hit = _measured_hit(engine, item, db_hit.get("matched_name"))
             except Exception:
                 db_hit = None
         made_from_dry = table_is_dry  # the estimate stands: nothing below may replace it by a guess
@@ -2276,7 +2319,8 @@ def _enrich_macros_by_name(parsed: ParsedDietLog) -> ParsedDietLog:
             item = item.model_copy(update=macros)
         else:
             item = _sanity_check_llm_macros(item)
-            if not made_from_dry:  # else 30 g of powder in a glass reads as "too dense for a drink"
+            # else 30 g of powder in a glass reads as "too dense for a drink", and a clear soup as no food
+            if not made_from_dry and not _is_thin_like_its_rows(engine, item):
                 item = _replace_implausible_llm_macros(item)
         enriched.append(item)
     return ParsedDietLog(items=enriched)
