@@ -44,6 +44,7 @@ from engines.food.food_units import (
 from engines.quicklog.diet_personal import (
     confirms_part, is_nutrient_count, keep_meals_apart, restate_measures, restate_people, restate_portions, restate_who_had, spell_out_measures,
     spell_out_shares, weighed_pieces, without_food_particle, without_unclear_counts)
+from engines.quicklog.diet_subject import drop_others_items
 
 try:
     from engines.food.food_engine import get_food_engine
@@ -5333,6 +5334,7 @@ def parse_diet_log(user_text: str) -> str:
         parsed = _reconcile_amounts_with_text(parsed, _amounts_behind_foods(text, names))
         # "아니 피자는 셋이서 먹고": who had a dish is no new amount of it
         parsed = _drop_unwritten_amounts(_apply_spoken_correction(parsed, restate_who_had(text, names, listed=True)))
+        parsed = drop_others_items(parsed, user_text)  # only now: until here a count next to such a dish is its own
         parsed = _restore_brand_prefix(parsed, text)
         parsed = _apply_ordered_dish_serving(parsed, text)
         parsed = _apply_half_half_text(parsed, text)
