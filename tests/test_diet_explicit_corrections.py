@@ -226,6 +226,13 @@ def test_unclear_measure_stays_open(parse, model, text, first, final):
     _check(parse, model, text, first, final)
 
 
+@pytest.mark.parametrize("logged", [None, [("연어", 150, G), ("두부", 150, G)], [("연어", 200, G), ("두부", None, None)]], ids=["down", "first", "final"])
+def test_a_total_leaves_the_food_with_its_own_count_alone(parse, logged):
+    out = parse("연어랑 두부 합쳐서 300g 먹었는데 연어는 200g 먹었어", logged)
+    assert len(out) == 2  # in either order: without a model the food counted last is listed last
+    assert {item["food_name"]: (item["amount"], item["unit"]) for item in out} == {"연어": (200, G), "두부": (None, None)}
+
+
 def test_an_estimate_the_text_does_not_contradict_stays(parse):
     item, = parse("연어 스테이크 먹었어", [("연어 스테이크", 180, G)])
     assert (item["amount"], item["unit"]) == (180, G)

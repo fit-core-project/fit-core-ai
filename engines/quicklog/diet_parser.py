@@ -2452,14 +2452,21 @@ _FOR_EACH_FOOD_RE = re.compile(r"씩|각각|각자|(?<![가-힣])각(?=\s*\d)|[�
 # What stands between a food and its weight and is no food itself: how much, how it was made, where, why.
 _BESIDE_THE_WEIGHT_RE = re.compile(
     r"^(?:(?:총|합계|도합|전체|양|무게|중량|[가-힣]{0,2}량|거|것|건|걸|게|훈제|구이|볶음|조림|튀김|무침|숙성|냉동|생|날)(?:은|는|이|가|을|를|도|만)?"
-    r"|구운|삶은|데친|볶은|튀긴|말린|마른|찐|익힌|먹은|마신|남은)$"
-    r"|(?:에서|에다가?|에|으?로|대로|[가-힣]게|[가-힣]히|서|고|며|다가|니까|는데|은데|지만|용)(?:는|은|도|만)?$")
+    r"|[가-힣]{1,3}(?:운|린|힌|긴|친|한|던)|삶은|볶은|마른|찐|썬|먹은|마신|남은)$"
+    r"|(?:에서|에다가?|에|으?로|대로|[가-힣](?<![꽃대홍털돌])게|[가-힣]히|서|(?<![망당])고|며|다가|니까|는데|은데|지만|용)(?:는|은|도|만)?$")
+# "엄마가 해줘서 (320g)": what follows is no longer about 엄마
+_CLAUSE_OVER_RE = re.compile(r"(?:(?<!에)서|고|는데|은데|니까|지만)$")
 
 
 def _may_be_food(word: str) -> bool:
     if _OTHER_PERSON_RE.search(word):
         return not re.search(r"(?:랑|하고|와|과)$", word)  # "남편이랑" is company; "남편이" had it
     return _is_known_food(word) or not (_BESIDE_THE_WEIGHT_RE.search(word) or _names_no_food(word))
+
+
+def _only_describes(word: str) -> bool:
+    """The word says how or where, and nothing that another rule reads: who ate, a share, a meal, a correction."""
+    return not (_OTHER_PERSON_RE.search(word) or _may_be_food(word) or _names_no_food(word))
 
 
 def _names_of_others(said: str, logged: list[str], read: list[str]) -> list[str]:
@@ -2474,15 +2481,20 @@ def _names_of_others(said: str, logged: list[str], read: list[str]) -> list[str]
         if key in bodies or spot is None:
             continue
         words = said[spot.start():re.compile(r"[가-힣]*").match(said, spot.end()).end()].split()  # with its particle
-        while words and not _may_be_food(words[-1]):
-            words.pop()
+        theirs = clause_over = False
+        while words:
+            person = _OTHER_PERSON_RE.search(words[-1])
+            theirs = bool(person and not clause_over and _PERSON_AS_SUBJECT_RE.search(words[-1]))
+            if theirs or not person and _may_be_food(words[-1]):
+                break
+            clause_over = bool(_CLAUSE_OVER_RE.search(words.pop())) or clause_over
         name = _compact_name(" ".join(words))
         end, food = max(((name.rfind(food) + len(food), food) for food in bodies if food in name), default=(0, None))
         rest = re.sub(r"^(?:은|는|이|가|을|를|도|만)$", "", name[end:])
         if food is not None:
             around = _food_bodies([name])[name]
             alone = len(re.findall(bodies[food], re.sub(around, " ", said, flags=re.IGNORECASE), re.IGNORECASE))
-            if not rest or not (alone or _OTHER_PERSON_RE.search(rest) or (_is_poured(rest) and not _is_poured(food))):
+            if not rest or not (alone or theirs or (_is_poured(rest) and not _is_poured(food))):
                 continue
         if name:
             others.append(name)
@@ -3113,12 +3125,15 @@ def _order_named_before(view: "_TextView", n: int, left: re.Match) -> tuple[int,
 
 def _without_left_items(items: list[DietParseItem], user_text: str) -> list[DietParseItem]:
     """The regex parse reads "만두 10개랑 김밥 2줄 …, 만두는 3개 남겼어" as 13 pieces: the 3 left are no food. Nor is there a second
-    김밥 in "… 김밥은 반만 먹었어"."""
+    김밥 in "… 김밥은 반만 먹었어", or in "김밥이랑 만두, … 김밥은 2줄"."""
     view = _TextView(items, user_text)
     left = set()
     for n, owner in enumerate(view.owners):
-        qty = view.quantity_after(n)
-        if items[owner].amount is None and (topic := re.compile(r"\s*[은는]\s*").match(view.text, view.mentions[n][1])):
+        qty, topic = view.quantity_after(n), re.compile(r"\s*[은는]\s*").match(view.text, view.mentions[n][1])
+        if qty and topic:
+            left.update(view.owners[k] for k in range(n) if view.mentions[k][2] == view.mentions[n][2] and view.meals[k] == view.meals[n]
+                        and view.owners[k] != owner and items[view.owners[k]].amount is None)
+        if items[owner].amount is None and topic:
             part = _FRACTION_PHRASE_RE.match(view.text, topic.end())
             if part and part["verb"] and any(
                     view.mentions[k][2] == view.mentions[n][2] and view.meals[k] == view.meals[n]
@@ -3393,6 +3408,8 @@ _LEADS_TO_EATING_RE = re.compile(r"(?:서|다가|(?<![었셨])는데)$")  # "먹
 _OTHER_PERSON_RE = re.compile(
     r"친구|동생|언니|오빠|누나|남편|아내|와이프|엄마|아빠|부모|애인|여친|남친|동료|아들|딸(?!기)|형(?:이|은|님)|아이(?!스)|애(?:가|는|들)")
 _PERSON_JUST_BEFORE_RE = re.compile(rf"(?:{_OTHER_PERSON_RE.pattern})[가-힣]*\s*$")
+# "엄마가 (320g 먹고)", not "엄마네 (집에서 320g)" or "엄마랑 (320g)"
+_PERSON_AS_SUBJECT_RE = re.compile(rf"(?:{_OTHER_PERSON_RE.pattern})(?:들|님)?(?:이|가|은|는|께서)?$")
 _PLAIN_WORDS = frozenset({"은", "는", "이", "가", "을", "를", "도", "과", "와", "랑", "이랑", "하고", "중", "중에", "중에서",
                           "나만", "반", "반만", "절반", "까지", "짜리", "각자", "각각", "한"})
 _NOT_A_FOOD_WORD_RE = re.compile(r"^\d+$|^(?:배달|포장)|(?:서|는데|은데|니까|지만)$")
