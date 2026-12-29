@@ -1,1 +1,2 @@
 data/curated/food_standard.csv text eol=lf
+ops/docker-node/** text eol=lf

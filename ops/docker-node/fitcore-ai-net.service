@@ -1,0 +1,14 @@
+[Unit]
+Description=Fit Core AI private network and firewall rules
+Requires=docker.service
+PartOf=docker.service
+After=docker.service
+
+# No ExecStop: the backend listens on the bridge address, and the rules match nothing without the container.
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/fitcore-ai-net
+
+[Install]
+WantedBy=multi-user.target

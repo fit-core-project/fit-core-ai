@@ -1,0 +1,73 @@
+#!/bin/sh
+# Creates the private network of the AI container and limits what the container can reach.
+# Every rule matches the bridge fc-ai-br only. Running it again replaces its own rules and touches no others.
+set -eu
+
+NET=fitcore-ai-private
+BRIDGE=fc-ai-br
+HOST=10.203.77.1
+AI=10.203.77.2
+
+fail() { echo "fitcore-ai-net: $*" >&2; exit 1; }
+
+# Without this chain (another firewall backend) the container would be unrestricted.
+iptables -w 10 -n -L DOCKER-USER >/dev/null || fail "docker has no DOCKER-USER chain"
+
+docker network inspect "$NET" >/dev/null 2>&1 ||
+    docker network create --driver bridge --subnet 10.203.77.0/30 --gateway "$HOST" \
+        --opt "com.docker.network.bridge.name=$BRIDGE" "$NET" >/dev/null
+# The last field is IPv6. It must be off, because the rules below are IPv4 only.
+found=$(docker network inspect --format \
+    '{{range .IPAM.Config}}{{.Subnet}} {{.Gateway}} {{end}}{{index .Options "com.docker.network.bridge.name"}} {{.EnableIPv6}}' \
+    "$NET")
+[ "$found" = "10.203.77.0/30 $HOST $BRIDGE false" ] || fail "$NET exists with other settings: $found"
+
+# Docker's DNS (127.0.0.11) asks the host's resolvers from inside the container's network, so they need a rule.
+# Like Docker, read the real list when the first file names only the systemd-resolved stub.
+resolv=/etc/resolv.conf
+[ "$(awk '$1 == "nameserver" { print $2 }' "$resolv")" != 127.0.0.53 ] || resolv=/run/systemd/resolve/resolv.conf
+dns=$(awk '$1 == "nameserver" && $2 ~ /^[0-9.]+$/ && $2 !~ /^127\./ {
+    print "-A FITCORE-AI-OUT -d", $2, "-p udp --dport 53 -j RETURN"
+    print "-A FITCORE-AI-OUT -d", $2, "-p tcp --dport 53 -j RETURN" }' "$resolv")
+
+# HOST: container to this server. OUT: container to elsewhere. IN: elsewhere to the container.
+# RETURN leaves the decision to Docker's own rules, so OUT and IN never open anything.
+# The mangle chain is needed because a restarted tailscaled puts its own ACCEPT in front of DOCKER-USER.
+iptables-restore -w 10 --noflush <<EOF
+*mangle
+:FITCORE-AI-OUT - [0:0]
+$dns
+-A FITCORE-AI-OUT -o tailscale0 -j DROP
+COMMIT
+*filter
+:FITCORE-AI-HOST - [0:0]
+:FITCORE-AI-OUT - [0:0]
+:FITCORE-AI-IN - [0:0]
+-A FITCORE-AI-HOST -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A FITCORE-AI-HOST -s $AI -d $HOST -p tcp --dport 18081 -j ACCEPT
+-A FITCORE-AI-HOST -j REJECT
+-A FITCORE-AI-OUT -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
+$dns
+-A FITCORE-AI-OUT -d 0.0.0.0/8,10.0.0.0/8,100.64.0.0/10,127.0.0.0/8,169.254.0.0/16 -j REJECT
+-A FITCORE-AI-OUT -d 172.16.0.0/12,192.168.0.0/16,198.18.0.0/15,224.0.0.0/4,240.0.0.0/4 -j REJECT
+-A FITCORE-AI-OUT -p tcp --dport 443 -j RETURN
+-A FITCORE-AI-OUT -j REJECT
+-A FITCORE-AI-IN -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
+-A FITCORE-AI-IN -j DROP
+COMMIT
+EOF
+
+# hook <table> <chain> <-i|-o> <target>: exactly one jump, first in its chain.
+hook() {
+    while iptables -w 10 -t "$1" -D "$2" "$3" "$BRIDGE" -j "$4" 2>/dev/null; do :; done
+    iptables -w 10 -t "$1" -I "$2" 1 "$3" "$BRIDGE" -j "$4"
+}
+
+# No incoming packets to this subnet from physical, VPN or unrelated Docker interfaces.
+# Local host traffic starts at OUTPUT and replies from our container enter on this bridge.
+iptables -w 10 -t mangle -C PREROUTING ! -i "$BRIDGE" -d 10.203.77.0/30 -j DROP 2>/dev/null ||
+    iptables -w 10 -t mangle -I PREROUTING 1 ! -i "$BRIDGE" -d 10.203.77.0/30 -j DROP
+hook mangle FORWARD -i FITCORE-AI-OUT
+hook filter INPUT -i FITCORE-AI-HOST
+hook filter DOCKER-USER -o FITCORE-AI-IN
+hook filter DOCKER-USER -i FITCORE-AI-OUT

@@ -1,0 +1,37 @@
+[Unit]
+Description=Fit Core AI (Docker, private network)
+# Without the firewall rules there is no AI.
+Requires=docker.service fitcore-ai-net.service
+PartOf=docker.service
+After=docker.service fitcore-ai-net.service
+StartLimitIntervalSec=0
+
+[Service]
+Restart=always
+RestartSec=5
+# Longer than --stop-timeout: a killed request keeps its full reservation.
+TimeoutStopSec=100
+SuccessExitStatus=143
+# Only a leftover of this unit. A fitcore-ai container started by scripts/lightsail/deploy.py is never removed.
+ExecStartPre=/bin/sh -c 'docker ps -aq --filter status=exited --filter name=^/fitcore-ai$ --filter label=fitcore.docker-node | xargs -r docker rm'
+# Secrets and switches such as FITCORE_AI_PAID_ENABLED belong in /etc/fitcore-ai.env. An --env here would override them.
+ExecStart=/usr/bin/docker run --rm --pull never \
+    --name fitcore-ai --hostname fitcore-ai --label fitcore.docker-node \
+    --network fitcore-ai-private --ip 10.203.77.2 \
+    --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges \
+    --read-only --tmpfs /tmp:rw,noexec,nosuid,size=16m \
+    --memory 480m --memory-swap 560m --cpus 1 --pids-limit 256 --oom-score-adj 800 \
+    --stop-timeout 90 --log-driver none \
+    --env-file /etc/fitcore-ai.env \
+    --env APP_ENV=production --env LLM_PROVIDER=openai --env WHISPER_PRELOAD=false \
+    --env FITCORE_AI_CLAIM_URL=http://10.203.77.1:18081/internal/ai/reservation \
+    --env PYTHONUTF8=1 --env HOME=/tmp \
+    --mount type=bind,source=/opt/fitcore-ai/venv,target=/deps/venv,readonly \
+    --mount type=bind,source=/opt/fitcore-ai/current/src,target=/app,readonly \
+    --workdir /app \
+    python:3.11-slim \
+    /deps/venv/bin/python -m uvicorn main:app --host 10.203.77.2 --port 8000 --no-access-log
+ExecStop=/bin/sh -c 'docker ps -q --filter name=^/fitcore-ai$ --filter label=fitcore.docker-node | xargs -r docker stop'
+
+[Install]
+WantedBy=multi-user.target
