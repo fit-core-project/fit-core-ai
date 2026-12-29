@@ -24,6 +24,7 @@ from engines.ai_budget import InternalAiAccess
 from engines.db_queries import get_recent_sets, get_user_profile_context
 from engines.log_redaction import sanitize_exception_for_log, summarize_text_for_log
 from engines.llm_router import resolve_llm_provider
+from engines.paid_readiness import router as paid_readiness_router
 from engines.quicklog.nlp_engine import parse_natural_language_log
 from engines.quicklog.diet_parser import parse_diet_log
 from engines.routine_pipeline import generate_smart_routine
@@ -104,6 +105,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.include_router(paid_readiness_router)
 
 
 @app.get("/api/dev/logs")

@@ -1,0 +1,61 @@
+"""Private, read-only answer to whether a paid model call is configured to start now.
+
+It reads settings only. It proves neither that the key is accepted nor that the claim service answers,
+and it never authorizes a call: every paid request still needs its own reservation and claim.
+"""
+from __future__ import annotations
+
+import os
+import re
+import time
+from datetime import datetime, timezone
+from ipaddress import IPv4Address
+
+from fastapi import APIRouter, HTTPException, Request
+from starlette.responses import JSONResponse
+
+from engines.ai_budget import _CLAIM_URL, _FEATURES, _TAILNET, _authenticated
+from engines.llm_router import resolve_llm_provider
+from engines.openai_runtime import _DEFAULTS, settings_for
+
+_EXPIRES_AT = datetime(2027, 1, 12, 15, tzinfo=timezone.utc).timestamp()
+# Keys of another provider and OpenAI admin keys share the prefix but cannot call a model here.
+_OPENAI_KEY = re.compile(r"sk-(?!ant-|admin-)[A-Za-z0-9_-]{32,512}")
+_ORDER = ("routine", "diet", "nlp", "supplement")
+
+router = APIRouter()
+
+
+def _claim_url_is_valid() -> bool:
+    """The address rule of the signed claim client. Unset means local SQL claims, which are not ready."""
+    match = _CLAIM_URL.fullmatch(os.getenv("FITCORE_AI_CLAIM_URL", ""))
+    try:
+        return match is not None and IPv4Address(match[1]) in _TAILNET
+    except ValueError:
+        return False
+
+
+def _calls_canonical_model(feature: str) -> bool:
+    if feature == "supplement" and os.getenv("SUPPLEMENT_DOCUMENTS_ONLY", "").strip().lower() == "true":
+        return False  # Answers from documents and never calls a model.
+    actual, canonical = settings_for(feature), _DEFAULTS[feature]
+    return (actual.model, actual.max_tokens) == (canonical.model, canonical.max_tokens)
+
+
+def ready_features() -> list[str]:
+    if not (resolve_llm_provider().is_production
+            and os.getenv("FITCORE_AI_PAID_ENABLED", "").lower() == "true"
+            and _OPENAI_KEY.fullmatch(os.getenv("OPENAI_API_KEY", "").strip())
+            and _claim_url_is_valid()
+            and time.time() < _EXPIRES_AT):
+        return []
+    return [_FEATURES[feature] for feature in _ORDER if _calls_canonical_model(feature)]
+
+
+@router.get("/internal/ai/paid-readiness", include_in_schema=False)
+async def paid_readiness(request: Request) -> JSONResponse:
+    # The access middleware guards POST only, so this route checks the same token itself.
+    if not _authenticated(request.headers):
+        raise HTTPException(status_code=403, detail="Forbidden")
+    ready = ready_features()
+    return JSONResponse({"paidReady": bool(ready), "readyFeatures": ready}, headers={"Cache-Control": "no-store"})
