@@ -54,3 +54,35 @@ Callers requesting the planner specifically send a single `X-Fitcore-Coach-Plan:
 
 `UNUSED` is sent only after the claim service confirms that nothing was claimed. Otherwise it becomes `UNKNOWN`.
 A tool is returned only with `SETTLED`. Only status 200 with `UNUSED` releases the money. Never resend a reservation.
+
+## Version 2
+
+The same route also takes the words of the question and plans up to three calls with a period. Version 1 is unchanged.
+
+The host offers it with a second response header on the readiness request above, `X-Fitcore-Coach-Plan-V2: 1`. It is sent
+whenever the version 1 header is, provided that `engines/coach_terms.txt` was readable at start. The JSON body never
+mentions version 2. Without exactly that header and value, do not send a version 2 body.
+
+```
+{"version": 2, "terms": ["다음주", "월요일", "일정"], "selected": true, "topic": "UNKNOWN", "period": "TODAY"}
+{"version": 2, "toolCalls": [{"name": "AGENDA", "arguments": {"period": "NEXT_WEEK_MON"}}]}
+```
+
+| Request key | Value. No other key is accepted, and all five are required. |
+|---|---|
+| `version` | The integer 2. |
+| `terms` | 1 to 80 words in question order, each exactly a line of `engines/coach_terms.txt`. Repeats are allowed. |
+| `selected` | `true` or `false`: whether one member is selected. |
+| `topic` | The tool of the previous question, any name below. `UNKNOWN` if there is none. |
+| `period` | The period of the previous question, any value below except `DEFAULT`. `TODAY` if there is none. |
+
+- Names: `GUIDE`, `UNKNOWN`, `PT_BALANCE`, `PT_UNSCHEDULED`, `INACTIVE`, `AGENDA`, `ATTENDANCE`, `WORKOUT_DATES`,
+  `BENCH_TREND`, `PLATEAU`, `CALORIE_DEFICIT`, `PROTEIN_GOAL`, `BODY_TREND`, `LOW_ATTENDANCE`, `ROSTER_PLATEAU`.
+- Periods: `DEFAULT`, `TODAY`, `THIS_WEEK`, `NEXT_WEEK`, `THIS_MONTH`, `LAST_MONTH`, `LAST_14_DAYS`, `LAST_3_MONTHS`,
+  `THIS_WEEK_MON` to `THIS_WEEK_SUN`, `NEXT_WEEK_MON` to `NEXT_WEEK_SUN`. `DEFAULT` means that none was named.
+- A plan has one to three calls that differ in name or period. `UNKNOWN` is always alone and means refuse or ask again:
+  changes, private data, topics or periods outside the lists, a missing member, or more than three calls.
+- An empty `toolCalls` still means that nothing was chosen. The table of answers above applies, and a plan that breaks
+  these rules is dropped whole.
+- Reserve at least `16384` as `X-Fitcore-Max-Input`. The usual 32768 is fine. The other reservation values are the same,
+  including the 128 token output cap. The body may have 8192 bytes.

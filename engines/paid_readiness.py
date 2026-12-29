@@ -16,6 +16,7 @@ from ipaddress import IPv4Address
 from fastapi import APIRouter, HTTPException, Request
 from starlette.responses import JSONResponse
 
+from engines import coach_plan_v2
 from engines.ai_budget import _CLAIM_URL, _FEATURES, _TAILNET, _authenticated
 from engines.coach_plan import VERSION
 from engines.exercise_catalog import ExerciseCatalogError, configured_catalog
@@ -82,4 +83,7 @@ def paid_readiness(request: Request) -> JSONResponse:
         # version in JSON. Leave all non-negotiated responses byte-for-byte compatible.
         if request.headers.getlist("x-fitcore-coach-plan") == [str(VERSION)]:
             payload["coachPlanVersion"] = VERSION
+        # Version 2 is told by its own header alone. A host without its word list would refuse every such request.
+        if coach_plan_v2.TERMS:
+            headers["X-Fitcore-Coach-Plan-V2"] = "1"
     return JSONResponse(payload, headers=headers)

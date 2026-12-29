@@ -1,6 +1,7 @@
-"""Let the model pick at most one tool name for a coach question that this host never sees.
+"""Let the model pick the tools for a coach question that this host never sees.
 
-The backend sends two lists of fixed words. Nothing else is accepted, and nothing else reaches the provider.
+The backend sends fixed words only. Nothing else is accepted, and nothing else reaches the provider.
+Version 1 picks at most one tool from the backend's candidates. Version 2 (coach_plan_v2) plans up to three dated calls.
 Every failure answers "nothing chosen": there is no second call and no rule that guesses a tool.
 """
 from __future__ import annotations
@@ -9,12 +10,14 @@ import json
 import logging
 import os
 import time
+from collections.abc import Callable
 
 import anyio
 import httpx
 from fastapi import APIRouter, HTTPException, Request
 from starlette.responses import JSONResponse
 
+from engines import coach_plan_v2
 from engines.ai_budget import Reservation, _current, begin_call
 from engines.llm_router import resolve_llm_provider
 
@@ -44,7 +47,7 @@ _INSTRUCTIONS = ("The message lists fixed topic words taken from a trainer's que
 # Function tools with a reasoning effort may be refused by Chat Completions for this model family.
 # The Responses API takes both, and a refusal would cost the whole reservation.
 _URL = "https://api.openai.com/v1/responses"
-_MAX_BODY = 2048
+_MAX_BODY, _MAX_BODY_V2 = 2048, 8192  # 80 words escaped as \uXXXX do not fit the first.
 _MAX_OUTPUT, _LEAST_OUTPUT = 128, 16  # The provider refuses a cap below 16.
 _SECONDS = 9  # The backend waits 10 for the whole answer, claim included.
 
@@ -67,12 +70,17 @@ def _words(value, allowed, most: int) -> list[str]:
     return value
 
 
-def parse_request(raw: bytes) -> tuple[list[str], list[str]]:
+def _object(raw: bytes) -> dict:
+    """The JSON object in the body. Anything else becomes an empty one, which no version accepts."""
     try:
         body = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique)
     except (ValueError, RecursionError):
-        raise _Refused from None
-    if (type(body) is not dict or body.keys() != {"version", "concepts", "candidates"}
+        return {}
+    return body if type(body) is dict else {}
+
+
+def parse_request(body: dict) -> tuple[list[str], list[str]]:
+    if (body.keys() != {"version", "concepts", "candidates"}
             or type(body["version"]) is not int or body["version"] != VERSION):
         raise _Refused
     return _words(body["concepts"], CONCEPTS, 16), _words(body["candidates"], TOOLS, 12)
@@ -94,10 +102,13 @@ def build_request(model: str, concepts: list[str], candidates: list[str], max_ou
 def is_closed_request(payload: dict) -> bool:
     """Whether this is exactly what build_request makes from permitted words, so no other text or option is in it."""
     try:
-        concepts = _words(payload["input"][0]["content"].split(" "), CONCEPTS, 16)
-        candidates = _words([tool["name"] for tool in payload["tools"]], TOOLS, 12)
-        return (payload["max_output_tokens"] <= _MAX_OUTPUT
-                and payload == build_request(payload["model"], concepts, candidates, payload["max_output_tokens"]))
+        model, content, max_output = payload["model"], payload["input"][0]["content"], payload["max_output_tokens"]
+        if content.startswith("{"):  # Version 2 sends a JSON object, version 1 capital letters and spaces.
+            rebuilt = coach_plan_v2.build_request(model, coach_plan_v2.parse_content(content), max_output)
+        else:
+            candidates = _words([tool["name"] for tool in payload["tools"]], TOOLS, 12)
+            rebuilt = build_request(model, _words(content.split(" "), CONCEPTS, 16), candidates, max_output)
+        return max_output <= _MAX_OUTPUT and payload == rebuilt
     except (AttributeError, IndexError, KeyError, TypeError, ValueError):
         return False
 
@@ -110,22 +121,45 @@ def _record(hold: Reservation, result: dict) -> None:
         "total_tokens": usage["total_tokens"]}})
 
 
-def _chosen(result: dict, candidates: list[str]) -> list[str]:
-    """The model's own single, complete and argument-free call. Text is ignored, and two calls are none."""
+def _chosen(name: str, arguments, candidates: list[str]) -> list[dict]:
+    """The one candidate that was called without arguments."""
+    return [{"name": name, "arguments": {}}] if name in candidates and arguments == {} else []
+
+
+def _accept(raw: bytes) -> tuple[int, Callable[[str, int], dict], Callable[[str, object], list[dict]]]:
+    """The contract version of a valid body, how to build its request and how to read the model's one call."""
+    body = _object(raw)
+    second = body.get("version") == coach_plan_v2.VERSION
+    if len(raw) > _MAX_BODY and not second:
+        raise HTTPException(status_code=413, detail="Coach plan request too large")
+    try:
+        if second:
+            question = coach_plan_v2.parse_request(body)
+            return (coach_plan_v2.VERSION, lambda model, cap: coach_plan_v2.build_request(model, question, cap),
+                    coach_plan_v2.read_plan)
+        concepts, candidates = parse_request(body)
+        return (VERSION, lambda model, cap: build_request(model, concepts, candidates, cap),
+                lambda name, arguments: _chosen(name, arguments, candidates))
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Invalid coach plan request") from None
+
+
+def _read_answer(result: dict, read: Callable[[str, object], list[dict]]) -> list[dict]:
+    """The model's own single and complete function call. Text is ignored, and two calls are none."""
     calls = [item for item in result["output"] if item["type"] == "function_call"]
-    if (result["status"] == "completed" and len(calls) == 1 and calls[0]["name"] in candidates
-            and calls[0].get("status", "completed") == "completed" and json.loads(calls[0]["arguments"]) == {}):
-        return [calls[0]["name"]]
+    if result["status"] == "completed" and len(calls) == 1 and calls[0].get("status", "completed") == "completed":
+        return read(calls[0]["name"], json.loads(calls[0]["arguments"], object_pairs_hook=_unique))
     return []
 
 
-def _ask(hold: Reservation, concepts: list[str], candidates: list[str], deadline: float) -> list[str]:
+def _ask(hold: Reservation, build: Callable[[str, int], dict], read: Callable[[str, object], list[dict]],
+         deadline: float) -> list[dict]:
     try:
         key = os.getenv("OPENAI_API_KEY", "").strip()
         max_output = min(hold.max_output, _MAX_OUTPUT)
         if not key or max_output < _LEAST_OUTPUT or resolve_llm_provider().effective_provider != "openai":
             return []
-        body = build_request(hold.model, concepts, candidates, max_output)
+        body = build(hold.model, max_output)
         begin_call(body, "coach")
         remaining = deadline - time.monotonic()
         if remaining < 1:  # The claim took too long. The backend would not wait for this answer.
@@ -135,7 +169,7 @@ def _ask(hold: Reservation, concepts: list[str], candidates: list[str], deadline
         response.raise_for_status()
         result = response.json()
         _record(hold, result)
-        return _chosen(result, candidates) if hold.usage == "SETTLED" else []
+        return _read_answer(result, read) if hold.usage == "SETTLED" else []
     except Exception as exc:
         # The name only: messages can quote the key or the model's text.
         logger.warning("[coach plan] nothing chosen: %s", type(exc).__name__)
@@ -148,7 +182,7 @@ async def _read(request: Request) -> bytes:
     raw = b""
     async for chunk in request.stream():
         raw += chunk
-        if len(raw) > _MAX_BODY:
+        if len(raw) > _MAX_BODY_V2:
             raise HTTPException(status_code=413, detail="Coach plan request too large")
     return raw
 
@@ -160,13 +194,10 @@ async def coach_plan(request: Request) -> JSONResponse:
     # The middleware admits keyless local development without a token. Only a verified token leaves a hold.
     if hold is None:
         raise HTTPException(status_code=403, detail="Forbidden")
-    try:
-        concepts, candidates = parse_request(await _read(request))
-    except _Refused:
-        raise HTTPException(status_code=422, detail="Invalid coach plan request") from None
-    names: list[str] = []
+    version, build, read = _accept(await _read(request))
+    calls: list[dict] = []
     # Network timeouts apply to each phase, so the whole attempt has its own limit. An abandoned attempt
     # cannot settle or start a call afterwards, because the receipt closes the hold.
     with anyio.move_on_after(deadline - time.monotonic()):
-        names = await anyio.to_thread.run_sync(_ask, hold, concepts, candidates, deadline, abandon_on_cancel=True)
-    return JSONResponse({"version": VERSION, "toolCalls": [{"name": name, "arguments": {}} for name in names]})
+        calls = await anyio.to_thread.run_sync(_ask, hold, build, read, deadline, abandon_on_cancel=True)
+    return JSONResponse({"version": version, "toolCalls": calls})
