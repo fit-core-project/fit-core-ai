@@ -43,7 +43,7 @@ from engines.food.food_units import (
 )
 from engines.quicklog.diet_personal import (
     confirms_part, is_nutrient_count, keep_meals_apart, restate_measures, restate_people, restate_portions, restate_who_had, spell_out_measures,
-    spell_out_shares, weighed_pieces, without_unclear_counts)
+    spell_out_shares, weighed_pieces, without_food_particle, without_unclear_counts)
 
 try:
     from engines.food.food_engine import get_food_engine
@@ -887,7 +887,7 @@ _CHATTER_WORDS = frozenset({
     "나", "난", "내가", "저", "전", "제가", "우리", "다", "또", "안", "못", "같이",
     "엔", "에", "때", "후", "전에", "후에", "다음", "먼저", "미리", "대충", "간단히", "든든하게",
     "아", "어", "음", "잘", "다시", "혼자", "많이", "배부르게",
-    "만", "씩", "정도", "쯤", "의",
+    "만", "씩", "정도", "쯤", "의", "이나", "씩이나", "정도나", "쯤이나",  # what "200g이나 먹었어" leaves behind its count
     "내일", "모레", "이따", "이따가", "나중에", "결국", "전혀", "아예", "절대", "일부러", "딱", "겨우",
     "참고", "참다가", "남김없이", "나눠", "나눠서", "노나", "반띵", "반씩", "사둔", "사온", "그중", "그중에",
     "각자", "각각", "아니", "아니다", "아니야", "정정", "중", "중에", "중에서", "나서", "뒤",
@@ -1511,7 +1511,7 @@ def _deterministic_diet_parse(user_text: str) -> ParsedDietLog:
 
 def _deterministic_corrected_parse(user_text: str) -> tuple[ParsedDietLog, str]:
     """The regex parse of the text after spoken corrections, and that text."""
-    measured = spell_out_measures(user_text)
+    measured = without_food_particle(spell_out_measures(user_text))
     user_text = restate_people(_restate_roles(spell_out_shares(without_unclear_counts(measured)[0])))
     first = restate_who_had(user_text, listed=True)
     parsed = _deterministic_diet_parse(first)
@@ -5217,7 +5217,8 @@ def parse_diet_log(user_text: str) -> str:
         parsed = _normalize_llm_units(parsed)
         # the LLM's spoons are one word now ("큰술"), so the text is read that way too: one log, one spelling
         names = [item.food_name for item in parsed.items]
-        said, unclear = without_unclear_counts(spell_out_measures(user_text, add_up=len(set(names)) == len(names)), names)
+        measured = without_food_particle(spell_out_measures(user_text, add_up=len(set(names)) == len(names)), names)
+        said, unclear = without_unclear_counts(measured, names)
         parsed = _mark_unwritten(parsed, user_text, said, unclear)
         written = restate_people(spell_out_shares(_SPACED_SPOON_RE.sub(r"\g<n>\g<size>술", said)))
         written = restate_measures(written, names)

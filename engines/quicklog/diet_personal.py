@@ -217,7 +217,14 @@ def _measure_patterns(dp, qty: str, left: str) -> dict[str, str]:
     per = r"(?<![\d.])\d+(?:\.\d+)?\s*(?:g|ml|그램)\s*당\s*"
     also = r"(?:(?:또|다시|나중에|이따가?|조금|좀|바로)\s*)*"
     either = rf"(?:이?나|인지|\s*(?:아니면|또는|혹은)|\s*(?:을|를)?\s*{had}[가-힣]*(?:나|는지|던가))\s*,?\s*"
+    numbers = "|".join(sorted(dp._KOREAN_NUMBERS, key=len, reverse=True))
+    counted = rf"(?:{qty}|(?:{numbers})\s*(?:{dp._UNIT_WORDS})){end}"
     return dict(
+        # "닭가슴살로 180g", "두유로 두 팩", and what tells that the count is of another food (`without_food_particle`)
+        by_food=rf"(?P<by>으로|로)\s*(?=(?:(?:약|총|딱|한|각각|각자|각)\s*)?(?P<qty>{counted}))",
+        of_dish=r"(?:은|는|을|를)\s*$",
+        in_dish=r"\s*(?P<of>(?:의|짜리)(?![가-힣]))?\s*",
+        beside_it=rf"\s*(?:도(?![가-힣])|(?:이랑|랑|하고|과|와)\s*(?:같이|함께|{had})|(?:은|는|을|를|으로|로)?\s*{counted})",
         # what is in the food, not how much of it was eaten: "단백질 30g 들어있는 쉐이크", "(단백질 20g)", "100g당 165kcal인"
         content=rf"(?:{per})?{nutrient}{weight}\s*(?:{about}\s*)?"
                 r"(?:(?:이|가)?\s*(?:들어\s?있는|들어간|들은|든|함유된?|포함된)|인|짜리)(?![가-힣])\s*",
@@ -404,6 +411,32 @@ def spell_out_measures(text: str, *, add_up: bool = True) -> str:
                            f"{dp._unit_of(m['qty'])}씩" if dp._unit_of(m["qty"]) in _FINE_UNITS else m.group(), said)  # not "60kg씩 10회"
         said = p.and_more.sub(added, said)
     return said
+
+
+def without_food_particle(text: str, names=None) -> str:
+    """"닭가슴살로 180g" -> "닭가슴살 180g", "우유로 1컵" -> "우유 1컵": the count right behind 로 / 으로 is of the food in front of it. A name may
+    end in 로 itself ("콜라 제로", "빼빼로"), so only the logged `names` lose it, or without an LLM (None) the foods the tables know.
+    The text stays as it is where the count may be of another logged food: "라떼를 두유로 300ml", "두부로 200g의 스테이크", "연어로 200g 스테이크",
+    or "두부랑 순두부로 250g" with only 두부 logged."""
+    dp, p = _parser()
+    text, foods = text or "", None if names is None else _any_food(dp, names)
+
+    def cut(by: re.Match) -> str:
+        if foods is None:
+            words = re.search(r"(?:[가-힣A-Za-z]+ )?([가-힣A-Za-z]*)$", text[:by.start()])  # "닭 가슴살"
+            is_food = any(map(dp._is_known_food, words.group(0, 1))) and not dp._is_known_food(words[1] + by["by"])
+            return " " if is_food else by.group()
+        food = _food_before(text, by.start(), foods)
+        if food is None:
+            return by.group()
+        dish, behind = p.of_dish.search(text, 0, food.start()), p.in_dish.match(text, by.end("qty"))
+        ahead = foods.match(text, behind.end())
+        alone = re.compile(rf"(?<![가-힣A-Za-z]){re.escape(food.group())}")
+        of_another = (dish and _food_before(text, dish.start(), foods) or behind["of"] or ahead and not p.beside_it.match(text, ahead.end())
+                      or alone.search(text) and not alone.match(text, food.start()))
+        return by.group() if of_another else " "
+
+    return p.by_food.sub(cut, text)
 
 
 def is_nutrient_count(text: str, start: int, food: str | None) -> bool:
