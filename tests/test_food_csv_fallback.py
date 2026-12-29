@@ -195,6 +195,55 @@ def test_whole_names_and_unambiguous_aliases_match(make_engine, query, expected)
     assert make_engine(_NAMED_ROWS).search(query, 100, "g")["matched_name"] == expected
 
 
+@pytest.mark.parametrize("query, expected", [
+    ("천도복숭아", "복숭아 천도 생것"),
+    ("천도 복숭아", "복숭아 천도 생것"),
+    ("생 천도복숭아", "복숭아 천도 생것"),                   # with the state named too
+    ("천도복숭아 생것", "복숭아 천도 생것"),
+    ("골드키위", "키위 골드 생것"),                          # a colour or grade tells the kinds apart
+    ("그린키위", "키위 그린 생것"),
+    ("아오리사과", "사과 아오리 껍질 포함 생것"),            # peel and seeds are no variety
+    ("캠벨얼리포도", "포도 캠벨얼리 껍질+씨포함 생것"),
+])
+def test_variety_said_before_the_fruit_is_its_row(make_engine, query, expected):
+    engine = make_engine([
+        _row("복숭아 백도 생것", "복숭아", RAW, "과일류", kcal=49, protein=0.6, carb=13.1, fat=0),
+        _row("복숭아 천도 생것", "복숭아", RAW, "과일류", kcal=39, protein=0.8, carb=9.4, fat=0.2),
+        _row("키위 골드 생것", "키위", RAW, "과일류", kcal=54, protein=0.8, carb=13.7, fat=0.3),
+        _row("키위 그린 생것", "키위", RAW, "과일류", kcal=66, protein=0.9, carb=16.1, fat=0.6),
+        _row("사과 아오리 껍질 포함 생것", "사과", RAW, "과일류", kcal=49, protein=0.3, carb=13.4, fat=0),
+        _row("포도 캠벨얼리 껍질+씨포함 생것", "포도", RAW, "과일류", kcal=58, protein=0.7, carb=15, fat=0.1),
+    ])
+    assert engine.search(query, 100, "g")["matched_name"] == expected
+
+
+def test_variety_first_name_scales_every_macro_to_the_measured_weight(make_engine):
+    engine = make_engine([_row("복숭아 천도 생것", "복숭아", RAW, "과일류", kcal=39, protein=0.8, carb=9.4, fat=0.2)])
+    hit = engine.search("천도복숭아", 150, "g")
+    assert (hit["kcal"], hit["protein_g"], hit["carbs_g"], hit["fat_g"]) == (58.5, 1.2, 14.1, 0.3)
+
+
+@pytest.mark.parametrize("query, rows", [
+    ("순무", [_row("무 순 생것", "무", RAW, "채소류")]),                      # shoots of another plant
+    ("뿌리더덕", [_row("더덕 뿌리 생것", "더덕", RAW, "채소류")]),            # a part is no variety
+    ("개량종딸기", [_row("딸기 개량종 말린것", "딸기", RAW, "과일류")]),      # measured dried only
+    ("천도복숭아", [_row("복숭아 천도 생것", "복숭아", RAW, "과일류"),        # a food of its own, measured dried
+                    _row("천도복숭아 말린것", "천도복숭아", RAW, "과일류", kcal=250)]),
+    ("아오리사과", [_row("사과 아오리 껍질제거 생것", "사과", RAW, "과일류"),  # its rows contradict each other
+                    _row("사과 아오리 껍질 포함 생것", "사과", RAW, "과일류", protein=20, carb=2, fat=1)]),
+])
+def test_variety_first_name_is_refused_without_a_row_of_that_very_food(make_engine, query, rows):
+    assert make_engine(rows).search(query, 100, "g") is None
+
+
+def test_a_row_of_the_very_name_beats_the_variety_of_another_food(make_engine):
+    engine = make_engine([
+        _row("복숭아 천도 생것", "복숭아", RAW, "과일류", kcal=50),
+        _row("천도복숭아 생것", "천도복숭아", RAW, "과일류", kcal=40),
+    ])
+    assert engine.search("천도복숭아", 100, "g")["matched_name"] == "천도복숭아 생것"
+
+
 def test_exact_name_wins_wherever_it_is_in_the_csv(make_engine):
     rows = [_row(f"떡볶이 {kind}", "떡볶이", kcal=160) for kind in ("궁중", "로제", "짜장", "해물", "국물")]
     engine = make_engine(rows + [_row("떡볶이", kcal=150)])

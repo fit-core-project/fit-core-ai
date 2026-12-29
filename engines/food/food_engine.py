@@ -366,6 +366,10 @@ _SAME_FOOD_WORDS = frozenset({"수입산", "국내산", "국산", "수입", "자
 _SAME_STATE_WORDS = frozenset({"팬", "오븐", "석쇠", "반숙", "완숙"})  # on what, or how far, it was cooked
 _GROWN_WORDS = frozenset({"재배", "유기재배", "하우스", "노지", "야생"})  # how it was grown: no part and no variety
 _SHOOT_WORDS = frozenset({"잎", "어린잎", "순", "싹", "줄기", "잎줄기", "꽃"})
+# A variety that ends like this is a part of the plant: 무 순 is not 순무, 더덕 뿌리 no kind of 더덕
+_PLANT_PART_RE = re.compile(r"(?:잎|순|싹|줄기|꽃|껍질|과육|뿌리|열매|씨|구근)$")
+# What was left on the fruit that was measured, not which fruit it is: 아오리 껍질 포함, 캠벨얼리 껍질+씨포함
+_PEEL_AND_SEED_RE = re.compile(r"(?:(?:껍질|씨)\+?)+(?:제거|포함)$")
 _PULSE_CATEGORY = "두류"
 _PLANT_CATEGORIES = _EATEN_RAW_CATEGORIES | {"곡류", _PULSE_CATEGORY, "감자 및 전분류", "버섯류", "견과 및 종실류"}
 # Common spellings of one word. Both the table and the user may write either.
@@ -865,10 +869,11 @@ class _CsvNameLookup:
     plain:   the name without parentheticals, cooking state and size words (바나나 생것 -> 바나나)
     variant: "<rep> <dish>" rows whose second part is a dish of that category by itself
              (떡볶이 치즈떡볶이 -> 치즈떡볶이); 햄버거 치킨 is not 치킨, 주스 오렌지 is not 오렌지
-    produce: variety rows by their food, in the state it is eaten (사과 부사 생것 -> 사과)
+    produce: variety rows by their food, in the state it is eaten (사과 부사 생것 -> 사과), and by the variety
+             said before the food (복숭아 천도 생것 -> 천도복숭아)
 
     Ingredients in a named state, by (food, state):
-    in_state: the food itself (감자 삶은것, 고등어류 고등어 육 구운것 -> 고등어)
+    in_state: the food itself (감자 삶은것, 고등어류 고등어 육 구운것 -> 고등어), a plant's variety in either order
     pooled:   its varieties (감자 수미 삶은것 -> 감자)
     variety:  the variety or cut by itself (돼지고기 삼겹살 구운것 -> 삼겹살)
 
@@ -945,15 +950,30 @@ class _CsvNameLookup:
             return
         shoot = bool(item.words & _SHOOT_WORDS)
         eaten_raw = category in _EATEN_RAW_CATEGORIES or category.startswith("감자")
+        as_eaten = item.state == ("생" if eaten_raw else "삶은" if category == _PULSE_CATEGORY else None)
+        for name in self._variety_first_names(item):
+            self._put(self.in_state, (name, item.state), record)
+            if as_eaten:
+                self._put(self.produce, name, record)
         for food in item.foods:
             own = self._own_categories.get(food, set())
             if not (shoot and own):
                 self._put(self.pooled, (food, item.state), record)
-            if item.state == ("생" if eaten_raw else "삶은" if category == _PULSE_CATEGORY else None):
+            if as_eaten:
                 if shoot and own - {category}:
                     self.refused.add(food)  # 옥수수 순 is not 옥수수, a grain
                 else:
                     self._put(self.produce, food, record)
+
+    def _variety_first_names(self, item: _Ingredient) -> list[str]:
+        """A plant row by the compound users say: 키위 골드 -> 골드키위. Never a part of the plant (무 순 is not
+        순무), nor a name that is another food of the table, in whatever state that one was measured."""
+        if item.words & _SHOOT_WORDS:
+            return []
+        kinds = dict.fromkeys(_PEEL_AND_SEED_RE.sub("", variety) for variety in item.varieties)
+        names = [kind + food for kind in kinds for food in item.foods
+                 if len(kind) >= _MIN_VARIETY_LEN and not _PLANT_PART_RE.search(kind)]
+        return [name for name in names if name not in self._foods and name not in self.unparsed_foods]
 
     def split_state(self, query: str) -> tuple[str, str] | None:
         """The food and the one state a query names, to look a row up by; see `read_state`."""
