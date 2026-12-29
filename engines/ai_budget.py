@@ -41,9 +41,11 @@ _BOUNDED_FIELDS = {"model", "messages", "max_completion_tokens", "reasoning_effo
 _SECRET = r"[!-~]{32,256}"
 _current: ContextVar[Reservation | None] = ContextVar("fitcore_reservation", default=None)
 
-# The private claim service. Only a literal tailnet address is accepted, so no name lookup is trusted.
-_CLAIM_URL = re.compile(r"http://(100(?:\.[0-9]{1,3}){3}):18081/internal/ai/reservation")
+# The private claim service. Only a literal address is accepted, so no name lookup is trusted: one in the tailnet, or
+# the backend's end of the link into this host's own network namespace. No other private address is accepted.
+_CLAIM_URL = re.compile(r"http://(100(?:\.[0-9]{1,3}){3}|10\.203\.77\.1):18081/internal/ai/reservation")
 _TAILNET = IPv4Network("100.64.0.0/10")
+_NAMESPACE_BACKEND = "10.203.77.1"
 _CLAIM_TIMEOUT = 3  # seconds, for the connection and for each read
 _CLAIM_SUBJECT = rb"\|[0-9]{1,12}\|[0-9a-f]{32}\|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 _CLAIM_BODY = re.compile(
@@ -59,6 +61,17 @@ def _claims_are_remote() -> bool:
     return "FITCORE_AI_CLAIM_URL" in os.environ or isolated()
 
 
+def _claim_host() -> str | None:
+    """The address to ask, or None for a missing or refused setting. Readiness and startup use this same rule."""
+    match = _CLAIM_URL.fullmatch(os.environ.get("FITCORE_AI_CLAIM_URL", ""))
+    try:
+        if match and (match[1] == _NAMESPACE_BACKEND or IPv4Address(match[1]) in _TAILNET):
+            return match[1]
+    except ValueError:
+        pass
+    return None
+
+
 def _remote_approves(kind: str, *fields) -> bool:
     """Ask the private service once. Anything except its signed approval of these exact bytes is a denial.
 
@@ -67,10 +80,9 @@ def _remote_approves(kind: str, *fields) -> bool:
     """
     try:
         secret = os.environ["FITCORE_AI_INTERNAL_TOKEN"]
-        host = _CLAIM_URL.fullmatch(os.environ["FITCORE_AI_CLAIM_URL"])[1]
+        host = _claim_host()
         body = "|".join(map(str, (kind, int(time.time()), secrets.token_hex(16), *fields))).encode("ascii")
-        if (not re.fullmatch(_SECRET, secret) or IPv4Address(host) not in _TAILNET
-                or not _CLAIM_BODY.fullmatch(body)):
+        if host is None or not re.fullmatch(_SECRET, secret) or not _CLAIM_BODY.fullmatch(body):
             return False
 
         def mac(purpose: bytes) -> str:

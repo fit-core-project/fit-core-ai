@@ -129,12 +129,23 @@ def test_a_complete_configuration_starts_and_serves(complete):
     assert health["supplementRag"] == "ready" and complete.opened == []
 
 
+def test_a_host_in_its_own_network_namespace_starts_and_settles_through_the_backend(complete, monkeypatch):
+    monkeypatch.setenv("FITCORE_AI_CLAIM_URL", "http://10.203.77.1:18081/internal/ai/reservation")
+    with TestClient(main.app):
+        assert complete.ready() == ["ROUTINE", *OTHER_FEATURES]
+        response = complete.post()
+    assert (response.status_code, response.json()["isFallback"]) == (200, False)
+    assert response.headers["x-fitcore-usage"] == "SETTLED" and len(complete.sent) == len(complete.claims()) == 1
+    assert {address for address, _ in complete.peer.dials} == {("10.203.77.1", 18081)} and complete.opened == []
+
+
 @pytest.mark.parametrize("name,value,problem", [
     (ENV, "false", ENV), (ENV, "", ENV), (ENV, "TRUE", ENV),
     ("APP_ENV", None, "APP_ENV"), ("APP_ENV", "staging", "APP_ENV"),
     ("FITCORE_AI_INTERNAL_TOKEN", None, "INTERNAL_TOKEN"), ("FITCORE_AI_INTERNAL_TOKEN", "short", "INTERNAL_TOKEN"),
     ("FITCORE_AI_CLAIM_URL", None, "CLAIM_URL"),
     ("FITCORE_AI_CLAIM_URL", "http://127.0.0.1:18081/internal/ai/reservation", "CLAIM_URL"),
+    ("FITCORE_AI_CLAIM_URL", "http://10.203.77.2:18081/internal/ai/reservation", "CLAIM_URL"),
     (PATH_ENV, None, "catalog"), (SHA256_ENV, "0" * 64, "catalog"),
     ("DATABASE_URL", "mysql+pymysql://secret-user:secret-password@db/x", "DATABASE_URL"),
     ("WHISPER_PRELOAD", "true", "WHISPER_PRELOAD"),

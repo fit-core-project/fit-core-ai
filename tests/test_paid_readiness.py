@@ -171,13 +171,13 @@ def test_the_paid_flag_is_read_as_the_paid_route_reads_it(flag, monkeypatch):
 
 
 @pytest.mark.parametrize("url", [
-    URL, URL.replace("100.64.0.7", "100.127.255.255"),
+    URL, URL.replace("100.64.0.7", "100.127.255.255"), URL.replace("100.64.0.7", "10.203.77.1"),
     "", " ", URL + "/", URL + "?a=b", URL + "\n", " " + URL, URL.upper(), URL.replace("http", "https"),
     URL.replace(":18081", ""), URL.replace("18081", "18082"), URL.replace("reservation", "other"),
     URL.replace("100.64", "user:pw@100.64"),
     *(URL.replace("100.64.0.7", host) for host in (
         "localhost", "127.0.0.1", "10.0.0.7", "100.63.255.255", "100.128.0.0", "100.64.0.256", "100.064.0.7",
-        "100.64.7", "peer.tailnet.ts.net", "１00.64.0.7")),
+        "100.64.7", "peer.tailnet.ts.net", "１00.64.0.7", "10.203.77.2", "10.203.77.10")),
 ], ids=ascii)
 def test_a_claim_url_is_ready_only_if_the_signed_client_would_dial_it(url, monkeypatch):
     monkeypatch.setenv("FITCORE_AI_CLAIM_URL", url)
@@ -186,7 +186,7 @@ def test_a_claim_url_is_ready_only_if_the_signed_client_would_dial_it(url, monke
     monkeypatch.setattr(ai_budget, "HTTPConnection", lambda host, *args, **kwargs: dialed.append(host))
     assert ai_budget._remote_approves("UNUSED", str(uuid4())) is False
     assert ready is bool(dialed)
-    assert ready is (url in (URL, URL.replace("100.64.0.7", "100.127.255.255")))
+    assert ready is (url in [URL.replace("100.64.0.7", host) for host in ("100.64.0.7", "100.127.255.255", "10.203.77.1")])
 
 
 # Settings of one feature

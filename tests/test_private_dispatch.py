@@ -167,6 +167,13 @@ def test_the_whole_tailnet_range_is_accepted(peer, monkeypatch, address):
     assert peer.dials[0][0] == (address, 18081)
 
 
+def test_the_backend_end_of_the_namespace_link_is_asked_both_questions(peer, monkeypatch):
+    monkeypatch.setenv("FITCORE_AI_CLAIM_URL", URL.replace("100.64.0.7", "10.203.77.1"))
+    assert ai_budget.claim_dispatch(diet_hold()) is None and ai_budget._may_report_unused(RID) is True
+    assert [address for address, _ in peer.dials] == [("10.203.77.1", 18081)] * 2
+    assert [body.partition(b"|")[0] for body in peer.bodies()] == [b"CLAIM", b"UNUSED"]
+
+
 def test_a_chunked_approval_is_still_exactly_two_bytes(peer):
     def chunked(content):
         return lambda body: (f"HTTP/1.1 200 OK\r\n{approval(body)}\r\nTransfer-Encoding: chunked\r\n\r\n"
@@ -223,7 +230,10 @@ def test_transport_errors_are_denied_without_a_retry_or_a_trace(peer, step, faul
     *(URL.replace("100.64.0.7", host) for host in (
         "localhost", "127.0.0.1", "10.0.0.7", "192.168.0.7", "8.8.8.8", "100.63.255.255", "100.128.0.0",
         "100.64.0.256", "100.064.0.7", "100.64.7", "100.64.0.7.", "100.64.0.7.example.org", "peer.tailnet.ts.net",
-        "[fd7a:115c:a1e0::1]", "１00.64.0.7", "100.64.0.٧", "0x64.64.0.7", "1681915911")),
+        "[fd7a:115c:a1e0::1]", "１00.64.0.7", "100.64.0.٧", "0x64.64.0.7", "1681915911",
+        # Only the backend's own address on the namespace link, not its neighbours or another spelling.
+        "10.203.77.0", "10.203.77.2", "10.203.77.10", "10.203.78.1", "10.203.77.01", "10.203.77.1.", "10x203.77.1")),
+    URL.replace("100.64.0.7:18081", "10.203.77.1:18082"),
 ], ids=ascii)
 def test_an_invalid_url_denies_without_a_connection_or_local_sql(peer, monkeypatch, url):
     monkeypatch.setenv("FITCORE_AI_CLAIM_URL", url)

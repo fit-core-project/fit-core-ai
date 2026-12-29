@@ -11,13 +11,12 @@ import os
 import re
 import time
 from datetime import datetime, timezone
-from ipaddress import IPv4Address
 
 from fastapi import APIRouter, HTTPException, Request
 from starlette.responses import JSONResponse
 
 from engines import coach_composition, coach_plan_v2
-from engines.ai_budget import _CLAIM_URL, _FEATURES, _TAILNET, _authenticated
+from engines.ai_budget import _FEATURES, _authenticated, _claim_host
 from engines.coach_plan import VERSION
 from engines.exercise_catalog import ExerciseCatalogError, configured_catalog
 from engines.llm_router import resolve_llm_provider
@@ -33,11 +32,7 @@ router = APIRouter()
 
 def _claim_url_is_valid() -> bool:
     """The address rule of the signed claim client. Unset means local SQL claims, which are not ready."""
-    match = _CLAIM_URL.fullmatch(os.getenv("FITCORE_AI_CLAIM_URL", ""))
-    try:
-        return match is not None and IPv4Address(match[1]) in _TAILNET
-    except ValueError:
-        return False
+    return _claim_host() is not None
 
 
 def _calls_canonical_model(feature: str) -> bool:
