@@ -1,6 +1,8 @@
 """Private, read-only answer to whether a paid model call is configured to start now.
 
-It reads settings only. It proves neither that the key is accepted nor that the claim service answers,
+It reads settings and, for the routine only, verifies the configured exercise catalog file. It opens no
+database, so it does not see whether DATABASE_URL has the profile and history tables a routine also reads.
+It proves neither that the key is accepted nor that the claim service answers,
 and it never authorizes a call: every paid request still needs its own reservation and claim.
 """
 from __future__ import annotations
@@ -15,6 +17,7 @@ from fastapi import APIRouter, HTTPException, Request
 from starlette.responses import JSONResponse
 
 from engines.ai_budget import _CLAIM_URL, _FEATURES, _TAILNET, _authenticated
+from engines.exercise_catalog import ExerciseCatalogError, configured_catalog
 from engines.llm_router import resolve_llm_provider
 from engines.openai_runtime import _DEFAULTS, settings_for
 
@@ -42,6 +45,16 @@ def _calls_canonical_model(feature: str) -> bool:
     return (actual.model, actual.max_tokens) == (canonical.model, canonical.max_tokens)
 
 
+def _has_its_data(feature: str) -> bool:
+    """The routine needs a verified catalog file. Unset means the SQL table, which is not checked here."""
+    if feature != "routine":
+        return True
+    try:
+        return configured_catalog() is not None
+    except ExerciseCatalogError:
+        return False
+
+
 def ready_features() -> list[str]:
     if not (resolve_llm_provider().is_production
             and os.getenv("FITCORE_AI_PAID_ENABLED", "").lower() == "true"
@@ -49,11 +62,12 @@ def ready_features() -> list[str]:
             and _claim_url_is_valid()
             and time.time() < _EXPIRES_AT):
         return []
-    return [_FEATURES[feature] for feature in _ORDER if _calls_canonical_model(feature)]
+    return [_FEATURES[feature] for feature in _ORDER
+            if _calls_canonical_model(feature) and _has_its_data(feature)]
 
 
 @router.get("/internal/ai/paid-readiness", include_in_schema=False)
-async def paid_readiness(request: Request) -> JSONResponse:
+def paid_readiness(request: Request) -> JSONResponse:
     # The access middleware guards POST only, so this route checks the same token itself.
     if not _authenticated(request.headers):
         raise HTTPException(status_code=403, detail="Forbidden")

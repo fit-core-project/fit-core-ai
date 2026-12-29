@@ -1,4 +1,7 @@
-"""DB 조회 함수 — user_profiles, workout_sets, exercise_tier."""
+"""DB 조회 함수 — user_profiles, workout_sets, exercise_tier.
+
+exercise_tier alone may come from a configured read-only file instead (engines/exercise_catalog.py).
+"""
 from typing import Any, Dict, List, Optional, Set
 
 from sqlalchemy.orm import Session
@@ -6,6 +9,7 @@ from sqlalchemy import text
 
 from .registry import MUSCLE_SLUGS
 from .candidate_ranker import pain_conflicts, pain_trigger_tokens
+from .exercise_catalog import COLUMNS, configured_catalog
 from .schemas import UserProfileContext, RecentSetRecord, PainAreaEntry
 
 
@@ -97,6 +101,10 @@ def get_recent_sets(db: Session, user_id: str, limit: int = 90) -> List[RecentSe
     params: dict = {f"sid{i}": sid for i, sid in enumerate(session_ids)}
     params["limit"] = limit
 
+    catalog = configured_catalog()
+    if catalog is not None:
+        return _recent_sets_with_catalog(db, sid_placeholders, params, catalog)
+
     rows = db.execute(
         text(f"""
             SELECT ws.exercise_id, ws.exercise_name_snapshot, et.primary_muscle,
@@ -115,6 +123,46 @@ def get_recent_sets(db: Session, user_id: str, limit: int = 90) -> List[RecentSe
         params
     ).fetchall()
 
+    return _recent_set_records(rows)
+
+
+def _recent_sets_with_catalog(
+    db: Session, sid_placeholders: str, params: dict, catalog: List[dict]
+) -> List[RecentSetRecord]:
+    """The same history when the catalog is a file, which SQL cannot join.
+
+    Each set stays one record. The id decides before the name, because a few catalog rows share a name.
+    """
+    rows = db.execute(
+        text(f"""
+            SELECT exercise_id, exercise_name_snapshot, weight_kg, reps, rir, rpe, is_failure
+            FROM workout_sets
+            WHERE workout_session_id IN ({sid_placeholders})
+              AND set_type = 'working'
+            ORDER BY created_at DESC
+            LIMIT :limit
+        """),
+        params
+    ).fetchall()
+
+    def name_key(value) -> str:
+        return str(value or "").strip().casefold()
+
+    by_id = {str(row["id"]): row for row in catalog}
+    by_name: Dict[str, dict] = {}
+    for key in ("name_kr", "name_en"):
+        for row in catalog:
+            by_name.setdefault(name_key(row[key]), row)
+
+    joined = []
+    for exercise_id, name, *performed in rows:
+        match = by_id.get(str(exercise_id).strip()) or by_name.get(name_key(name)) or {}
+        joined.append((exercise_id, name, match.get("primary_muscle"), *performed,
+                       match.get("equipment_req"), match.get("movement_type")))
+    return _recent_set_records(joined)
+
+
+def _recent_set_records(rows) -> List[RecentSetRecord]:
     return [
         RecentSetRecord(
             exercise_id=str(r[0]) if r[0] is not None else None,
@@ -147,27 +195,19 @@ def get_candidate_exercises(
     if not target_muscles:
         return []
 
-    muscle_placeholders = ", ".join([f":m{i}" for i in range(len(target_muscles))])
-    params: dict = {f"m{i}": m for i, m in enumerate(target_muscles)}
-
     pain_tokens = pain_trigger_tokens(pain_areas)
-    query = text(f"""
-        SELECT id, name_kr, name_en, primary_muscle, secondary_muscle,
-               equipment_req, difficulty_tier, efficiency_tier,
-               pain_triggers, movement_type, substitute_exercise_ids
-        FROM exercise_tier
-        WHERE primary_muscle IN ({muscle_placeholders})
-        ORDER BY efficiency_tier ASC
-    """)
-
-    rows = db.execute(query, params).fetchall()
+    catalog = configured_catalog()
+    if catalog is not None:
+        rows = sorted((row for row in catalog if row["primary_muscle"] in target_muscles),
+                      key=lambda row: row["efficiency_tier"])
+    else:
+        rows = _select_exercises(db, "primary_muscle", target_muscles, "ORDER BY efficiency_tier ASC")
 
     blocked = {e.strip().upper() for e in unavailable_equipment}
 
     candidates = []
     substitute_ids: Set[str] = set()
-    for row in rows:
-        row_dict = dict(row._mapping)
+    for row_dict in rows:
         if pain_conflicts(row_dict, pain_tokens):
             continue
         equip_str = row_dict.get("equipment_req")
@@ -184,17 +224,11 @@ def get_candidate_exercises(
     existing_ids = {str(candidate.get("id")) for candidate in candidates}
     missing_substitute_ids = substitute_ids - existing_ids
     if missing_substitute_ids:
-        substitute_placeholders = ", ".join([f":sid{i}" for i in range(len(missing_substitute_ids))])
-        substitute_params = {f"sid{i}": sid for i, sid in enumerate(sorted(missing_substitute_ids))}
-        substitute_query = text(f"""
-            SELECT id, name_kr, name_en, primary_muscle, secondary_muscle,
-                   equipment_req, difficulty_tier, efficiency_tier,
-                   pain_triggers, movement_type, substitute_exercise_ids
-            FROM exercise_tier
-            WHERE CAST(id AS CHAR) IN ({substitute_placeholders})
-        """)
-        for row in db.execute(substitute_query, substitute_params).fetchall():
-            row_dict = dict(row._mapping)
+        if catalog is not None:
+            substitutes = [row for row in catalog if str(row["id"]) in missing_substitute_ids]
+        else:
+            substitutes = _select_exercises(db, "CAST(id AS CHAR)", sorted(missing_substitute_ids))
+        for row_dict in substitutes:
             if (
                 _is_equipment_allowed(row_dict.get("equipment_req"), blocked)
                 and not pain_conflicts(row_dict, pain_tokens)
@@ -203,6 +237,13 @@ def get_candidate_exercises(
                 candidates.append(row_dict)
 
     return candidates
+
+
+def _select_exercises(db: Session, column: str, values: List[str], order: str = "") -> List[dict]:
+    placeholders = ", ".join(f":v{i}" for i in range(len(values)))
+    query = text(f"SELECT {', '.join(COLUMNS)} FROM exercise_tier WHERE {column} IN ({placeholders}) {order}")
+    rows = db.execute(query, {f"v{i}": value for i, value in enumerate(values)}).fetchall()
+    return [dict(row._mapping) for row in rows]
 
 
 def _parse_id_tokens(raw: Optional[str]) -> Set[str]:

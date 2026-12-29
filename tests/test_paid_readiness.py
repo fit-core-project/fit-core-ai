@@ -19,7 +19,9 @@ import database
 with mock.patch("dotenv.load_dotenv"):  # A developer's .env must not be read or decide a result.
     import main
     from engines import ai_budget, paid_readiness
+    from engines.exercise_catalog import PATH_ENV, SHA256_ENV
     from engines.openai_runtime import settings_for
+from scripts.build_exercise_catalog import spreadsheet_rows, write_catalog
 
 PATH = "/internal/ai/paid-readiness"
 URL = "http://100.64.0.7:18081/internal/ai/reservation"
@@ -38,8 +40,14 @@ def forbidden(name):
     return use
 
 
+@pytest.fixture(scope="module")
+def catalog(tmp_path_factory):
+    path = tmp_path_factory.mktemp("catalog") / "exercises.sqlite"
+    return {PATH_ENV: str(path), SHA256_ENV: write_catalog(spreadsheet_rows(), path)}
+
+
 @pytest.fixture(autouse=True)
-def configured(monkeypatch):
+def configured(monkeypatch, catalog):
     """A complete synthetic production configuration in which every side effect fails the test."""
     for feature in NAMES:
         for suffix in ("MODEL", "MAX_TOKENS", "TIMEOUT_SECONDS"):
@@ -47,7 +55,7 @@ def configured(monkeypatch):
     monkeypatch.delenv("SUPPLEMENT_DOCUMENTS_ONLY", raising=False)
     for name, value in {"APP_ENV": "production", "LLM_PROVIDER": "openai", "OPENAI_API_KEY": KEY,
                         "FITCORE_AI_INTERNAL_TOKEN": TOKEN, "FITCORE_AI_PAID_ENABLED": "true",
-                        "FITCORE_AI_CLAIM_URL": URL}.items():
+                        "FITCORE_AI_CLAIM_URL": URL, **catalog}.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setattr(paid_readiness, "time", SimpleNamespace(time=lambda: EXPIRY - 1))
     for owner, name in ((socket, "create_connection"), (socket, "getaddrinfo"), (httpx, "post"),
@@ -205,6 +213,13 @@ def test_a_supplement_route_without_a_model_is_not_a_paid_feature(monkeypatch):
     assert answer() == {"paidReady": True, "readyFeatures": ALL[:3]}
     monkeypatch.setenv("SUPPLEMENT_DOCUMENTS_ONLY", "false")
     assert answer()["readyFeatures"] == ALL
+
+
+@pytest.mark.parametrize("names", [(PATH_ENV,), (SHA256_ENV,), (PATH_ENV, SHA256_ENV)], ids=len)
+def test_a_missing_catalog_setting_closes_only_the_routine(names, monkeypatch):
+    for name in names:
+        monkeypatch.delenv(name)
+    assert answer() == {"paidReady": True, "readyFeatures": ALL[1:]}
 
 
 def test_one_ready_feature_is_enough_and_none_is_not(monkeypatch):

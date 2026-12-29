@@ -3,6 +3,7 @@
 # =============================================================
 # Runtime environment variables (values must be set externally):
 #   DATABASE_URL            — SQLAlchemy connection string (only the PyMySQL driver is installed)
+#   FITCORE_AI_EXERCISE_CATALOG_PATH / _SHA256 — read-only exercise catalog file (docs/openai-runtime.md)
 #   OPENAI_API_KEY          — inject externally, never during build
 #   LLM_PROVIDER=openai     — LLM backend selector
 #   APP_ENV=production      — disables /api/dev/logs endpoint

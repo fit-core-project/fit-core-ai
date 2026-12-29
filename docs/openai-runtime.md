@@ -21,6 +21,17 @@
 - 원본 질문이나 모델 응답은 공유 로그에 기록하지 않는다. 명시된 이름·연락처·식별자·인증 문자열은 요청 직전에 제거한다. 표식 없는 이름, 주소, 문자로 풀어 쓴 숫자까지 모두 식별할 수는 없다. 시스템 입력에는 외부 전송이 허용되는 최소 정보만 포함해야 한다.
 - 응답 재생은 동일한 모델과 전송 본문에 대해서만 유효하다. 근거 문서나 요청이 바뀌면 기존 응답을 재사용하지 않는다. 실제 요금, 호출 권한 및 실시간 모델 품질은 오프라인 재생으로 확인할 수 없다.
 
+## 루틴 운동 카탈로그 파일
+
+유료 준비 상태(`GET /internal/ai/paid-readiness`)에 ROUTINE이 나오려면 검증된 운동 카탈로그 파일이 필요하다. 다른 세 기능은 이 파일과 무관하다.
+
+- 네트워크와 DB 없이 `python scripts/build_exercise_catalog.py <새 파일>`로 만든다. 원본은 `scripts/exercise_tier.xlsx`다. 기존 파일은 덮어쓰지 않으며, 출력된 두 설정값을 그대로 쓴다. `scripts/`는 이미지에 없으므로 배포 전에 만들어 읽기 전용으로 마운트한다.
+- `FITCORE_AI_EXERCISE_CATALOG_PATH`는 절대 경로, `FITCORE_AI_EXERCISE_CATALOG_SHA256`은 파일 전체의 SHA-256이다. 요청과 준비 상태 확인 때마다 체크섬, 174행, 필수 열과 값을 다시 검사한다.
+- 둘 중 하나라도 설정되어 있으면 파일만 사용한다. 파일이 없거나 비었거나 손상되었거나 체크섬이 다르면 ROUTINE이 준비 상태에서 빠지고, 루틴 요청은 송신 기록과 모델 호출 없이 500으로 끝난다. SQL 테이블로 넘어가지 않는다. 사유는 `[exercise catalog] routine closed:` 로그에 경로 없이 남는다.
+- 둘 다 없으면 기존처럼 DATABASE_URL의 `exercise_tier`를 읽지만, 준비 상태에는 ROUTINE이 나오지 않는다.
+- 파일은 `exercise_tier`만 대신한다. 루틴은 여전히 DATABASE_URL의 `user_profiles`, `workout_sessions`, `workout_sets`를 읽고, 의견 저장과 의견 기반 순위는 `routine_feedback`을 쓴다. 프로필에는 저장된 부상 부위가 있으므로 조회에 실패하면 루틴을 만들지 않는다. 준비 상태는 DB를 열지 않아 이 테이블들의 누락을 알 수 없다. ROUTINE을 열기 전에 따로 확인한다.
+- 스프레드시트에는 `substitute_exercise_ids`가 없어 파일의 해당 열은 비어 있다. 운영 DB에 대체 운동 매핑이 있다면 파일을 쓰는 동안 그 가산점과 추가 후보는 적용되지 않는다. 통증과 장비 필터는 그대로다.
+
 ## 요청 한도
 
 각 행의 접두사 뒤에 _MODEL, _MAX_TOKENS, _TIMEOUT_SECONDS를 붙인다. 토큰은 응답 상한이고 시간은 HTTP 읽기 제한이다.
