@@ -54,6 +54,7 @@ from engines.food.food_reranker import (
     _COOKING_SUFFIXES,
     _DISH_HEADS,
     _DRINK_WORDS,
+    _food_name_vocab,
     _is_drink_text,
     _name_words,
     _vowel_spelling_variant,
@@ -190,12 +191,11 @@ def _dish_rows_by_suffix() -> dict[str, list[dict]]:
             words_of.append((row, words))
             vocabulary |= words
     for row, words in words_of:
-        for word in words:
-            for size in (2, 3, 4):
-                suffix = word[-size:]
-                # only head nouns that are food words themselves (볶음, 치킨, 하이볼), not "이볼"
-                if len(word) >= size and suffix in vocabulary:
-                    out.setdefault(suffix, []).append(row)
+        # a row is one dish, however many of its words end alike (덮밥 참치덮밥)
+        for suffix in {word[-size:] for word in words for size in (2, 3, 4) if len(word) >= size}:
+            # only head nouns that are food words themselves (볶음, 치킨, 하이볼), not "이볼"
+            if suffix in vocabulary:
+                out.setdefault(suffix, []).append(row)
     return out
 
 
@@ -214,12 +214,53 @@ def _is_head_noun_bucket(suffix: str, rows: list[dict]) -> bool:
     return not (count / len(rows) >= _CATEGORY_VARIANT_SHARE and not rep.endswith(suffix))
 
 
+def _rows_of_category(head: str, rows: list[dict], said: str) -> list[dict]:
+    """The rows whose dish is a `head`, the word that `said` ends with, not one with it inside or on top: 피자
+    더블치즈 is no 치즈, 케이크 딸기 no 딸기. The rep_name tells what a row is, in another word for some dishes
+    (햄버거: 버거) and drinks (커피 카푸치노)."""
+    def kinds(rep: str) -> list[str]:
+        return [kind for kind in re.split(r"[/()]", rep) if kind] + list(_REP_HEAD_WORDS.get(rep, ()))
+
+    def names_it(rep: str) -> bool:
+        return (any(kind.endswith(head) or head.endswith(kind) for kind in kinds(rep))
+                or (rep in _CATEGORY_REP_NAMES and _is_drink_text(head)))
+    reps = ["".join((row.get("rep_name") or "").split()) for row in rows]
+    own = [row for row, rep in zip(rows, reps) if names_it(rep)]
+    if own:
+        rep, count = Counter(filter(names_it, reps)).most_common(1)[0]
+        longer = tuple(kind for kind in kinds(rep) if kind != head and kind.endswith(head))
+        if (longer and head not in kinds(rep) and count / len(own) >= _CATEGORY_VARIANT_SHARE
+                and not said.endswith(longer) and not _is_drink_text(head)):
+            return []  # the end of one dish's name (아이스크림, 건새우볶음) is not what 생크림 or 새우볶음 is
+        return own
+    if head not in FOOD_UNIT_GRAMS:
+        return []
+    # A pastry or burger sold by the piece may be filed under one wider dish only: 휘낭시에 under 머핀, 와퍼 under
+    # 버거. An ingredient may as well be on one dish only (아보카도 on 피자), which does not make it that dish.
+    vocab = _food_name_vocab()
+    if vocab is None or head in vocab.raw_rep_names:
+        return []
+    _, count = Counter(_REP_HEAD_WORDS.get(rep, (rep,))[0] for rep in reps).most_common(1)[0]
+    return rows if count / len(rows) >= _CATEGORY_VARIANT_SHARE else []
+
+
+# A name that says the food has more or less of a nutrient than usual: the usual dish is the one thing it is not.
+_OTHER_NUTRIENTS_RE = re.compile(
+    r"제로|무가당|무설탕|노\s?슈[거가]|슈[거가]\s?프리|무지방|저지방|저칼로리|저열량|저탄수|고단백|단백질|프로틴"
+    r"|[무논]\s?알[코콜]|(?<![가-힣])(?:[무저]당|라이트|다이어트)"
+    r"|(?<![a-z])(?:zero|diet|lite|light|protein|(?:sugar|fat|alcohol)[ -]?free|(?:low|non|no)[ -]?(?:fat|sugar|carb|alcohol))",
+    re.IGNORECASE)
+
+
 def category_nutrition(food_name: str, amount=None, unit=None) -> dict | None:
     """Deterministic fallback when no DB row names the food: the median kcal/macros per 100 of the
     dish rows whose representative name is the query's head noun (longest rep_name the name ends
-    with, at least two syllables and three rows), times the deterministic portion grams."""
+    with, at least two syllables and three rows), times the deterministic portion grams.
+
+    None, so that the caller's own estimate stands, when the rows are no evidence for this food: too few
+    are that dish themselves and state every value, or the name says that its nutrients differ."""
     compact = "".join((food_name or "").split())
-    if len(compact) < 3:
+    if len(compact) < 3 or _OTHER_NUTRIENTS_RE.search(food_name):
         return None
     by_suffix = _dish_rows_by_suffix()
     best = ""
@@ -240,16 +281,16 @@ def category_nutrition(food_name: str, amount=None, unit=None) -> dict | None:
         return None
     # one basis only: g rows, or ml rows for drinks (a soup's ml row and a dish's g row differ)
     basis = "ml" if _DRINK_SUFFIX_RE.search(compact) else "g"
-    rows = [r for r in rows if (r.get("basis_unit") or "g") == basis]
+    # and complete rows only: the energy of some and the carbs of others describe no food (37 kcal, 3 g of
+    # carbs), and a macro that no row states would be logged as a blank over the caller's estimate
+    rows = [r for r in _rows_of_category(best, rows, compact) if (r.get("basis_unit") or "g") == basis
+            and all(r.get(key) not in (None, "") for key in ("kcal", *_MACRO_KEYS))]
     if len(rows) < _CATEGORY_MIN_ROWS:
         return None
 
     def med(key):
-        vals = sorted(float(r[key]) for r in rows if r.get(key) not in (None, ""))
-        return vals[len(vals) // 2] if vals else None
+        return sorted(float(r[key]) for r in rows)[len(rows) // 2]
     kcal, protein, carbs, fat = med("kcal"), med("protein_g"), med("carb_g"), med("fat_g")
-    if kcal is None:
-        return None
     grams = resolve_portion_grams(food_name, amount, unit)
     out_amount, out_unit = amount, unit
     if grams is None:
@@ -1413,6 +1454,8 @@ class FoodSearchEngine:
         for table in (lookup.plain, lookup.variant, lookup.produce):
             for key in keys:
                 if key in table:
+                    if len({_name_key(row.metadata["name"]) for row in table[key]}) == 1:
+                        return self._one_recipe(table[key], unit)  # 유자스무디 is 스무디 유자스무디, refused or not
                     return _consensus_row(_rows_for_unit(table[key], unit))
         for food, state, qualifiers in stated:
             rows = lookup.rows_in_state(food, state, qualifiers)

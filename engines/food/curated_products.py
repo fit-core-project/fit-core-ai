@@ -114,8 +114,9 @@ def _compact(value: str) -> str:
 
 
 @lru_cache(maxsize=1)
-def _index() -> dict[str, Product]:
-    index: dict[str, Product] = {}
+def _index() -> dict[str, Optional[Product]]:
+    """The label row of each name and alias; None for one that rows with different labels share."""
+    index: dict[str, Optional[Product]] = {}
     if not PRODUCTS_CSV.exists():
         logger.warning("[curated_products] missing %s", PRODUCTS_CSV)
         return index
@@ -125,6 +126,7 @@ def _index() -> dict[str, Product]:
     # an alias that only adds a word before the name spells its brand ("농심 신라면")
     brands = {keys[0]: {k[:-len(keys[0])] for k in keys if k != keys[0] and k.endswith(keys[0])}
               for _, keys in rows if keys}
+    claims: dict[str, list[tuple[bool, Product]]] = {}
     for row, keys in rows:
         # "진라면 매운맛" next to "진라면": 매운맛 is a word of this label
         added = {k.replace(other, "", 1) for k in keys for other in keys
@@ -144,7 +146,12 @@ def _index() -> dict[str, Product]:
             words=tuple(sorted({*keys, *(w for w in added if len(w) >= 2)})),
         )
         for key in keys:
-            index[key] = product
+            claims.setdefault(key, []).append((key == keys[0], product))
+    for key, claimed in claims.items():
+        # a label's own name comes before the alias of another one
+        owners = [product for is_name, product in claimed if is_name] or [product for _, product in claimed]
+        labels = {(p.unit, p.unit_grams, p.kcal, p.protein_g, p.carbs_g, p.fat_g) for p in owners}
+        index[key] = owners[0] if len(labels) == 1 else None
     return index
 
 
@@ -499,6 +506,8 @@ def _match_label(food_name: Optional[str]) -> tuple[Optional[Product], Optional[
     if key in index:
         return index[key], size
     for alias in sorted(index, key=len, reverse=True):
+        if alias in key and index[alias] is None:
+            return None, None  # a shorter alias would only pick one of the labels that share this one
         if alias in key and _is_only_the_label(key, alias, index[alias]):
             return index[alias], size
     return None, None
