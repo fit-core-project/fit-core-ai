@@ -55,6 +55,24 @@ class ComposedSupplementResponse:
 _DOCUMENT_LEAD = "등록된 문서에 있는 내용만 안내하며, 개인별 복용 가능 여부는 판단하지 않습니다."
 # Does not tell anyone to stop a prescribed medicine.
 _SYMPTOM_NOTICE = "불편한 증상이 심하거나 계속되면 진료를 받으세요."
+# Conditional, names no ingredient and gives no cause: it only says where to go.
+_URGENT_NOTICE = (
+    "숨쉬기 어렵거나 가슴 통증, 의식 저하, 얼굴·입술·혀·목의 부기가 있다면 응급 상황일 수 있으니 바로 119에 연락하거나 응급실로 가세요."
+)
+_URGENT_SYMPTOM_RE = re.compile(
+    r"호흡\s*곤란|숨\s*쉬기[가도]?\s*(?:힘|어려|어렵|불편|곤란)|숨[이을도]?\s*(?:잘\s*)?(?:못|안)\s*쉬|숨[이도]?\s*(?:차|찬|막[히혀]|가[쁘빠])"
+    r"|흉통|가슴[이에도]?\s*(?:심한\s*)?(?:통증|아[프파픈팠]|답답|조[이여]|쥐어)"
+    r"|의식[을이도]?\s*(?:잃|없|흐[려리릿])|실신|기절|아나필락시스"
+    r"|(?:얼굴|입술|혀|(?<![가-힣])목|목구멍)[이가도]?\s*(?:퉁퉁\s*|많이\s*|심하게\s*)?(?:부(?:었|어|은|으)|붓(?:고|는|네|습))"
+    r"|chest pain|shortness of breath|(?:can'?t|cannot|trouble|difficulty) breath|anaphyla",
+    re.IGNORECASE,
+)
+
+
+def describes_urgent_symptom(question: str | None) -> bool:
+    return bool(_URGENT_SYMPTOM_RE.search(question or ""))
+
+
 # The matched documents hold no sentence that speaks to the question. Names no ingredient and claims nothing about one.
 _WITHHELD_ANSWER = (
     "확보된 근거 문서에서 이 질문에 답할 내용을 확인할 수 없어 답변을 보류합니다. 복용 여부는 의사 또는 약사와 상담하세요."
@@ -79,7 +97,10 @@ def document_answer(question: str, parsed_query: ParsedSupplementQuery, docs: li
     intents = set(parsed_query.intents)
     rules = [doc for doc in docs if _doc_source(doc) in _RULE_FIELDS]
     # "식후 복용이 무난합니다" right after a warning reads like permission: there, timing waits to be asked for
-    with_timing = IntentType.TIMING in intents or not (rules or _has_risk_context(parsed_query))
+    # and never next to an emergency, where "저녁에 먹고" only says when it began
+    with_timing = not describes_urgent_symptom(question) and (
+        IntentType.TIMING in intents or not (rules or _has_risk_context(parsed_query))
+    )
     lines = [line for doc in rules for line in _quoted_lines(doc)]
     too_long: list[str] = []
     profiles = {
@@ -1491,7 +1512,8 @@ _TOPICS = (
 )
 _CONDITION_WORDS = {
     "kidney disease": ("신장", "투석", "신부전", "콩팥"),
-    "liver disease": ("간 질환", "간질환", "간 기능", "간수치", "간"),
+    # not a bare "간": it is in 간격 and 시간, so every profile seemed to cover the liver
+    "liver disease": ("간 질환", "간질환", "간 기능", "간수치", "간 수치", "간 손상", "간 건강", "간 상태"),
     "hypertension": ("혈압", "고혈압"),
 }
 _SYMPTOM_WORDS = ("가스", "더부룩", "메스꺼", "설사", "변비", "두드러기", "속쓰림", "복통", "트림", "두통", "어지러")
@@ -1565,6 +1587,24 @@ def _uncovered_pair_lead(entity: Any, label: str, parsed_query: ParsedSupplement
     return None
 
 
+def _uncovered_context_notes(entities: list[Any], parsed_query: ParsedSupplementQuery) -> list[str]:
+    """One sentence for each context or condition of the user that the documents of some named ingredient lack."""
+    notes: list[str] = []
+    for context in dict.fromkeys(e.canonical.lower() for e in parsed_query.entities):
+        words = _CONTEXT_WORDS.get(context) or _CONDITION_WORDS.get(context)
+        if not words:
+            continue
+        labels = [
+            _entity_label(entity.canonical) for entity in entities
+            if not any(word in _kb_text_for(entity.canonical.lower(), {"ingredient_profile", "safety_rule", "interaction_rule"})
+                       for word in words)
+        ]
+        if labels:
+            about = _CONTEXT_LABEL.get(context) or f"{words[0]} 관련"
+            notes.append(f"{', '.join(dict.fromkeys(labels))}의 {about} 안전성 자료도 확보된 근거 문서에는 없습니다.")
+    return notes
+
+
 def _apply_coverage_honesty(answer: str, question: str, parsed_query: ParsedSupplementQuery, docs: list[Any]) -> str:
     if not answer or any(marker in answer for marker in _HONEST_LEAD_MARKERS):
         return answer
@@ -1587,8 +1627,12 @@ def _apply_coverage_honesty(answer: str, question: str, parsed_query: ParsedSupp
     covered_text = profile_text + "\n" + rule_text
     pair_lead = _uncovered_pair_lead(entity, label, parsed_query)
     if pair_lead:
-        return f"{pair_lead} {answer}"
-    contexts = [e.canonical.lower() for e in parsed_query.entities if e.canonical.lower() in _CONTEXT_WORDS]
+        # the pair is not all that is missing: "임신 중인데 마그네슘이랑 아쉬와간다" has a pregnancy rule for one only
+        missing = _uncovered_context_notes(entities, parsed_query)
+        return " ".join([pair_lead, *missing, answer])
+    if len(entities) > 1:  # the checks below speak for the first ingredient only
+        answer = " ".join([*_uncovered_context_notes(entities[1:], parsed_query), answer])
+    contexts =[e.canonical.lower() for e in parsed_query.entities if e.canonical.lower() in _CONTEXT_WORDS]
     for context in contexts:
         if not any(word in covered_text for word in _CONTEXT_WORDS[context]):
             lead = (
