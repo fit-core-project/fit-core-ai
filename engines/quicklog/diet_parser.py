@@ -777,10 +777,23 @@ def _replace_count_by_unit(text: str, names, taken=None) -> str:
     return text
 
 
+# "200g은 취소하고 150g이 맞아", "200g은 잘못 말한 거고 150g이야": an amount called wrong, then the right one. Only next to
+# another amount that is stated as such: "콜라 1캔은 취소하고 2캔 마셨어" may be about the order, "… 취소하고 귤 2개" is another food.
+_SET_TO = r"(?:으로|로)\s*(?:해|할|기록|적어|정정|수정|변경|바꿔|고쳐)"
+_IS_RIGHT = rf"\s*(?:(?:이|가)\s*(?:맞|정확)|{_SET_TO}|{_COPULA}(?![가-힣]))"
+_CALLED_WRONG_RE = re.compile(
+    rf"(?P<was>{_QTY_PLAIN})\s*(?:은|는|이|가)?\s*(?:"
+    rf"(?:취소|무시|삭제)(?:하고|했고|할게요?|해\s*(?:줘|주세요)|고|요)?(?![가-힣])(?={_SPOKEN_SEP}{_ASIDE}{_QTY_PLAIN}{_IS_RIGHT})"
+    r"|(?:잘못\s*(?:말|적|쓴|썼|입력|기록|잰|쟀|봤|본)|틀[려렸린]|착각|오타)[가-힣]*(?:\s+(?:거|것|건)[가-힣]*)?"
+    rf"(?={_SPOKEN_SEP}{_ASIDE}{_QTY_PLAIN}(?:{_IS_RIGHT}|\s*(?:을|를|만)?\s*(?:먹었|마셨))))"
+    rf"(?:{_SPOKEN_SEP}{_ASIDE}(?P<to>{_QTY_PLAIN}){_SET_TO}[가-힣]*(?:\s*(?:줘|주세요))?)?", re.IGNORECASE)
+
+
 def _corrected_text(user_text: str, names=(), taken=None) -> str:
     """The log without what the user took back. Unchanged (not even normalised) when nothing was.
     `taken`: the LLM's items, whose amounts show which food it read a loosely worded correction for."""
     original = text = _normalize_number_words(_ALL_OF_THEM_RE.sub(r"\g<n>다", user_text or ""))
+    text = _CALLED_WRONG_RE.sub(lambda m: f"{m['was']}이 아니라" + (f" {m['to']}이야" if m["to"] else ""), text)
     for _ in range(4):  # "1개 아니 2개 아니 3개"
         before = text
         # first the corrections that say which food they are about; the patterns read the last count only
@@ -3050,6 +3063,7 @@ _ADNOMINAL_RE = re.compile(r"(?:(?<=긴)|은|던|었던|겼던)\s+")
 # "3개 남겼어", "2개 빼고 다 먹었어", "2개는 못 먹었어"
 _LEFT_AFTER_RE = re.compile(
     r"\s*(?:만|정도|쯤|을|를|은|는)?\s*(?:남[기김겼긴]|버[리림렸]|빼고|(?:안|못)\s*(?:먹|마[시셨신심]))")
+_WHILE_EATING_RE = re.compile(r"\s*(?:을|를)?\s*(?:먹|마시)다가?\s*$")
 _GAVE_ONE_AWAY_RE = re.compile(r"(?:하나|한\s*개|1\s*개)는\s*(?:\S+\s*){0,2}?(?:줌|줬|주고|줘|드림|드렸)")
 _OTHER_ATE_HALF_RE = re.compile(
     r"반(?:은|이나)?\s*(?:동생|형|언니|오빠|누나|남편|아내|와이프|친구|엄마|아빠|애|아이|딸|아들)\S{0,2}\s*(?:이|가)?\s*(?:먹|줬|주)")
@@ -3102,9 +3116,12 @@ def _text_fractions(view: "_TextView") -> dict[int, tuple[float, bool]]:
             ate = next((m for m in view.ate if ordered.end() <= m.start() < qty.start()), None)
             already_eaten = ate is not None and ate.group().endswith("고")
         else:
-            already_eaten = (ordered is None or ordered.end() > qty.start()
-                             or not _names_no_food(_FILLER_RE.sub(" ", view.text[ordered.end():qty.start()]))
-                             or _ATE_AFTER_RE.match(view.text, ordered.end()))
+            # "10개 먹다가 3개 남겼어": not all of the 10
+            while_eating = ordered and _WHILE_EATING_RE.match(view.text, ordered.end(), max(ordered.end(), qty.start()))
+            already_eaten = not while_eating and (
+                ordered is None or ordered.end() > qty.start()
+                or not _names_no_food(_FILLER_RE.sub(" ", view.text[ordered.end():qty.start()]))
+                or _ATE_AFTER_RE.match(view.text, ordered.end()))
         # "3개 먹고 1개 남김": 3 were eaten
         if (already_eaten or not _same_unit(ordered["unit"], qty["unit"])
                 or not 0 < float(qty["n"]) < float(ordered["n"])):

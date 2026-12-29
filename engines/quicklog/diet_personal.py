@@ -239,6 +239,11 @@ def _measure_patterns(dp, qty: str, left: str) -> dict[str, str]:
         in_brackets=rf"(?<=[가-힣A-Za-z])\s?\(\s*(?:(?:약|대략|총)\s*)?(?P<qty>{qty})\s*{about}?\s*\)(?P<verb>(?=먹|마))?",
         weighed_piece=rf"(?:(?:(?<![A-Za-z\d.])1|(?<![가-힣])한)\s*(?:{dp._UNIT_WORDS})|(?<![가-힣])하나)"
                       rf"\s?\(\s*(?:(?:약|대략|총)\s*)?(?P<qty>{qty})\s*{about}?\s*\)(?P<verb>(?=먹|마))?",
+        # "350g짜리 (비빔밥) 1그릇": all that was had weighs that; not "120g짜리 2개", nor a part of a 판 or 마리
+        sized_one=r"(?<![A-Za-z\d.])(?P<size>\d+(?:\.\d+)?\s*(?:kg|g|그램|그람|킬로그램|킬로|키로))\s*짜리(?:로|의)?\s*"
+                  r"(?P<what>(?:[가-힣A-Za-z]+\s+){0,3}?)1\s*(?:개|그릇|접시|공기|대접|사발|덩이|덩어리|조각|토막|팩|봉지|봉)"
+                  rf"(?!도){dp._UNIT_END}",
+        apart=r"(?<=[은는]\s)따로(?=\s*(?:먹|마[시셨신심]))",  # "맥주 1병은 따로 마셨어"
         # the amount written down first, then the right one
         arrow=rf"(?P<old>{qty})\s*(?:→|➡️?|⇒|-{{1,2}}>|=>)\s*(?=(?P<new>{qty}){end})",
         said_as=rf"(?P<old>{qty})\s*(?:(?:이?라고|으로|로)\s*(?:적었|썼|말했|입력했|기록했|적어\s?놨)|(?:인|먹은|마신)\s*줄\s*알았)"
@@ -308,10 +313,11 @@ def _last(matches) -> re.Match | None:
 # ---------- short spoken forms ----------
 
 def spell_out_shares(text: str) -> str:
-    """"내 건 네 개" -> "내 거는 네 개", "내 몫은 다섯 조각, 하나 남겼어" -> "…, 1조각 남겼어", "반반 나눠" -> "반씩 나눠". Read from the log as it was
-    written, before 하나 becomes "1개"; whose count it is and what is divided stays with the rules for the longer forms."""
+    """"내 건 네 개" -> "내 거는 네 개", "내 몫은 다섯 조각, 하나 남겼어" -> "…, 1조각 남겼어", "반반 나눠" -> "반씩 나눠", "콜라는 따로 마셨어" ->
+    "콜라는 혼자 마셨어". Read from the log as it was written, before 하나 becomes "1개"; whose count it is and what is divided stays with
+    the rules for the longer forms."""
     _dp, p = _parser()
-    text = p.bill.sub(_without_the_bill, p.contracted.sub(r"\g<whose> 거는", text or ""))
+    text = p.bill.sub(_without_the_bill, p.contracted.sub(r"\g<whose> 거는", p.apart.sub("혼자", text or "")))
     text = p.half_each.sub(lambda m: m.group() if _is_a_half_and_half_dish(m) else "반씩", text)
     return p.bare_left.sub(_in_the_unit_of_the_share, text)
 
@@ -457,9 +463,25 @@ def is_nutrient_count(text: str, start: int, food: str | None) -> bool:
 
 
 def weighed_pieces(text: str) -> set[str]:
-    """The weights written in brackets behind one piece: "200g" of "1팩(200g)"."""
+    """The weights written of one piece: "200g" of "1팩(200g)" and of "200g짜리 1팩"."""
     dp, p = _parser()
-    return {dp._compact_name(m["qty"]) for m in p.weighed_piece.finditer(dp._measures_in_digits(text or ""))}
+    return ({dp._compact_name(m["qty"]) for m in p.weighed_piece.finditer(dp._measures_in_digits(text or ""))}
+            | {dp._compact_name(m["size"]) for m in p.sized_one.finditer(dp._normalize_number_words(text or ""))})
+
+
+def _weigh_the_one_serving(text: str, foods: re.Pattern) -> str:
+    """"350g짜리 비빔밥 1그릇" / "비빔밥 350g짜리 1그릇" -> "비빔밥 350g". Not with more of it behind ("… 하나 먹고 하나 더")."""
+    dp, p = _parser()
+
+    def weighed(m: re.Match) -> str:
+        what = m["what"].strip()
+        food = _food_before(what, len(what), foods) if what else None
+        if dp._ONE_MORE_RE.search(text, m.end()) or what and not (
+                food and re.fullmatch(rf"(?:{dp._DESCRIBING}){{0,2}}", what[:food.start()])):
+            return m.group()
+        return f"{what} {m['size']}".lstrip()
+
+    return p.sized_one.sub(weighed, text)
 
 
 def without_unclear_counts(text: str, names=()) -> tuple[str, set[str]]:
@@ -1237,7 +1259,7 @@ def restate_portions(text: str, names) -> str:
     dp, p = _parser()
     said = dp._normalize_number_words(text or "")
     foods, bodies = _any_food(dp, names), _bodies(dp, names)
-    out = _without_workout_company(_say_whose_count(said), foods, bodies)
+    out = _without_workout_company(_say_whose_count(_weigh_the_one_serving(said, foods)), foods, bodies)
     if dp._share_divisor(out) != 1.0:  # the count of a shared dish is not read from a sentence with a run in it
         out = p.workout_done.sub("", out)
     out = _own_part_first(_own_dishes(out, foods), foods)
