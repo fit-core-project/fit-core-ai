@@ -1,13 +1,18 @@
 """Server-to-server request scope for a single pre-reserved external model call."""
 from __future__ import annotations
 
+import hmac
 import json
 import os
 import re
 import secrets
+import time
+from contextlib import closing
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from http.client import HTTPConnection
+from ipaddress import IPv4Address, IPv4Network
 from threading import Lock
 from uuid import UUID
 
@@ -29,7 +34,52 @@ _PREFIX = "x-fitcore-"
 # Input bytes and max_completion_tokens bound the price of these fields only. Others (n, tools,
 # service_tier, prediction, audio) can raise it without making the request noticeably larger.
 _BOUNDED_FIELDS = {"model", "messages", "max_completion_tokens", "reasoning_effort", "response_format", "store"}
+_SECRET = r"[!-~]{32,256}"
 _current: ContextVar[Reservation | None] = ContextVar("fitcore_reservation", default=None)
+
+# The private claim service. Only a literal tailnet address is accepted, so no name lookup is trusted.
+_CLAIM_URL = re.compile(r"http://(100(?:\.[0-9]{1,3}){3}):18081/internal/ai/reservation")
+_TAILNET = IPv4Network("100.64.0.0/10")
+_CLAIM_TIMEOUT = 3  # seconds, for the connection and for each read
+_CLAIM_SUBJECT = rb"\|[0-9]{1,12}\|[0-9a-f]{32}\|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+_CLAIM_BODY = re.compile(
+    rb"UNUSED" + _CLAIM_SUBJECT + rb"|CLAIM" + _CLAIM_SUBJECT
+    + rb"\|(?:WORKOUT|DIET|ROUTINE|SUPPLEMENT)\|[a-z0-9][a-z0-9.-]{0,63}\|[1-9][0-9]{0,5}\|[1-9][0-9]{0,3}")
+
+
+def _claims_are_remote() -> bool:
+    """Presence decides, not validity. A blank or malformed URL denies, it never selects local SQL."""
+    return "FITCORE_AI_CLAIM_URL" in os.environ
+
+
+def _remote_approves(kind: str, *fields) -> bool:
+    """Ask the private service once. Anything except its signed approval of these exact bytes is a denial.
+
+    Errors end here, unlogged and unchained: their frames hold the key. A lost answer is not
+    asked for again, because the service may already have stored the claim.
+    """
+    try:
+        secret = os.environ["FITCORE_AI_INTERNAL_TOKEN"]
+        host = _CLAIM_URL.fullmatch(os.environ["FITCORE_AI_CLAIM_URL"])[1]
+        body = "|".join(map(str, (kind, int(time.time()), secrets.token_hex(16), *fields))).encode("ascii")
+        if (not re.fullmatch(_SECRET, secret) or IPv4Address(host) not in _TAILNET
+                or not _CLAIM_BODY.fullmatch(body)):
+            return False
+
+        def mac(purpose: bytes) -> str:
+            return hmac.digest(secret.encode("ascii"), purpose + body, "sha256").hex()
+
+        # http.client neither reads proxy settings nor follows redirects nor resends.
+        with closing(HTTPConnection(host, 18081, timeout=_CLAIM_TIMEOUT)) as connection:
+            connection.set_debuglevel(0)
+            connection.request("POST", "/internal/ai/reservation", body, {
+                "Content-Type": "text/plain", "X-Fitcore-Mac": mac(b"fitcore-dispatch-v1:")})
+            response = connection.getresponse()
+            # A remaining length means that the declared body was cut short.
+            return (response.status == 200 and response.read(3) == b"OK" and not response.length
+                    and hmac.compare_digest(response.getheader("X-Fitcore-Mac", ""), mac(b"fitcore-approved-v1:")))
+    except Exception:
+        return False
 
 
 def _lock_ledger(conn) -> None:
@@ -49,6 +99,11 @@ def _is_bounded(payload: dict) -> bool:
 
 def claim_dispatch(hold: Reservation) -> None:
     """A separate commit is intentional. Neither a timeout nor a worker restart permits a resend."""
+    if _claims_are_remote():
+        if not _remote_approves("CLAIM", hold.reservation_id, _FEATURES.get(hold.feature), hold.model,
+                                hold.max_input, hold.max_output):
+            raise PermissionError("Unverified model reservation")
+        return
     from database import engine
     # An internal header is a reference, never authority to spend. The durable unique key
     # serializes competing workers. A closed, stale or underfunded hold cannot be reused.
@@ -85,6 +140,8 @@ def _may_report_unused(reservation_id: str) -> bool:
     The lock waits for a claim that is inserted but not yet committed. A claim made after this
     check is visible only to the ledger, which must look for one before it settles UNUSED.
     """
+    if _claims_are_remote():
+        return _remote_approves("UNUSED", reservation_id)
     from database import engine
     try:
         with engine.connect() as conn:
@@ -174,7 +231,7 @@ def _one(headers: Headers, name: str) -> str:
 def _authenticated(headers: Headers) -> bool:
     secret = os.getenv("FITCORE_AI_INTERNAL_TOKEN", "")
     supplied = _one(headers, "internal-token")
-    return bool(re.fullmatch(r"[!-~]{32,256}", secret) and supplied.isascii()
+    return bool(re.fullmatch(_SECRET, secret) and supplied.isascii()
                 and secrets.compare_digest(secret, supplied))
 
 
