@@ -26,10 +26,12 @@ from engines.llm_router import resolve_llm_provider
 _PAID = {
     "/api/ai/parse-log": "nlp", "/api/ai/parse-diet": "diet",
     "/api/ai/generate-routine": "routine", "/api/ai/supplement-chat": "supplement",
+    "/api/ai/coach-plan": "coach",
 }
 # These never reach a model, so the internal token alone admits them and nothing is reserved.
 _TOKEN_ONLY = {"/api/ai/stt", "/api/ai/routine-feedback"}
-_FEATURES = {"nlp": "WORKOUT", "diet": "DIET", "routine": "ROUTINE", "supplement": "SUPPLEMENT"}
+# The coach planner spends a WORKOUT reservation, but neither route can use a hold opened by the other.
+_FEATURES = {"nlp": "WORKOUT", "diet": "DIET", "routine": "ROUTINE", "supplement": "SUPPLEMENT", "coach": "WORKOUT"}
 _PREFIX = "x-fitcore-"
 # Input bytes and max_completion_tokens bound the price of these fields only. Others (n, tools,
 # service_tier, prediction, audio) can raise it without making the request noticeably larger.
@@ -90,7 +92,10 @@ def _lock_ledger(conn) -> None:
             raise PermissionError("Ledger not initialized")
 
 
-def _is_bounded(payload: dict) -> bool:
+def _is_bounded(payload: dict, feature: str) -> bool:
+    if feature == "coach":  # The only request with tools. It must be exactly the one built from the closed words.
+        from engines.coach_plan import is_closed_request
+        return is_closed_request(payload)
     return payload.keys() <= _BOUNDED_FIELDS and all(
         isinstance(message, dict) and message.keys() <= {"role", "content"}
         and isinstance(message.get("content"), str)
@@ -172,13 +177,13 @@ class Reservation:
         # Only text-only JSON. UTF-8 byte count bounds byte-pair tokens. Include the schema,
         # role wrappers and a margin for model-side message framing, not just the user message.
         size = len(json.dumps(payload, ensure_ascii=False).encode("utf-8")) + 2048
+        cap = payload.get("max_output_tokens" if feature == "coach" else "max_completion_tokens")
         with self.lock:
             if self.closed or self.usage != "UNUSED":
                 raise PermissionError("Request already consumed")
             if (self.model != payload["model"] or feature != self.feature or size > self.max_input
-                    or type(payload["max_completion_tokens"]) is not int
-                    or not 0 < payload["max_completion_tokens"] <= self.max_output
-                    or not _is_bounded(payload)):
+                    or type(cap) is not int or not 0 < cap <= self.max_output
+                    or not _is_bounded(payload, feature)):
                 raise PermissionError("Request exceeds its reservation")
             self.usage = "UNKNOWN"
             claim_dispatch(self)
@@ -237,7 +242,11 @@ def _authenticated(headers: Headers) -> bool:
 
 def _hold(headers: Headers, feature: str) -> Reservation | None:
     from engines.openai_runtime import settings_for
-    settings = settings_for(feature)
+    coach = feature == "coach"
+    settings = settings_for("nlp" if coach else feature)  # A WORKOUT reservation is priced for one model.
+    # The planner lowers its own output to the reserved cap, so a cap below the usual one is no reason to refuse.
+    least_output = 1 if coach else settings.max_tokens
+    enabled = os.getenv("FITCORE_AI_PAID_ENABLED", "").lower() == "true"
     rid = _one(headers, "reservation-id")
     try:
         if str(UUID(rid)) != rid or UUID(rid).version != 4:
@@ -246,11 +255,12 @@ def _hold(headers: Headers, feature: str) -> Reservation | None:
         return None
     model = _one(headers, "model")
     pin, pout = _one(headers, "max-input"), _one(headers, "max-output")
-    if (os.getenv("FITCORE_AI_PAID_ENABLED", "").lower() != "true" or model != settings.model
+    if (not (enabled or coach) or model != settings.model
             or not re.fullmatch("[1-9][0-9]{0,5}", pin) or not re.fullmatch("[1-9][0-9]{0,3}", pout)
-            or int(pin) > 200_000 or not settings.max_tokens <= int(pout) <= 8192):
+            or int(pin) > 200_000 or not least_output <= int(pout) <= 8192):
         return None
-    return Reservation(rid, feature, model, int(pin), int(pout))
+    # While paid calls are off the planner answers "nothing chosen": a closed hold can only report UNUSED.
+    return Reservation(rid, feature, model, int(pin), int(pout), closed=not enabled)
 
 
 def _guarded_path(scope) -> str:

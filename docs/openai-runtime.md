@@ -70,7 +70,7 @@
 | OPENAI_SUPPLEMENT | gpt-5.4-mini | 1536 | 18 | 32000 |
 
 - GPT-5.4 세 모델과 날짜가 붙은 스냅샷만 허용한다. 출력 토큰 1~8192, 읽기 제한 1~60초 범위를 벗어나거나 파싱에 실패하면 기본값을 적용한다. 연결 제한은 최대 4초다. 네트워크 단계별 제한이므로 역방향 프록시와 백엔드의 전체 타임아웃에 여유를 둔다.
-- 요청별 최대 1회, 자동 재시도와 다른 모델로 전환은 없다. API는 [Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)로 고정하고 reasoning_effort=none과 store=false를 지정한다. 루틴과 두 기록 추출에는 [Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs)를 쓴다.
+- 요청별 최대 1회, 자동 재시도와 다른 모델로 전환은 없다. API는 [Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)로 고정하고 reasoning_effort=none과 store=false를 지정한다. 아래의 코치 도구 선택만 Responses API를 쓴다. 루틴과 두 기록 추출에는 [Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs)를 쓴다.
 - 계정 비용의 총액 차단은 별도 운영 통제 대상이다. 실제 트래픽을 열기 전에 호출 권한, 호출 빈도 제한, 프로젝트별 청구 설정을 확인한다. 실키 테스트는 QA가 합성 입력과 별도 예산 내에서만 진행한다.
 - API 서버는 내부망에서만 접근하도록 제한하고 인증·접근 제한은 백엔드를 통한다. LANGSMITH_TRACING, LANGCHAIN_TRACING_V2 등 원문 추적을 끄고 프록시에서 본문과 인증 헤더를 저장하지 않는다. 모델로 전송되는 기록과 질문에서 흔한 이메일, 전화번호, 식별번호 등을 가리지만 자유 문장의 완전한 익명화는 보장하지 않는다.
 
@@ -94,6 +94,13 @@
 - 관리자 경고는 지급액의 70%부터 표시한다. 예약 예상액까지 합산하여 85%에 이르는 루틴·식단·영양제 요청과 95%에 이르는 모든 요청을 차단한다. 별도 풀 한도와 일일 한도는 이 비율보다 먼저 적용한다. 사용량이 불명확하거나 계정의 표준 요금 적용 및 자동 추가 과금 차단을 확인하지 못했으면 활성화하지 않는다.
 - 장애 복구 시 V22 예약과 V23 송신 기록을 동일한 시점으로 복구한다. 한쪽만 되돌리면 이미 전송한 요청이 미전송 상태처럼 보일 수 있다. 불일치 시 자동 재전송하지 말고 비활성 상태로 두고 원장을 대조한다.
 
+
+## 코치 도구 선택
+
+`POST /api/ai/coach-plan`은 BE가 보낸 고정 단어 목록만 받아 모델이 도구 이름을 최대 하나 고르게 한다. 질문 원문, 이름, ID, 날짜, 기록은 받지 않으며 다른 필드나 값이 있으면 송신 기록과 모델 호출 없이 4xx로 거부한다. BE가 예약 전에 확인할 호환 표시와 상태별 응답은 루트의 `CAPABILITY.md`에 있다.
+
+- WORKOUT 예약을 쓰므로 모델은 `OPENAI_NLP_MODEL`을 따른다. 별도 환경 변수는 없다. 출력은 예약 상한과 128토큰 중 작은 값이고, 송신 기록을 포함한 전체 제한은 9초다.
+- `FITCORE_AI_PAID_ENABLED`나 키가 없으면 403이 아니라 빈 선택과 `UNUSED`를 200으로 답한다. 이 상태에서도 토큰과 예약 헤더는 모두 확인한다. 송신 기록 후 실패하면 빈 선택과 `UNKNOWN`이며 다시 보내지 않는다.
 
 ## 영양제 근거와 비용 정산
 

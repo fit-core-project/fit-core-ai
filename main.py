@@ -21,6 +21,7 @@ from starlette.responses import JSONResponse
 from database import get_db
 from dev_logs import dev_log_buffer, install_stdout_capture
 from engines.ai_budget import InternalAiAccess, _current as current_hold
+from engines.coach_plan import router as coach_plan_router
 from engines.db_queries import get_recent_sets, get_user_profile_context
 from engines.log_redaction import sanitize_exception_for_log, summarize_text_for_log
 from engines.llm_router import resolve_llm_provider
@@ -109,6 +110,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.include_router(paid_readiness_router)
+app.include_router(coach_plan_router)
 
 
 @app.get("/api/dev/logs")

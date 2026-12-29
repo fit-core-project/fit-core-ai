@@ -17,6 +17,7 @@ from fastapi import APIRouter, HTTPException, Request
 from starlette.responses import JSONResponse
 
 from engines.ai_budget import _CLAIM_URL, _FEATURES, _TAILNET, _authenticated
+from engines.coach_plan import VERSION
 from engines.exercise_catalog import ExerciseCatalogError, configured_catalog
 from engines.llm_router import resolve_llm_provider
 from engines.openai_runtime import _DEFAULTS, settings_for
@@ -72,4 +73,8 @@ def paid_readiness(request: Request) -> JSONResponse:
     if not _authenticated(request.headers):
         raise HTTPException(status_code=403, detail="Forbidden")
     ready = ready_features()
-    return JSONResponse({"paidReady": bool(ready), "readyFeatures": ready}, headers={"Cache-Control": "no-store"})
+    headers = {"Cache-Control": "no-store"}
+    if _FEATURES["coach"] in ready:
+        # The coach planner's contract version (CAPABILITY.md). A header, because a backend may read the body strictly.
+        headers["X-Fitcore-Coach-Plan"] = str(VERSION)
+    return JSONResponse({"paidReady": bool(ready), "readyFeatures": ready}, headers=headers)
