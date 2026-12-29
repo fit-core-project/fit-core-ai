@@ -2034,27 +2034,19 @@ def _name_table(engine):
     return lookup() if callable(lookup) else None
 
 
-def _is_listed_as(engine, food_name: str, listed: str | None) -> bool:
-    """The table writes this very dish under its category ("조림 돌배조림" for 돌배조림), and in no other way: not
-    무침 고춧가루 for 고춧가루, nor one of two categories that have such a dish."""
-    table, key = _name_table(engine), _compact_name(food_name).casefold()
-    category, _, dish = (listed or "").casefold().partition(" ")
-    if not dish or _compact_name(dish) != key or not key.endswith(category) or key in getattr(table, "named", {}):
-        return False
-    names = {_compact_name(row.metadata.get("name")).casefold() for row in getattr(table, "variant", {}).get(key, ())}
-    return names == {category + key}
-
-
-def _measured_hit(engine, item: DietParseItem, listed: str | None = None):
+def _measured_hit(engine, item: DietParseItem, listed: bool = False):
     """The row of the basis the user measured in, for a food whose g and ml rows are different recipes, if the
-    model's estimate bears that row out. `listed`: the name the search found the food under."""
+    model's estimate bears that row out. `listed`: the rows that the table writes under the dish's category."""
     lookup = getattr(engine, "measured_nutrition", None)  # test doubles and older engines have none
     if not callable(lookup) or item._measured != (item.food_name, item.amount, item.unit):
         return None
-    if listed is not None and not _is_listed_as(engine, item.food_name, listed):
+    name = item.food_name
+    if listed:
+        listed_name = getattr(engine, "listed_name", None)
+        name = listed_name(name) if callable(listed_name) else None
+    if not name:
         return None
-    return lookup(listed or item.food_name, item.amount, item.unit,
-                  {key: getattr(item, key) for key in (*_MACRO_FIELDS, "kcal")})
+    return lookup(name, item.amount, item.unit, {key: getattr(item, key) for key in (*_MACRO_FIELDS, "kcal")})
 
 
 def _is_unsupported_choice(engine, item: DietParseItem, db_hit: dict) -> bool:
@@ -2265,8 +2257,9 @@ def _enrich_macros_by_name(parsed: ParsedDietLog) -> ParsedDietLog:
                 db_hit = _measured_hit(engine, item)
                 if db_hit is None:
                     db_hit = _engine_search(engine, item.model_copy(update={"unit": lookup_unit}))
-                    if db_hit and _is_unsupported_choice(engine, item, db_hit):
-                        db_hit = _measured_hit(engine, item, db_hit.get("matched_name"))
+                    # two recipes under one name: with a vector index the search guesses one, without it finds none
+                    if not db_hit or _is_unsupported_choice(engine, item, db_hit):
+                        db_hit = _measured_hit(engine, item, listed=True)
             except Exception:
                 db_hit = None
         made_from_dry = table_is_dry  # the estimate stands: nothing below may replace it by a guess

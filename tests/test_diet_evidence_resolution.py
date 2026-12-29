@@ -137,6 +137,57 @@ def test_a_listed_dish_needs_a_plain_measure_too(make_engine, log, indexed, amou
     assert log(engine, amount, unit, LIKE_RICH, name="돌배조림", text=text) == (None, LIKE_RICH)
 
 
+# Only the names of the table say how it lists a dish. What the search finds depends on the index: nothing without one
+# (the rows contradict each other), one of the two rows, or a neighbour.
+
+@pytest.mark.parametrize("found", [None, [], ["무침 돌고추"], ["조림 돌배조림"], ["무침 돌고추", "조림 돌배조림"]],
+                         ids=["no index", "nothing", "a neighbour", "the dish", "both"])
+@pytest.mark.parametrize("unit, estimate, expected", [
+    ("g", LIKE_RICH, ("db", RICH_300)), ("ml", LIKE_THIN, ("db", THIN_300)),
+    ("g", LIKE_THIN, (None, LIKE_THIN)), ("ml", LIKE_RICH, (None, LIKE_RICH))])
+def test_the_evidence_does_not_depend_on_what_the_search_found(make_engine, log, found, unit, estimate, expected):
+    engine = make_engine(_pair("조림 돌배조림", "조림") + _pair("무침 돌고추", "무침", THIN, RICH))
+    if found is not None:
+        _index_every_row(engine, found)
+    assert log(engine, 300, unit, estimate, name="돌배조림") == expected
+
+
+@pytest.mark.parametrize("found", [None, [], ["조림 돌배조림"]], ids=["no index", "nothing", "the dish"])
+def test_a_dish_also_named_with_a_note_is_not_chosen_by_its_category(make_engine, log, found):
+    """Two dishes go by the name: the one the table refuses to pick is not settled by the weaker listing."""
+    engine = make_engine(_pair("조림 돌배조림", "조림") + _pair("돌배조림(간장)", "돌배조림", THIN, RICH))
+    if found is not None:
+        _index_every_row(engine, found)
+    assert engine.listed_name("돌배조림") is None
+    assert log(engine, 300, "g", LIKE_RICH, name="돌배조림") == (None, LIKE_RICH)
+
+
+@both_ways
+@pytest.mark.parametrize("means, expected", [
+    ("돌사과찜", (None, LIKE_RICH)), ("조림 돌배조림", ("db", RICH_300))], ids=["another food", "the listing"])
+def test_an_alias_decides_what_a_listed_name_means(make_engine, log, monkeypatch, indexed, means, expected):
+    monkeypatch.setitem(dp.FOOD_SEARCH_ALIAS_RULES, "돌배조림", means)
+    engine = make_engine(_pair("조림 돌배조림", "조림"), indexed)
+    assert log(engine, 300, "g", LIKE_RICH, name="돌배조림") == expected
+
+
+@pytest.mark.parametrize("name, listed", [
+    ("돌배조림", "조림 돌배조림"), ("돌배 조림", "조림 돌배조림"), ("조림 돌배조림", None), ("돌배", None), ("조림", None),
+    ("매운돌배조림", None), ("돌고추", None), ("", None), (None, None)])
+def test_the_table_lists_only_the_very_dish(make_engine, name, listed):
+    engine = make_engine(_pair("조림 돌배조림", "조림") + _pair("무침 돌고추", "무침"))
+    assert engine.listed_name(name) == listed
+
+
+def test_an_engine_without_the_table_leaves_the_estimate(make_engine, log):
+    engine = make_engine(_pair("조림 돌배조림", "조림"))
+    engine._canonical_index = None
+    assert engine.listed_name("돌배조림") is None
+    assert log(engine, 300, "g", LIKE_RICH, name="돌배조림") == (None, LIKE_RICH)
+    double = SimpleNamespace(available=True, search=lambda *_args, **_kwargs: None)
+    assert log(double, 300, "g", LIKE_RICH, name="돌배조림") == (None, LIKE_RICH)
+
+
 # ---------- the amount stands before the food ----------
 
 @both_ways

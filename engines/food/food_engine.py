@@ -1685,6 +1685,25 @@ class FoodSearchEngine:
         rows = next((lookup.exact[key] for key in keys if key in lookup.exact), [])
         return _bases_conflict(rows) or _conflicting_recipes(rows)
 
+    def listed_name(self, food_name: str | None) -> Optional[str]:
+        """The name under which the table writes this very dish in its category ("조림 돌배조림" for 돌배조림), if that is
+        its only name there: not 무침 고춧가루 for 고춧가루, nor one of two categories that have such a dish, nor beside a row
+        of the name itself, with a note or without.
+
+        Read from the names alone, so that it is the same with and without a vector index: `search` finds one of the
+        rows with it, and refuses a name whose rows are different recipes without it."""
+        lookup, key = self._csv_lookup(), _name_key(food_name)
+        if lookup is None or not key or any(key in table for table in (lookup.named, lookup.plain, lookup.produce)):
+            return None
+        names = [record.metadata["name"] for record in lookup.variant.get(key, ())]
+        if len({_name_key(name) for name in names}) != 1:
+            return None
+        category, _, dish = names[0].partition(" ")
+        if _name_key(dish) != key or not key.endswith(_name_key(category)):
+            return None
+        asked = _name_key(build_food_search_queries(food_name)[0])
+        return names[0] if asked in (key, _name_key(names[0])) else None  # an alias rule may make it another food
+
     def measured_nutrition(self, food_name: str, amount, unit, estimate: dict) -> Optional[dict]:
         """The nutrition of a portion the user weighed or poured, when the rows of that very name per 100 g and per
         100 ml are different recipes, and `estimate` bears out the one of the logged basis (see `_bears_out`). None
