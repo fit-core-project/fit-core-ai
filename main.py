@@ -59,11 +59,24 @@ def get_supplement_engine() -> SupplementRAGEngine:
     return supplement_rag
 
 
+def preload_products() -> None:
+    """Isolated mode, on request: the first paid call must not wait for the product index, nor run without it."""
+    if not isolated() or os.environ.get("FITCORE_AI_PRELOAD_PRODUCTS", "").strip().lower() != "true":
+        return
+    from engines.food.curated_products import _processed_index
+
+    count = len(_processed_index())
+    # Compared as text: an unset or malformed number never matches. An absent index is empty, so "0" is refused too.
+    if not count or str(count) != os.environ.get("FITCORE_AI_EXPECTED_PRODUCTS", "").strip():
+        raise RuntimeError(f"Product index refuses to start: {count} products do not match FITCORE_AI_EXPECTED_PRODUCTS")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global whisper_model, supplement_rag
 
     require_safe_start()
+    preload_products()
     logger.info("\n" + "=" * 40)
     logger.info("[server startup] loading optional AI engines")
 

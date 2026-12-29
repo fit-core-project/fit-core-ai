@@ -12,6 +12,7 @@ with mock.patch("dotenv.load_dotenv"):  # A developer's .env must not be read or
     import main
 from engines import ai_budget, isolation
 from engines.exercise_catalog import PATH_ENV, SHA256_ENV
+from engines.food import curated_products
 from engines.isolation import ENV
 from models.routine_feedback import RoutineFeedback
 from tests.test_exercise_catalog import AUTH, BODY, OTHER_FEATURES, READINESS, world  # noqa: F401  (fixture)
@@ -159,6 +160,63 @@ def test_one_wrong_setting_stops_the_start_and_is_named_without_its_value(name, 
         pass
     assert problem in str(error.value) and ";" not in str(error.value)  # Only the one that is wrong.
     assert "secret" not in str(error.value) and AUTH["X-FitCore-Internal-Token"] not in str(error.value)
+
+
+# Product index
+
+PRELOAD, EXPECTED = "FITCORE_AI_PRELOAD_PRODUCTS", "FITCORE_AI_EXPECTED_PRODUCTS"
+
+
+@pytest.fixture
+def product_loads(monkeypatch):
+    """Every load of the product index, which holds three synthetic products."""
+    loads = []
+    monkeypatch.setattr(curated_products, "_processed_index", lambda: loads.append(1) or dict.fromkeys("abc"))
+    for name in (PRELOAD, EXPECTED):
+        monkeypatch.delenv(name, raising=False)
+    return loads
+
+
+def test_the_product_index_is_loaded_before_the_first_request(complete, product_loads, monkeypatch):
+    monkeypatch.setenv(PRELOAD, "true")
+    monkeypatch.setenv(EXPECTED, "3")
+    with TestClient(main.app) as client:
+        assert product_loads == [1]
+        assert client.get("/api/ai/health").status_code == 200
+
+
+@pytest.mark.parametrize("expected", [None, "", "2", "4", "three", "3.0", "-3"], ids=ascii)
+def test_another_product_count_stops_the_start(expected, complete, product_loads, monkeypatch):
+    monkeypatch.setenv(PRELOAD, "true")
+    if expected is not None:
+        monkeypatch.setenv(EXPECTED, expected)
+    with pytest.raises(RuntimeError, match=f"3 products do not match {EXPECTED}"), TestClient(main.app):
+        pytest.fail("The server started")
+
+
+def test_an_absent_product_index_is_refused_even_when_zero_is_expected(complete, product_loads, monkeypatch):
+    monkeypatch.setattr(curated_products, "_processed_index", dict)
+    monkeypatch.setenv(PRELOAD, "true")
+    monkeypatch.setenv(EXPECTED, "0")
+    with pytest.raises(RuntimeError, match=EXPECTED), TestClient(main.app):
+        pytest.fail("The server started")
+
+
+@pytest.mark.parametrize("value", [None, "", "false", "1"], ids=ascii)
+def test_without_an_explicit_true_the_product_index_stays_lazy(value, complete, product_loads, monkeypatch):
+    monkeypatch.setenv(EXPECTED, "4")  # Would stop the start if it were checked.
+    if value is not None:
+        monkeypatch.setenv(PRELOAD, value)
+    with TestClient(main.app):
+        assert product_loads == []
+
+
+def test_outside_isolated_mode_the_product_preload_is_ignored(complete, product_loads, monkeypatch):
+    monkeypatch.delenv(ENV)
+    monkeypatch.setenv(PRELOAD, "true")
+    monkeypatch.setenv(EXPECTED, "4")
+    with TestClient(main.app):
+        assert product_loads == []
 
 
 def test_without_the_variable_no_setting_is_required(monkeypatch):
