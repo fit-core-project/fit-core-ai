@@ -509,3 +509,90 @@ def test_anonymous_conditions_are_not_values(slot):
     assert "[" in rendered and "]" in rendered and slot not in rendered
     with pytest.raises(ValueError):
         coach_plan_v3.parse_request({**BODY, "terms": ["운동", slot + "15", "기록"]})
+
+
+# The strict schema, the two placeholders of version 3, and what stays as it was
+
+def objects(schema):
+    if schema["type"] == "object":
+        yield schema
+        for inner in schema["properties"].values():
+            yield from objects(inner)
+    elif schema["type"] == "array":
+        yield from objects(schema["items"])
+
+
+def test_the_plan_schema_is_strict_and_closed():
+    [tool] = request_for()["tools"]
+    assert (tool["type"], tool["name"], tool["strict"]) == ("function", "plan", True)
+    parameters = tool["parameters"]
+    found = list(objects(parameters))
+    assert len(found) == 2
+    for schema in found:  # Strict mode: nothing unlisted, nothing optional.
+        assert schema["additionalProperties"] is False and schema["required"] == list(schema["properties"])
+    calls = parameters["properties"]["calls"]
+    assert (calls["minItems"], calls["maxItems"]) == (1, 3)
+    leaves = [*calls["items"]["properties"].values(), parameters["properties"]["template"]]
+    assert [leaf["enum"] for leaf in leaves] == [NAMES, PERIODS, TEMPLATES]
+    assert all(leaf.keys() == {"type", "enum"} and leaf["type"] == "string" for leaf in leaves)  # No free text or SQL.
+    parameters["properties"]["sql"] = {"type": "string"}
+    assert "sql" not in request_for()["tools"][0]["parameters"]["properties"]  # Made anew for each request.
+
+
+@pytest.mark.parametrize("arguments", [
+    None, "", [NOW], {"calls": NOW, "template": "DIRECT"}, {"calls": "AGENDA", "template": "DIRECT"},
+    {"calls": (NOW,), "template": "DIRECT"}, {"calls": [NOW, None], "template": "SUMMARY"},
+    {"calls": [["AGENDA", "TODAY"]], "template": "DIRECT"}, {"calls": [{"name": "AGENDA"}], "template": "DIRECT"},
+    {"calls": [{**NOW, "sql": "SELECT 1"}], "template": "DIRECT"},
+    {"calls": [{"name": "AGENDA", "arguments": {"period": "TODAY"}}], "template": "DIRECT"},
+    {"calls": [{"name": ["AGENDA"], "period": "TODAY"}], "template": "DIRECT"},
+    {"calls": [{"name": "AGENDA", "period": 1}], "template": "DIRECT"}, {"calls": [NOW] * 4, "template": "SUMMARY"},
+], ids=ascii)
+def test_malformed_arguments_give_no_plan(arguments):
+    assert coach_plan_v3.read_plan("plan", arguments) == {}
+    assert coach_plan_v3.read_plan("plan", {"calls": [NOW], "template": "DIRECT"}) == {
+        "toolCalls": tool_calls(("AGENDA", "TODAY")), "template": "DIRECT"}
+
+
+def test_three_calls_keep_their_order():
+    calls = [("LOW_ATTENDANCE", "LAST_MONTH"), ("BODY_TREND", "LAST_14_DAYS"), ("GUIDE", "DEFAULT")]
+    arguments = {"calls": [{"name": name, "period": period} for name, period in calls], "template": "SUMMARY"}
+    assert coach_plan_v3.read_plan("plan", arguments) == {"toolCalls": tool_calls(*calls), "template": "SUMMARY"}
+    assert coach_plan_v3.read_plan("plan", {**arguments, "calls": arguments["calls"][:1] * 2}) == {}
+
+
+@pytest.mark.parametrize("slot", ["질문조건", "직전질문"])
+def test_the_two_placeholders_are_known_to_version_3_only(slot):
+    assert slot not in coach_plan_v2.TERMS and slot not in coach_plan_v3._GAPS
+    assert coach_plan_v3.parse_request({**BODY, "terms": ["출석", slot]})["terms"] == ["출석", slot]
+    with pytest.raises(ValueError):
+        coach_plan_v2.parse_request({**BODY_V2, "terms": ["출석", slot]})
+    with pytest.raises(ValueError):
+        coach_plan_v3.parse_request({**BODY, "terms": ["출석", slot + PRIVATE]})
+
+
+def test_an_unspecified_condition_is_left_out_and_a_continuation_is_told():
+    assert said("이번달 질문조건 출석") == "이번 달 출석" and said("질문조건") == ""
+    hidden = message("질문조건 출석 질문조건")
+    assert hidden == message("출석") and "[" not in hidden  # Neither its name nor a literal in its place.
+    history = [("ATTENDANCE", "LAST_MONTH"), ("AGENDA", "THIS_WEEK")]
+    assert message("직전질문 다음주 는", history=history).split("\n") == [
+        "이전 질문: 지난달 PT 출석 (ATTENDANCE, LAST_MONTH)", "직전 질문: 이번 주 PT 일정 (AGENDA, THIS_WEEK)",
+        "이번 질문: 선택한 회원 기준으로, 직전 질문에 이어서 다음 주는"]
+    told = coach_plan_v3._INSTRUCTIONS
+    assert "직전 질문에 이어서" in told and "질문조건" not in told and "직전질문" not in told
+    assert "직전 질문에 이어서" not in coach_plan_v2._INSTRUCTIONS
+
+
+def test_placeholders_and_history_survive_the_guard():
+    payload = request_for(terms=["직전질문", "질문조건", "출석"], history=[TODAY, past("ATTENDANCE", "LAST_MONTH")])
+    assert coach_plan.is_closed_request(payload) is True
+    sent = payload["input"][0]["content"]
+    assert coach_plan_v3.rebuild_request(MODEL, sent, 128) == payload and sent.question["terms"][1] == "질문조건"
+    assert "질문조건" not in json.dumps(payload, ensure_ascii=False) and "직전질문" not in sent
+
+
+def test_unrelated_contracts_are_unchanged():
+    assert (coach_plan_v3.VERSION, list(coach_plan_v3.TEMPLATES)) == (3, TEMPLATES)
+    assert coach_plan_v3.NOTHING == {"toolCalls": [], "template": "CLARIFY"}
+    assert coach_plan_v3._fits("CLARIFY", ["UNKNOWN"]) and not coach_plan_v3._fits("DIRECT", ["UNKNOWN"])

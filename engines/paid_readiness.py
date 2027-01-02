@@ -39,6 +39,12 @@ def _calls_canonical_model(feature: str) -> bool:
     if feature == "supplement" and os.getenv("SUPPLEMENT_DOCUMENTS_ONLY", "").strip().lower() == "true":
         return False  # Answers from documents and never calls a model.
     actual, canonical = settings_for(feature), _DEFAULTS[feature]
+    # A separately approved isolated deployment may price WORKOUT (including the coach)
+    # for another model. The signed claim still has to match the backend's exact model and caps.
+    if feature == "nlp" and os.getenv("FITCORE_AI_ISOLATED") == "true" and actual.model != canonical.model:
+        return (actual.model in {"gpt-5.4-mini", "gpt-5.4"}
+                and actual.model == os.getenv("FITCORE_AI_APPROVED_NLP_MODEL")
+                and actual.max_tokens == canonical.max_tokens)
     return (actual.model, actual.max_tokens) == (canonical.model, canonical.max_tokens)
 
 
