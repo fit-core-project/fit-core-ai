@@ -212,3 +212,33 @@ def test_catalog_states(monkeypatch, tmp_path, spoken, nearest, expected):
     engine = fe.FoodSearchEngine()
     engine._vector_store = _index_of(engine, nearest)
     assert _name(engine.search(spoken, 100, "g")) == expected
+
+
+# Preparation is a constraint even when the user names the appliance or
+# weighs the portion after cooking. No density or cooking yield is assumed.
+@pytest.mark.parametrize("spoken, expected", [
+    ("오븐에 구운 돌감자", "구운"),
+    ("에어프라이어로 구운 돌감자", "구운"),
+    ("돌감자(기름 없이 구운 것)", "구운"),
+    ("물에 삶은 돌감자", "삶은"),
+    ("돌감자(삶고 나서 150g)", "삶은"),
+    ("돌감자(구워서 잰 무게)", "구운"),
+    ("돌감자(삶은 다음 무게)", "삶은"),
+])
+@pytest.mark.parametrize("vector", [False, True])
+def test_appliance_and_weighing_phrases(make_engine, spoken, expected, vector):
+    engine = make_engine(_POTATO, _found_first("생") if vector else None)
+    assert _name(engine.search(spoken, 150, "g")) == f"돌감자 {expected}것"
+
+
+@pytest.mark.parametrize("spoken", [
+    "오븐에 구운 돌감자(조리 전 무게)", "삶은 돌감자(구워서 잰 무게)",
+    "에어프라이어로 구운 돌감자(생것 200g)",
+])
+def test_cooking_words_do_not_hide_conflicting_weigh_in(make_engine, spoken):
+    assert make_engine(_POTATO, _found_first("생")).search(spoken, 150, "g") is None
+
+
+@pytest.mark.parametrize("spoken", ["오븐 돌감자", "에어프라이어 돌감자", "기름에 튀긴 돌감자", "버터에 구운 돌감자"])
+def test_appliance_alone_or_added_fat_is_not_plain_roasting(spoken):
+    assert fe._split_state(spoken) != ("돌감자", "구운")

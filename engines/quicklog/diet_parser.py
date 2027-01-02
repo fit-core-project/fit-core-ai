@@ -5503,12 +5503,153 @@ def _has_nutrition(item: DietParseItem) -> bool:
     )
 
 
+# ---------- Energy the user read off the package ----------
+
+# "프로틴바 1개 210kcal", "개당 150kcal인데 3개", "100g당 380kcal인데 40g", "500kcal짜리 과자 0.5봉지": the label beats an estimate,
+# but only where the text says which amount the number is for. "과자 2봉지 600kcal" (each or both?) stays as it was, and so
+# does a weight beside the number ("300g 420kcal"): `_mark_measured` already treats that one as no plain measure.
+_STATED_ENERGY_RE = re.compile(
+    r"(?<![\d.,~\-A-Za-z])(?P<kcal>\d{1,4}(?:\.\d+)?)\s*(?:kcal|㎉|킬로칼로리|칼로리)(?![A-Za-z])(?P<each>\s*짜리)?", re.IGNORECASE)
+# From the name of the food to the number: its written amount, then what the number is for ("개당", "100g당", "총").
+_ENERGY_LEAD_RE = re.compile(
+    rf"\s*(?:은|는|이|가|을|를)?\s*(?:(?<![A-Za-z\d.])(?P<count>\d+(?:\.\d+)?)\s*(?P<unit>{_UNIT_WORDS})(?:씩|을|를|은|는)?"
+    r"(?:\s*(?:먹|마[시셨신])[가-힣]*)?)?[\s,(:]*"
+    r"(?:(?:(?P<size>\d+(?:\.\d+)?)\s*)?(?P<per>[A-Za-z가-힣]{1,4}?)(?:당|에)\s*)?"
+    r"(?P<total>(?:총|합쳐서?|합계|전부|모두)\s*)?(?:약|대략)?\s*", re.IGNORECASE)
+_ENERGY_CLAUSE_END_RE = re.compile(r"[!?\n;]|\.(?!\d)")
+# burnt, a limit or a target: no energy of the eaten food
+_ENERGY_NOT_EATEN_RE = re.compile(r"\s*(?:을|를|이나|정도|쯤|씩)?\s*(?:소모|태[웠우움워]|뺐|빼[고서]|이하|미만|이상|넘|초과|목표|제한|남[았음]|대신|아님|,?\s*아니|말고|에서|부터|먹을\s*예정|[~–—-])")
+# Someone else had a part, or a part was left: only `_apply_portion_context` knows what the item stands for then.
+_ENERGY_PART_CUES = (re.compile(_PEOPLE_WORD), _SHARED_OUT_RE, re.compile(rf"(?<![가-힣A-Za-z]){_LEFT_OR_GIVEN}"),
+                     _HALF_WORD_RE, _PER_HEAD_RE)
+_ENERGY_GRAMS = {"g": 1.0, "ml": 1.0, "cc": 1.0, "밀리리터": 1.0, "kg": 1000.0, "l": 1000.0, "리터": 1000.0}
+_LABELLED_UNITS = _PACKAGE_COUNT_UNITS | _PIECE_COUNT_UNITS | {"캔", "병"}  # one of these carries one label
+_ONE_PIECE_WORDS = frozenset({"하나", "개"})
+
+
+def _energy_unit(unit) -> str:
+    unit = str(unit or "").strip().lower()
+    return "g" if unit in ("그램", "gram", "grams") else _UNIT_LOOKUP_ALIASES.get(unit, unit)
+
+
+def _energy_ratio(source: str, target: str) -> float | None:
+    if source == target:
+        return 1.0
+    if source not in _ENERGY_GRAMS or target not in _ENERGY_GRAMS:
+        return None
+    if (source in {"g", "kg"}) != (target in {"g", "kg"}):
+        return None
+    return _ENERGY_GRAMS[source] / _ENERGY_GRAMS[target]
+
+
+def _energy_eaten(item: dict, value: float, lead: re.Match | None, *, each: bool, alone: bool) -> float | None:
+    """kcal of the logged amount of `item`, or None where the text does not say what `value` is the energy of."""
+    amount, unit = item.get("amount"), _energy_unit(item.get("unit"))
+    counted = isinstance(amount, (int, float)) and not isinstance(amount, bool) and amount > 0
+    per = _energy_unit(lead["per"]) if lead and lead["per"] else None
+    if per or each:  # the energy of one piece, or of a written size: times what was eaten
+        size = float(lead["size"]) if per and lead["size"] else 1.0
+        if per is None or per in _ONE_PIECE_WORDS:
+            factor = 1.0 if unit in _LABELLED_UNITS else None
+        else:
+            factor = _energy_ratio(unit, per)
+        if not counted or not factor or size <= 0:
+            return None
+        eaten = value * amount * factor / size
+        grams = amount * _ENERGY_GRAMS[unit] if unit in _ENERGY_GRAMS else None
+        return None if grams and eaten > grams * _MAX_KCAL_PER_GRAM else eaten
+    if not alone or unit in _ENERGY_GRAMS:
+        return None
+    if lead and lead["count"] and not (
+            counted and abs(float(lead["count"]) - amount) < 1e-6 and _energy_unit(lead["unit"]) == unit):
+        return None  # the amount in front of the number is not the logged one
+    if (lead and lead["total"] and counted) or amount is None or (counted and abs(amount - 1.0) < 1e-6):
+        return value
+    return None
+
+
+def _stated_energies(items: list[dict], user_text: str) -> dict[int, float]:
+    """Item index -> kcal the user stated for what that item logs. Empty wherever the text leaves a doubt."""
+    raw = user_text or ""
+    if (not _STATED_ENERGY_RE.search(raw) or any(cue.search(raw) for cue in _ENERGY_PART_CUES)
+            or any(part["p"] or part["verb"] for part in _FRACTION_PHRASE_RE.finditer(raw))):
+        return {}
+    names = [re.sub(r"\s+", "", str(item.get("food_name") or "")).lower() for item in items]
+    if any(not a or (i != j and a in b) for i, a in enumerate(names) for j, b in enumerate(names)):
+        return {}  # a name twice, or inside another one: a mention would not tell the items apart
+    patterns = [re.compile(r"(?<![가-힣A-Za-z0-9])" + r"\s*".join(map(re.escape, name)), re.IGNORECASE) for name in names]
+    text = _normalize_number_words(_write_amounts_in_digits(raw))
+    found: dict[int, float] = {}
+    twice: set[int] = set()
+    floor = 0
+    for m in _STATED_ENERGY_RE.finditer(text):
+        start = max([floor, *(end.end() for end in _ENERGY_CLAUSE_END_RE.finditer(text, floor, m.start()))])
+        floor = m.end()
+        if _ENERGY_NOT_EATEN_RE.match(text, m.end()):
+            continue
+        mentions = sorted((hit.end(), n) for n, pattern in enumerate(patterns) for hit in pattern.finditer(text, start, m.start()))
+        ahead = m.end() + len(text[m.end():]) - len(text[m.end():].lstrip())
+        behind = [n for n, pattern in enumerate(patterns) if pattern.match(text, ahead)] if m["each"] else []
+        if len(behind) == 1:  # "500kcal짜리 과자"
+            n, lead = behind[0], None
+        elif mentions:
+            n = mentions[-1][1]
+            lead = _ENERGY_LEAD_RE.fullmatch(text, mentions[-1][0], m.start())
+            if lead is None:
+                continue
+        else:
+            continue
+        eaten = _energy_eaten(items[n], float(m["kcal"]), lead, each=bool(m["each"]), alone={k for _end, k in mentions} <= {n})
+        if eaten is None or not 0 <= eaten <= 5000:
+            continue
+        if lead and lead["per"] and not lead["count"]:
+            # A label alone ("100g당 380kcal") says nothing about the quantity eaten.
+            rest = _ENERGY_CLAUSE_END_RE.split(text[m.end():], 1)[0]
+            qty = re.search(rf"(\d+(?:\.\d+)?)\s*({_UNIT_WORDS})", rest, re.IGNORECASE)
+            if not qty or any(pattern.search(rest[:qty.start()]) for pattern in patterns):
+                continue
+            factor = _energy_ratio(_energy_unit(qty[2]), _energy_unit(items[n].get("unit")))
+            if not factor or abs(float(qty[1]) * factor - items[n]["amount"]) > 1e-6:
+                continue
+        if n in found:
+            twice.add(n)
+        found[n] = eaten
+    return {n: kcal for n, kcal in found.items() if n not in twice}
+
+
+def _with_stated_energy(logged: str, user_text: str) -> str:
+    """`logged` (ParsedDietLog JSON) with the kcal the user read off a label; macros remain independent."""
+    if not _STATED_ENERGY_RE.search(user_text or ""):
+        return logged
+    import json
+
+    try:
+        log = json.loads(logged)
+        items = log.get("items") or []
+        energies = _stated_energies(items, user_text)
+        for n, eaten in energies.items():
+            item = items[n]
+            # Both the quick log and the backend ignore explicit kcal on "ai".
+            # An entered energy value is not evidence for a different macro split.
+            item.update(source="manual", kcal=_r1(eaten))
+            for field in ("nutrition_basis", "reference", "assumed_portion"):
+                item.pop(field, None)
+        return json.dumps(log, ensure_ascii=False, separators=(",", ":")) if energies else logged
+    except Exception as exc:  # a label must never break the log
+        logger.warning("[diet stated energy skipped] %s", sanitize_exception_for_log(exc))
+        return logged
+
+
 def parse_diet_log(user_text: str) -> str:
     """Parse natural-language diet input into a JSON string (ParsedDietLog).
 
     Never logs raw user input. No estimated_calories in output.
     Falls back to deterministic regex parse if LLM is unavailable.
     """
+    return _with_stated_energy(_parse_diet_log(user_text), user_text)
+
+
+def _parse_diet_log(user_text: str) -> str:
     if not (user_text or "").strip():
         return ParsedDietLog(items=[]).model_dump_json()
 

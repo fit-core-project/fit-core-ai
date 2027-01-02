@@ -376,6 +376,21 @@ _WEAK_PREFIXES = ("생", "날", "군", "건")
 _ANY_STATE = "|".join((*_STATES, *_SPOKEN_STATES))
 # What was weighed in that state: 감자(구운 후 200g), 감자 생것 기준
 _WEIGHED = r"(?:\s*(?:기준|무게|중량|\d+(?:\.\d+)?\s*(?:kg|g|ml|그램|개)))*"
+# Only remove an appliance when the cooking verb is explicit. "오븐" on
+# its own does not tell us the method and "버터에 구운" is a different recipe.
+_METHOD_PREFIX = re.compile(
+    r"^(?:(?:오븐|에어\s*프라이어|석쇠)(?:에|에서|로)\s+|기름\s*없이\s+)(?=구운(?:\s|것|거))"
+    r"|^물에\s+(?=(?:삶은|데친)(?:\s|것|거))")
+_WEIGH_IN = re.compile(
+    rf"^(삶|굽|찌|데치|볶|튀기|말리)고\s*나서{_WEIGHED}$"
+    rf"|^(삶아|구워|쪄|데쳐|볶아|튀겨|말려)(?:서)?\s*잰{_WEIGHED}$"
+    rf"|^({'|'.join(_STATES)})\s*다음{_WEIGHED}$", re.IGNORECASE)
+_COOKED = {
+    "삶": "삶은", "삶아": "삶은", "굽": "구운", "구워": "구운", "찌": "찐", "쪄": "찐",
+    "데치": "데친", "데쳐": "데친", "볶": "볶은", "볶아": "볶은", "튀기": "튀긴", "튀겨": "튀긴",
+    "말리": "말린", "말려": "말린",
+}
+
 _STATE_FIRST_RE = re.compile(rf"^({_ANY_STATE})\s*(\S.*)$")
 _STATE_LAST_RE = re.compile(  # 거 is the spoken 것
     rf"^(\S.*?)\s*({'|'.join(_STATES)})\s*(?:[것거]|[것거]?\s*[후뒤]){_WEIGHED}$", re.IGNORECASE)
@@ -463,6 +478,9 @@ def _without_earlier_steps(text: str) -> tuple[tuple[str, ...], str]:
 
 def _read_note(note: str) -> tuple[str | None, tuple[str, ...]]:
     """The state a note in parentheses names, and its words that are no state: 삶은 뒤 구운것 -> 구운, (삶은뒤,)."""
+    note = _METHOD_PREFIX.sub("", note)
+    if measured := _WEIGH_IN.fullmatch(note):
+        return measured[3] or _COOKED[measured[1] or measured[2]], ()
     text = _BEFORE_COOKING_RE.sub("생", note)
     if back := _TAKEN_BACK_RE.match(text):
         text = back[2]
@@ -473,7 +491,7 @@ def _read_note(note: str) -> tuple[str | None, tuple[str, ...]]:
 
 def _read_text(query: str | None, is_food=lambda _key: False) -> tuple[str, str | None, tuple[str, ...]]:
     """The food the words outside the parentheses name, its state (None: not told) and the steps before that."""
-    text = _PAREN_RE.sub(" ", query or "").strip()
+    text = _METHOD_PREFIX.sub("", _PAREN_RE.sub(" ", query or "").strip())
     text = _BEFORE_COOKING_RE.sub(lambda m: "생것" if m.start() else "생", text)
     if back := _TAKEN_BACK_RE.match(text):
         text = back[2]
@@ -1591,7 +1609,8 @@ class FoodSearchEngine:
     def search(self, food_name: str, amount=None, unit=None, small_portion: bool = False) -> Optional[dict]:
         if not self.available:
             return None
-        back = _TAKEN_BACK_RE.match(food_name or "")
+        food_name = _METHOD_PREFIX.sub("", (food_name or "").strip())
+        back = _TAKEN_BACK_RE.match(food_name)
         if back and "(" not in back[1] and _read_state(back[1]) and not _read_state(food_name):
             food_name = back[2]  # 구운 감자 말고 감자: the ranking would still prefer the grilled row
         analysis = analyze_food_query_for_search(food_name)
