@@ -57,20 +57,20 @@ ALIAS_REGISTRY: tuple[AliasEntry, ...] = (
     AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "vitamin c", ("비타민C", "비타민 C", "비타민씨", "비타민 씨", "아스코르브산", "아스코빅산", "vitamin c", "ascorbic acid")),
     AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "vitamin d", ("비타민D", "비타민 D", "비타민디", "비타민 디", "칼마디", "vitamin d", "d3", "vitamin d3")),
     AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "vitamin e", ("비타민E", "비타민 E", "vitamin e")),
-    AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "omega3", ("오메가3", "오메가-3", "오메가 3", "오메가쓰리", "오메가 쓰리", "오매가3", "오매가", "오메가", "피쉬오일", "피시오일", "omega3", "omega-3", "fish oil")),
+    AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "omega3", ("오메가3", "오메가-3", "오메가 3", "오메가쓰리", "오메가 쓰리", "오매가3", "오매가", "오메가", "피쉬오일", "피시오일", "생선 기름", "생선기름", "omega3", "omega-3", "fish oil")),
     AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "creatine", ("크레아틴", "creatine")),
-    AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "multivitamin", ("종합비타민", "종합 비타민", "멀티비타민", "멀티 비타민", "multivitamin", "multi vitamin")),
-    AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "silymarin", ("실리마린", "밀크씨슬", "밀크시슬", "silymarin", "milk thistle")),
+    AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "multivitamin", ("종합비타민", "종합 비타민", "멀티비타민", "멀티 비타민", "종비", "multivitamin", "multi vitamin")),
+    AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "silymarin", ("실리마린", "밀크씨슬", "밀크시슬", "밀크 시슬", "밀크 씨슬", "silymarin", "milk thistle")),
     AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "probiotics", ("유산균", "유상균", "프로바이오틱스", "프로바이오틱", "probiotic", "probiotics")),
     AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "zinc", ("아연", "zinc", "Zn")),
     AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "calcium", ("칼슘", "calcium", "Ca", "탄산칼슘", "구연산칼슘", "칼마디", "칼마")),
-    AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "protein", ("프로틴", "프로테인", "단백질 보충제", "단백질 쉐이크", "단백질 파우더", "웨이", "whey", "whey protein", "protein powder")),
+    AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "protein", ("프로틴", "프로테인", "단백질 보충제", "단백질 쉐이크", "단백질 파우더", "분리유청단백", "유청단백분말", "웨이", "whey", "whey protein", "protein powder")),
     AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "caffeine", ("카페인", "caffeine", "에너지드링크", "에너지 드링크", "핫식스", "레드불", "몬스터 에너지")),
     AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "melatonin", ("멜라토닌", "melatonin")),
     AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "vitamin b", ("비타민B", "비타민 B", "비타민비", "vitamin b", "b6", "b12", "비타민B6", "비타민B12")),
     AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "folate", ("엽산", "폴산", "folate", "folic acid")),
     AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "biotin", ("비오틴", "biotin")),
-    AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "lutein", ("루테인", "마리골드꽃추출물", "lutein")),
+    AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "lutein", ("루테인", "마리골드꽃추출물", "ルテイン", "lutein")),
     AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "coenzyme q10", ("코엔자임Q10", "코엔자임 Q10", "코엔자임큐텐", "코큐텐", "coenzyme q10", "coq10", "유비퀴놀", "유비퀴논", "ubiquinol", "ubiquinone")),
     AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "collagen", ("콜라겐", "콜라젠", "collagen")),
     AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "arginine", ("아르기닌", "아르지닌", "arginine")),
@@ -95,6 +95,7 @@ ALIAS_REGISTRY: tuple[AliasEntry, ...] = (
     AliasEntry(EntityType.DRUG_OR_DRUG_CLASS, "pain reliever", ("진통제", "pain reliever")),
     AliasEntry(EntityType.DRUG_OR_DRUG_CLASS, "medication", ("감기약", "종합감기약", "cold medicine")),
     AliasEntry(EntityType.DRUG_OR_DRUG_CLASS, "blood pressure medication", ("혈압약", "blood pressure medication")),
+    AliasEntry(EntityType.DRUG_OR_DRUG_CLASS, "tamoxifen", ("타목시펜", "tamoxifen")),
     AliasEntry(EntityType.DRUG_OR_DRUG_CLASS, "diabetes medication", ("당뇨약", "메트포르민", "metformin", "다이아벡스", "diabetes medication")),
     AliasEntry(EntityType.FOOD_OR_COMPOUND, "coffee", ("커피", "coffee", "아아", "아메리카노", "카페라떼", "라떼")),
     AliasEntry(EntityType.FOOD_OR_COMPOUND, "caffeine", ("카페인", "caffeine")),
@@ -110,7 +111,7 @@ ALIAS_REGISTRY: tuple[AliasEntry, ...] = (
     AliasEntry(EntityType.RISK_CONTEXT, "pregnancy", ("임신", "임산부", "임테기", "아기 갖", "아이 갖", "아기 계획", "임신 준비", "임신 계획", "임신테스트", "입덧", "태아", "산모", "예비맘", "pregnancy", "pregnant")),
     AliasEntry(EntityType.RISK_CONTEXT, "breastfeeding", ("수유", "모유", "젖 먹이", "breastfeeding")),
     AliasEntry(EntityType.RISK_CONTEXT, "high dose", ("고용량", "고함량", "메가도스", "megadose", "high dose")),
-    AliasEntry(EntityType.RISK_CONTEXT, "long-term use", ("장기복용", "장기 복용", "장기간", "오래 복용", "몇 달째", "몇달째", "개월째", "몇 년째", "몇년째", "long-term use")),
+    AliasEntry(EntityType.RISK_CONTEXT, "long-term use", ("장기복용", "장기 복용", "장기간", "오래 복용", "몇 달째", "몇달째", "석 달째", "석달째", "개월째", "몇 년째", "몇년째", "long-term use")),
     AliasEntry(EntityType.RISK_CONTEXT, "surgery", ("수술", "시술", "surgery")),
     AliasEntry(EntityType.RISK_CONTEXT, "alcohol use", ("음주", "술", "알코올", "소주", "맥주", "와인", "alcohol use")),
     AliasEntry(EntityType.RISK_CONTEXT, "immunocompromised", ("면역저하", "면역 저하", "면역억제", "중환자실", "chemo", "chemotherapy", "항암", "장기이식", "신장이식", "간이식", "이식 받", "이식받", "중증질환", "중심정맥관")),
@@ -222,10 +223,19 @@ def _extract_entities(query: str) -> list[ParsedEntity]:
     negated = {e.text for e in supplements if re.search(re.escape(e.text) + r"\s*(?:말고|대신|안\s*먹)", query)}
     if negated and len(negated) < len(supplements):
         found = [e for e in found if e.text not in negated]
+    # An explicit indication for the medicine, not hypertension on its own.
+    pressure_drug = re.search(r"고혈압\s*(?:때문에|치료용으로|치료로|으로)\s*약(?=을|이|복용|\s|$)", query)
+    if pressure_drug and not any(e.canonical == "blood pressure medication" for e in found):
+        found.append(ParsedEntity(type=EntityType.DRUG_OR_DRUG_CLASS, canonical="blood pressure medication",
+                                  text="혈압약"))
     # any other prescription / medicine mention ("고지혈증약", "녹내장 안약", "이소트레티노인 먹는 중"):
     # a medication the pairing must be checked against
     if not any(e.type == EntityType.DRUG_OR_DRUG_CLASS for e in found):
-        m = _GENERIC_DRUG_RE.search(query)
+        # A supplement tablet describes its form, not a separate unidentified medicine.
+        medicine_query = query
+        for ingredient in supplements:
+            medicine_query = re.sub(re.escape(ingredient.text) + r"\s*알약", " ", medicine_query, flags=re.I)
+        m = _GENERIC_DRUG_RE.search(medicine_query)
         if m:
             found.append(ParsedEntity(type=EntityType.DRUG_OR_DRUG_CLASS, canonical="medication", text=m.group(0).strip()))
     # "갑상선 약" is 갑상선약: as an unlisted medicine it would miss the rule written about it
