@@ -98,16 +98,21 @@ def document_answer(question: str, parsed_query: ParsedSupplementQuery, docs: li
     rules = [doc for doc in docs if _doc_source(doc) in _RULE_FIELDS]
     # "식후 복용이 무난합니다" right after a warning reads like permission: there, timing waits to be asked for
     # and never next to an emergency, where "저녁에 먹고" only says when it began
-    with_timing = not describes_urgent_symptom(question) and (
+    urgent = describes_urgent_symptom(question)
+    with_timing = not urgent and (
         IntentType.TIMING in intents or asks_about_meals(question) or not (rules or _has_risk_context(parsed_query))
     )
     lines = [line for doc in rules for line in _quoted_lines(doc)]
     too_long: list[str] = []
     # what one ingredient is for is asked next to the risks of another one: each gets the use it was asked for
-    explained = [] if describes_urgent_symptom(question) else _asked_about(question, parsed_query, _PURPOSE_RE)[0]
+    explained = [] if urgent else _asked_about(question, parsed_query, _PURPOSE_RE)[0]
+    classified = []
+    if not urgent and _CATEGORY_RE.search(_collapsed(question)):
+        classified = _asked_about(question, parsed_query, _CATEGORY_RE)[0]
     profiles = {
         id(doc): _profile_lines(doc.page_content or "", question if with_timing else None,
-                                with_uses=IntentType.GOAL_BASED_RECOMMENDATION in intents
+                                with_category=any(_profile_doc_for(e.canonical, [doc]) for e in classified),
+                                with_uses=(not urgent and IntentType.GOAL_BASED_RECOMMENDATION in intents)
                                 or any(_profile_doc_for(entity.canonical, [doc]) for entity in explained))
         for doc in docs if _doc_source(doc) == "ingredient_profile"
     }
@@ -153,8 +158,21 @@ def _quoted_lines(doc: Any) -> list[str]:
     return [_soften_recommendation_phrasing(_as_sentence(value)) for value in values if value]
 
 
-def _profile_lines(text: str, timing_question: str | None, *, with_uses: bool) -> list[str]:
+# Only explicit ingredient classes. Some Category values (e.g. "sleep")
+# describe a use and cannot establish what a substance is made of.
+_INGREDIENT_CLASSES = {
+    "vitamin": "비타민", "mineral": "미네랄", "fatty_acid": "지방산", "amino_acid": "아미노산",
+    "vitamin_mineral_blend": "비타민·미네랄 혼합물", "probiotic": "프로바이오틱스",
+    "carotenoid": "카로티노이드", "protein_peptide": "단백질·펩타이드",
+}
+
+
+def _profile_lines(text: str, timing_question: str | None, *, with_uses: bool, with_category: bool) -> list[str]:
     lines: list[str] = []
+    if with_category:
+        category = _INGREDIENT_CLASSES.get(_field(text, "Category"))
+        lines.append(f"문서상 분류는 {category}입니다." if category else
+                     "근거 문서의 분류만으로는 질문하신 성분 유형을 확인할 수 없습니다.")
     uses = _list_items(text, "Common uses")
     if with_uses and uses:
         lines.append(f"문서상 용도는 {', '.join(uses)}입니다.")
@@ -1504,6 +1522,13 @@ _NOT_FOR_ANOTHER_REASON = "".join(  # "같이 먹는 이유", "아침에 먹는 
 # What an ingredient is for, as opposed to why it is a problem ("왜 먹으면 안 되나요") or what the user takes it for
 # ("수면 용도로 먹어도 되나요"). Whether it does something ("수면에 도움 되나요") is an efficacy question.
 _PURPOSE_RE = _asked("|".join((
+    # A follow-up may ask what people seek, what a product supplies, or what
+    # function it serves. Keep these cues local to the ingredient's clause.
+    rf"왜 (?:사람들이 |다들 )?(?:{_THE_NAME}|이걸 |그걸 |이거를 |이 성분을 )(?:많이 |주로 )?찾",
+    r"(?:어떤|무슨|어느) (?:종류의? )?(?:대사|영양소|지방|영양 성분|건강 부위|아미노산)(?! (?:부족|결핍))",
+    r"건강 부위[가는]? (?:어디|뭐)|(?:기능|보조|대사) (?:보조 )?(?:와|과|이?랑|하고|에)도? (?:관련|관여)",
+    r"(?:쪽으로|용으로|목적으로|위해|는 데|는 데에|에)도? (?:주로 )?(?:쓰이|쓰는|쓰여|사용되|사용하)",
+    r"(?:무엇을|뭘|뭐를) (?:보충|채우)|의 일종",
     rf"왜 {_THE_NAME}(?:(?:꼭|굳이|다들|사람들이|각각|둘 다|모두) )?(?:{_TAKE}|필요|좋|쓰|사용하)"
     rf"(?!고 나[서면니]|(?:으|하)면(?! 좋)|지 ?(?:말|않|못)|{_SAME_REQUEST}{{0,12}}(?:안 [되돼된좋]|않|위험|문제|조심|주의|불편|피해야))",
     _NOT_FOR_ANOTHER_REASON
@@ -1519,6 +1544,10 @@ _PURPOSE_RE = _asked("|".join((
     rf"\bused for\b|\bbenefits?\b|\bpurpose\b|\bwhat does {_NAME}+ do\b|\b(?:is|are) {_NAME}+ (?:good )?for\b"
     r"|\bwhy (?:do|should|would) (?:i|we|you|people) (?:take|need)\b",
 )))
+_CATEGORY_RE = _asked(
+    r"의 일종|(?:어떤|무슨) (?:종류의? )?(?:영양소|지방|아미노산|비타민|미네랄)(?:인|이야|이에요|인지)"
+    r"|(?:으로 분류|에 속하|에 속해)"
+)
 _WHY_CARE_RE = _asked("|".join((
     rf"왜 {_THE_NAME}(?:(?:더|특히|그렇게|많이) )?"
     r"(?:조심|주의|위험|피해|피하|삼가|안 [되돼된좋먹]|못 먹|문제|나[쁘빠쁜]|해[로롭]|무리|부담|말라|금지|금기)",
@@ -1744,7 +1773,19 @@ _OUTCOME_RE = re.compile(
 )
 
 
-_EFFICACY_RE = re.compile("|".join([*map(re.escape, _EFFICACY_NEEDLES), _OUTCOME_RE.pattern]))
+_CERTAINTY_RE = _asked(
+    r"(?:효과|효능|도움)[가이는을를도]? (?:확실|입증|보장|증명)"
+    r"|(?:무조건|반드시|확실히|입증된|보장된) (?:효과|효능|도움)"
+)
+_EFFICACY_RE = re.compile("|".join([*map(re.escape, _EFFICACY_NEEDLES), _OUTCOME_RE.pattern, _CERTAINTY_RE.pattern]))
+# "치료 중" only describes the user's situation. A proposed treatment or
+# substitution needs its own limit, even beside a legitimate question on uses.
+_THERAPEUTIC_USE = _asked(
+    r"치료(?:에|에도|용으로|제로|제로도| 목적으로) (?:쓰|사용|먹|복용|대신|쓸)"
+    r"|(?:치료제|수면제|진통제|항생제|의약품|약물|약)[을를]? (?:대체|대신|대용)"
+    r"(?![^?!.。]{0,20}처방[을]? 받[았은])"
+    r"|고칠 수 있|낫게 (?:하|해|만들)"
+)
 # "신장에 안 좋다고 하던데", "더 안 좋아지나요": a harm is not an effect the documents would have to confirm
 _HARM_RE = re.compile(
     r"안\s?좋[가-힣]*|나[빠쁘쁜][가-힣]*|악화[가-힣]*|위험해[가-힣]*|기능[이도은]?\s?(?:많이\s?)?떨어[가-힣]*|어지[러럽럼][가-힣]*"
@@ -1787,8 +1828,10 @@ def _apply_efficacy_policy(answer: str, question: str, parsed_query: ParsedSuppl
     hits = [n for n in _EFFICACY_NEEDLES if n in stripped]
     # an outcome predicate alone counts as generic: pairing questions say "흡수가 떨어지나요"
     generic_only = all(n in _GENERIC_EFFICACY_NEEDLES for n in hits)
-    if generic_only and set(parsed_query.intents) & {IntentType.TIMING, IntentType.SUPPLEMENT_INTERACTION,
-                                                     IntentType.DRUG_INTERACTION, IntentType.FOOD_COMPOUND_INTERACTION}:
+    if generic_only and not _CERTAINTY_RE.search(question) and set(parsed_query.intents) & {
+        IntentType.TIMING, IntentType.SUPPLEMENT_INTERACTION,
+        IntentType.DRUG_INTERACTION, IntentType.FOOD_COMPOUND_INTERACTION,
+    }:
         return answer
     entities = _supplement_entities(parsed_query)
     if not entities:
@@ -1912,10 +1955,10 @@ def _documented(entity: Any, docs: list[Any]) -> bool:
 
 
 def _documented_uses(entity: Any, docs: list[Any]) -> list[str]:
+    # A safety/interaction rule can name the ingredient without documenting
+    # its uses. Never quote an unselected profile from the global KB here.
     profile = _profile_doc_for(entity.canonical, docs)
-    text = (getattr(profile, "page_content", "") or "") if profile is not None \
-        else _kb_text_for(entity.canonical.lower(), {"ingredient_profile"})
-    return _list_items(text, "Common uses")
+    return _list_items(getattr(profile, "page_content", "") or "", "Common uses")
 
 
 def _covers_condition(entity: Any, context: str) -> bool:
@@ -2069,6 +2112,8 @@ def _coverage_notes(question: str, parsed_query: ParsedSupplementQuery, docs: li
     notes = _undocumented_notes(question, [e for e in entities if e not in documented], parsed_query, docs)
 
     if not describes_urgent_symptom(question):
+        if _THERAPEUTIC_USE.search(question):
+            notes.append("확보된 근거 문서의 일반 용도만으로는 치료 효과나 약을 대체할 수 있는지 확인할 수 없습니다.")
         explained, others = _asked_about(question, parsed_query, _PURPOSE_RE)
         names = [_entity_label(entity.canonical) for entity in explained if entity in documented and not _documented_uses(entity, docs)]
         names.extend(entity.text for entity in parsed_query.entities if entity.text in others)  # a medicine or a drink
