@@ -326,8 +326,14 @@ def compose_supplement_response(
 # A second number needs a range sign before it: the 3 of "오메가3 1000mg" is part of the name.
 _DOSE_NUMBER_RE = re.compile(
     r"(?:하루\s*)?\d+(?:[.,]\d+)?\s*(?:(?:~|-|∼)\s*(?:\d+(?:[.,]\d+)?\s*)?)?"
-    r"(?:mg|㎎|밀리그램|mcg|µg|μg|IU|iu|그램|g)(?![A-Za-z])"
+    r"(?:mg|㎎|밀리그램|마이크로그램|mcg|µg|μg|ug|㎍|IU|국제단위|그램|g)(?![A-Za-z])",
+    re.IGNORECASE,
 )
+_DOSE_BOUND_RE = re.compile(r"\s*(?:[을를이가은는]\s*)?(?:이상|이하|미만|초과|부터|까지|상한|이내|넘|미치지)")
+_DOSE_FREQUENCY_RE = re.compile(r"(?:하루\s*)?\d+\s*(?:[~∼–-]\s*\d+\s*)?(?:회|번|정|알|캡슐)")
+_CONCENTRATION_RE = re.compile(r"\s*/\s*(?:dL|mL|L)(?![a-z])", re.IGNORECASE)
+_DOSE_WARNING_RE = re.compile(r"주의|위험|부작용|출혈|설사|금지|피하|피해|말고|마세요|중단|임신|손상|독성|상담")
+_DOSE_CHECK = "구체적인 복용량과 횟수는 의사 또는 약사에게 확인하세요."
 
 
 _CONSULT_WORDS_RE = re.compile(r"의사|약사|의료진|전문가|상담|상의")
@@ -381,9 +387,28 @@ def _plain_text(text: str | None) -> str | None:
 
 
 def _strip_dose_numbers(text: str | None) -> str | None:
-    if not text:
+    if not text or not _DOSE_NUMBER_RE.search(text):
         return text
-    out = _DOSE_NUMBER_RE.sub("제품에 표시된 양", text)
+    # A threshold in a warning is not the amount on a product label. Preserve the
+    # direction of the comparison and never leave a schedule attached to a new dose.
+    parts = re.split(r"(?<=[.!?])(?=\s|$)|(?=\n)", text)
+    for i, part in enumerate(parts):
+        amounts = [m for m in _DOSE_NUMBER_RE.finditer(part) if not _CONCENTRATION_RE.match(part, m.end())]
+        if not amounts:
+            continue
+        schedule = _DOSE_FREQUENCY_RE.search(part)
+        if schedule and not _DOSE_WARNING_RE.search(part):
+            parts[i] = part[:len(part) - len(part.lstrip())] + _DOSE_CHECK
+            continue
+        for m in reversed(amounts):
+            threshold = _DOSE_BOUND_RE.match(part, m.end())
+            replacement = "기준량" if threshold else "특정 용량" if schedule else "제품에 표시된 양"
+            suffix = part[m.end():]
+            if suffix.startswith(("를", "가", "는")):
+                suffix = {"를": "을", "가": "이", "는": "은"}[suffix[0]] + suffix[1:]
+            part = part[:m.start()] + replacement + suffix
+        parts[i] = _DOSE_FREQUENCY_RE.sub("", part) if schedule else part
+    out = "".join(parts)
     # "300mg, 400mg" / "300mg~400mg": say the phrase once
     return re.sub(r"(제품에 표시된 양)(?:(?:\s*(?:이상|이하|정도|까지)?\s*[,~∼]?\s*|-)제품에 표시된 양)+", r"\1", out)
 
@@ -798,6 +823,7 @@ _FOOD_ORDER = (
 # "아침을 자주 거르는데", "끼니를 건너뛴 날", "저녁 먹고 바로", "흡수가 잘 되려면": about meals without one of the words above
 _MEAL_ASKED = "|".join((
     _FOOD_ORDER,
+    r"(?:먹고|복용하고|섭취하고)\s*싶은데\s*(?:뭘|무엇을|뭐라도|음식을)\s*먹어\s*(?:둬야|두어야|놓아야|놔야)",
     r"(?:아침|점심|저녁|식사|밥|끼니)(?:밥|\s*식사)?[을를은는도만]?\s*(?:(?:자주|매일|거의|늘|맨날|항상|가끔|잘|그냥|통)\s*)?"
     r"(?:(?:안|못)\s*먹|거르|거른|거를|걸[러렀]|굶|건너|스킵|생략|빼먹)",
     r"끼니|단식|(?<![가-힣])속이?\s*(?:빈|비었|비어)|(?:아침|점심|저녁|밥)(?:밥|\s*식사)?[을를은는]?\s*먹(?:고|은|기)|밥(?:이?랑|하고|과)",
@@ -1516,6 +1542,7 @@ _KIDNEY_RE = _asked(
 _LIVER_RE = _asked(r"(?<![가-힣])간(?: (?:기능|수치|질환|환자)|" + _WEAK_ORGAN + r")|\bliver\b")
 # (the user's wording, the words the rules have for it, whether it is said of one ingredient)
 _RESTATED_CONTEXTS = (
+    (_asked(r"몇 시 (?:이후|부터|까지)|언제 (?:이후|부터|까지) (?:안 먹|피하)"), ("늦은 시간",), True),
     (_KIDNEY_RE, ("신장질환",), False),
     (_LIVER_RE, ("간질환",), False),
     (_HIGH_DOSE_RE, ("고용량", "과량"), True),

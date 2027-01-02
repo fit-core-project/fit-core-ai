@@ -12,6 +12,7 @@ import re
 from typing import Iterable, Protocol
 
 from engines.supplement.query_understanding import EntityType, parse_supplement_query
+from engines.supplement.subject_scope import scoped_question
 
 FOLLOW_UP_MARKER = "관련 추가 질문"
 
@@ -83,7 +84,7 @@ def resolve_follow_up_question(question: str, history: Iterable[_Turn] | None) -
         if getattr(turn, "role", None) != "user":
             continue
         content = getattr(turn, "content", "") or ""
-        parsed = parse_supplement_query(content)
+        parsed = parse_supplement_query(scoped_question(content))
         named = any(e.type in (EntityType.SUPPLEMENT_INGREDIENT, EntityType.DRUG_OR_DRUG_CLASS) for e in parsed.entities)
         # "마그네슘 말고 다른 거 있어?" names magnesium only to exclude it: that is a topic change too
         if is_topic_shift(content) and (not named or _EXCLUDING_RE.search(content)):

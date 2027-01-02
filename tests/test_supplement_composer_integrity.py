@@ -45,7 +45,6 @@ def _control_chars(text):
     [
         ("마그네슘은 하루 300mg, 400mg 제품이 있어 라벨을 확인하세요.", f"마그네슘은 {AMOUNT} 제품이 있어 라벨을 확인하세요."),
         ("마그네슘은 100mg, 200mg, 300mg 제품이 있습니다.", f"마그네슘은 {AMOUNT} 제품이 있습니다."),
-        ("마그네슘은 300mg 이상, 400mg 이하로 표시되기도 합니다.", f"마그네슘은 {AMOUNT} 이하로 표시되기도 합니다."),
     ],
 )
 def test_repeated_amounts_collapse_to_one_readable_phrase(raw, expected):
@@ -70,7 +69,14 @@ def test_caution_keeps_its_warning_after_repeated_amounts():
         "마그네슘은 식후에 드시는 방식이 무난합니다.",
         caution="마그네슘은 하루 350mg 이상, 500mg 이상 드시면 설사가 생길 수 있어 주의하세요.",
     )
-    assert result.caution == f"마그네슘은 {AMOUNT} 이상 드시면 설사가 생길 수 있어 주의하세요."
+    assert "설사가 생길 수 있어 주의하세요" in result.caution
+    assert "기준량 이상" in result.caution and AMOUNT not in result.caution
+
+
+def test_lower_and_upper_bounds_are_not_replaced_by_a_label_dose():
+    result = _compose("마그네슘은 300mg 이상, 400mg 이하로 표시되기도 합니다.")
+    assert "이상" in result.answer and "이하" in result.answer
+    assert AMOUNT not in result.answer
 
 
 def test_risk_answer_keeps_ingredient_bleeding_risk_and_consultation():
