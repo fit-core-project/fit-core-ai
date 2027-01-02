@@ -65,6 +65,23 @@ def said(terms, **changes):
     return message(terms, **changes).split("\n")[-1].partition(", ")[2]
 
 
+def test_review_carries_only_closed_task_references():
+    rendered = message(["다음주", "예약", "재조회", "추가_AGENDA_NEXT_WEEK"])
+    assert "AGENDA / NEXT_WEEK" in rendered
+    assert "추가_" not in rendered
+    for code in ("추가_AGENDA_2027", "추가_AGENDA_SELECT", "추가_UNKNOWN_TODAY", "추가_GUIDE_DEFAULT"):
+        with pytest.raises(ValueError):
+            message(["예약", "재조회", code])
+
+
+def test_review_does_not_expand_the_tool_limit_or_admit_unframed_references():
+    code = "추가_PROTEIN_GOAL_TODAY"
+    for words in (["단백질", code], ["단백질", "재조회"], ["재조회", code],
+                  ["단백질", "재조회", code, code], ["단백질", "재조회", code, "오늘"]):
+        with pytest.raises(ValueError):
+            message(words)
+
+
 def assert_nothing(response, receipt):
     assert response.status_code == 200 and response.json() == NOTHING and usage(response) == [receipt]
     assert ("x-fitcore-input-tokens" in response.headers) is (receipt == "SETTLED")
