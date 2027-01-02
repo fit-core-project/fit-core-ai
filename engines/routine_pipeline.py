@@ -67,7 +67,7 @@ from .llm_parser import (
     trim_routine_to_time_budget,
 )
 from .log_redaction import sanitize_exception_for_log, summarize_text_for_log
-from .muscle_mapping import expand_korean_pain_areas, get_mapped_targets, split_label_to_muscles
+from .muscle_mapping import expand_korean_pain_areas, get_mapped_targets, routine_restrictions, split_label_to_muscles
 from .prescription.adjustments import _calculate_max_total_sets, _target_exercise_count
 from .prescription.estimator import estimate_routine_time_min
 from .prescription.params import GOAL_PARAMS, _goal_key
@@ -834,7 +834,8 @@ def generate_smart_routine(
     req = _merge_profile_pain_areas(req, profile)
     # The prompt keeps the user's own wording; filters, repair and fallback also get enforceable names.
     prompt_pain_areas = req.pain_areas
-    req = req.model_copy(update={"pain_areas": expand_korean_pain_areas(req.pain_areas)})
+    restrictions = routine_restrictions(req.pain_areas, req.doms_data, req.user_note or "")
+    req = req.model_copy(update={"pain_areas": expand_korean_pain_areas(restrictions)})
     split_muscles = split_label_to_muscles(req.target_split_label) if req.target_split_label else []
     if split_muscles:
         db_target_muscles = split_muscles

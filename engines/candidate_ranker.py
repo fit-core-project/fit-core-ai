@@ -5,7 +5,7 @@ from typing import Dict, List, Optional
 
 from .schemas import PainAreaEntry, RecentSetRecord
 from .registry import LARGE_MUSCLE_SLUGS, ACCESSORY_MUSCLE_SLUGS, LOADED_EQUIPMENT_TOKENS
-from .muscle_mapping import expand_korean_pain_areas
+from .muscle_mapping import expand_korean_pain_areas, routine_restrictions
 
 
 def _normalize_tokens(raw: Optional[str]) -> set[str]:
@@ -53,7 +53,7 @@ def pain_trigger_tokens(pain_areas: List[PainAreaEntry]) -> set[str]:
 
 
 def pain_conflicts(candidate: dict, tokens: set[str]) -> set[str]:
-    triggers = {part.strip().lower() for key in ("pain_triggers", "primary_muscle", "secondary_muscle")
+    triggers = {re.sub(r"[\s_-]+", "-", part.strip().lower()) for key in ("pain_triggers", "primary_muscle", "secondary_muscle")
                 for part in str(candidate.get(key) or "").split(",")}
     return triggers & tokens
 
@@ -155,7 +155,7 @@ def score_candidate_exercises(
 
     doms = doms_db or {}
     blocked_equipment = blocked_equipment or []
-    pain_areas = pain_areas or []
+    pain_areas = routine_restrictions(pain_areas or [], doms)
     preferred_set = {eid.strip().lower() for eid in (preferred_exercise_ids or [])}
     unpreferred_set = {eid.strip().lower() for eid in (unpreferred_exercise_ids or [])}
     recent_names = {
