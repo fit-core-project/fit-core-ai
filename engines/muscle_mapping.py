@@ -166,6 +166,22 @@ def expand_korean_pain_areas(pain_areas: List[PainAreaEntry]) -> List[PainAreaEn
     return [*pain_areas, *extra]
 
 
+_PAIN_CUE = re.compile(
+    r"통증|부상|아프|아파|아픔|아픈|아팠|다쳤|다친|불편|안\s*좋|좋지\s*않|"
+    r"\b(?:pain|painful|hurts?|injur(?:y|ed|ies))\b", re.IGNORECASE,
+)
+
+
+def routine_restrictions(areas: List[PainAreaEntry], doms: Dict[str, int], note: str = "") -> List[PainAreaEntry]:
+    """Use the existing pain vocabulary for severe soreness and explicit pain in a note."""
+    blocked = {part for part, level in doms.items() if level >= 3}
+    for clause in re.split(r"[,;.?!\n]|(?<=없)고|(?i:\bbut\b)", note):
+        if _PAIN_CUE.search(clause):
+            blocked.update(_korean_pain_names(clause))
+    blocked.difference_update(area.body_part for area in areas)
+    return [*areas, *(PainAreaEntry(body_part=part) for part in sorted(blocked))]
+
+
 def map_doms_to_db(doms: List[DomEntry]) -> Dict[str, int]:
     """DomEntry 배열을 값 변경 없이 {body_part_slug: level_int} 딕셔너리로 변환한다."""
     result: Dict[str, int] = {}

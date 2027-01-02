@@ -28,7 +28,7 @@ from .log_redaction import (
     sanitize_exception_for_log,
     summarize_text_for_log,
 )
-from .muscle_mapping import get_mapped_targets, split_label_to_muscles
+from .muscle_mapping import get_mapped_targets, routine_restrictions, split_label_to_muscles
 from .llm_parser import _coverage_targets
 from .korean_text_guard import enforce_korean_user_text_on_output, enforce_korean_user_text_on_response
 
@@ -252,6 +252,10 @@ def generate_fallback_routine(
     logger.info("[Fallback] 규칙 기반 루틴 생성 시작")
 
     pain = [*req.pain_areas, *(profile.pain_areas if profile else [])]
+    doms = dict(req.doms_data)
+    for part, level in (doms_db or {}).items():
+        doms[part] = max(doms.get(part, 0), level)
+    pain = routine_restrictions(pain, doms, req.user_note or "")
     candidates = [c for c in candidates if _candidate_is_safe(c, req.equipment, pain)]
     if not candidates:
         return enforce_korean_user_text_on_response(RoutineDraftResponse(
@@ -266,7 +270,6 @@ def generate_fallback_routine(
         ))
 
     params = _GOAL_PARAMS.get(goal.lower(), _GOAL_PARAMS["hypertrophy"])
-    doms = doms_db or {}
     fallback_target_muscles = split_label_to_muscles(req.target_split_label) if req.target_split_label else []
     if not fallback_target_muscles and req.target_muscles:
         _, fallback_target_muscles = get_mapped_targets(req.target_muscles)
@@ -295,7 +298,7 @@ def generate_fallback_routine(
 
         sets = params["sets"]
         if doms_level == 2:
-            sets = max(1, sets // 2)   # 절반 이하로 제한 (level 1보다 항상 낮음)
+            sets = min(2, max(1, sets // 2))   # 절반 이하로 제한 (level 1보다 항상 낮음)
         elif doms_level == 1:
             sets = max(1, sets - 1)
         uncovered = max(0, len(first) - index - 1)

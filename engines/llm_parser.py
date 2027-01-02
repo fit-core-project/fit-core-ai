@@ -8,6 +8,7 @@ from typing import Dict, List, Optional, Tuple
 
 from pydantic import ValidationError
 
+from .muscle_mapping import routine_restrictions
 from .candidate_ranker import _candidate_is_safe, movement_key, unique_movements
 from .llm_router import StatusReasonCode
 from .post_validation_guard import audit_routine_output, log_guard_report
@@ -804,6 +805,7 @@ def validate_and_repair_routine_output(
     Guard audit results are explicitly recorded in response warnings and logs.
     """
     # Guard audit: observe constraint violations before repair.
+    pain_areas = routine_restrictions(pain_areas, doms_db or {})
     report = audit_routine_output(llm_output, candidates, blocked_equipment, pain_areas)
     log_guard_report(report)
 
