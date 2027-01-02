@@ -358,6 +358,7 @@ class ChatTurn(BaseModel):
 class SupplementChatRequest(BaseModel):
     question: str
     history: list[ChatTurn] = Field(default_factory=list)
+    estimateOnly: Literal[True] | None = None
 
     @field_validator("history", mode="before")
     @classmethod
@@ -372,6 +373,9 @@ class SupplementChatRequest(BaseModel):
 @app.post("/api/ai/supplement-chat")
 def api_supplement_chat(req: SupplementChatRequest):
     question = req.question
+    if req.estimateOnly:
+        from engines.supplement.personal_estimate import estimate
+        return estimate("" if req.history else question)
     try:
         logger.info(f"[supplement question] {summarize_text_for_log(req.question)}")
         if req.history:
