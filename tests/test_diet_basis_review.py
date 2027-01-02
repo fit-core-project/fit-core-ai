@@ -74,3 +74,18 @@ def test_measure_before_particle_or_side_dish_verb(monkeypatch, suffix):
     assert row["source"] == "db_estimate"
     assert row["reference"]["basis_unit"] == "g"
     assert row["kcal"] == 143.1
+
+
+def test_many_portions_read_the_same_fraction_text_once(monkeypatch):
+    foods = [dp.DietParseItem(food_name=name, amount=100, unit="g") for name in ("딸기", "수박", "키위")]
+    read = dp._text_fractions
+    calls = []
+
+    def track(view):
+        calls.append(view.text)
+        return read(view)
+
+    monkeypatch.setattr(dp, "_text_fractions", track)
+    parsed = dp._apply_portion_context(dp.ParsedDietLog(items=foods), "딸기 100g 반 남김, 수박 100g, 키위 100g 반 남김")
+    assert [row.amount for row in parsed.items] == [50, 100, 50]
+    assert len(calls) == 1

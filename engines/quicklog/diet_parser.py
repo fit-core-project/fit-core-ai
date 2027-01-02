@@ -3317,10 +3317,14 @@ def _eaten_fractions(items: list[DietParseItem], user_text: str) -> dict[int, tu
     return found
 
 
-def _leftover_factor(item: DietParseItem, items: list[DietParseItem], user_text: str) -> float:
+def _leftover_factor(item: DietParseItem, items: list[DietParseItem], user_text: str,
+                     fractions: dict[int, tuple[float, bool]] | None = None) -> float:
     text = user_text or ""
     index = next((n for n, other in enumerate(items) if other is item), -1)
-    fraction = _eaten_fractions(items, text).get(index)
+    # An empty map also means the entire log has already been read.
+    if fractions is None:
+        fractions = _eaten_fractions(items, text)
+    fraction = fractions.get(index)
     if fraction is not None:
         value = fraction[0]
         if item.amount is not None and (abs(item.amount - value) <= 0.02 or (value == 0.5 and item.amount < 1.0)):
@@ -3500,7 +3504,7 @@ def _apply_portion_context(parsed: ParsedDietLog, user_text: str, original: str 
     portions: dict[str, float] = {}
     out = []
     for n, item in enumerate(items):
-        portion = 1.0 if item._settled == "count" else _leftover_factor(item, items, user_text)
+        portion = 1.0 if item._settled == "count" else _leftover_factor(item, items, user_text, fractions)
         stated_as_eaten = n in fractions and fractions[n][1]
         if item._settled is None and not stated_as_eaten:
             portion /= divisors.get(n, 1.0)
