@@ -191,7 +191,8 @@ def test_an_unknown_dish_gets_the_published_values_as_an_estimate(log, macros, u
     item = log(f"점심에 {SOUP} 300{unit} 먹었어", macros, unit=unit)
     assert (item["food_name"], item["amount"], item["unit"], item["source"]) == (SOUP, 300, unit, "db_estimate")
     assert _values(item) == pytest.approx(expected, abs=0.11)
-    assert set(item) == set(dp.DietParseItem.model_fields) | {"reference"}
+    assert set(item) == set(dp.DietParseItem.model_fields) | {"reference", "nutrition_basis"}
+    assert item["nutrition_basis"] == "published"
     assert item["reference"]["publisher"] == MFDS
     assert item["reference"]["published"] == "2026-01-02"
     assert item["reference"]["basis_unit"] == unit
