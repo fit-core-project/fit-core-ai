@@ -946,6 +946,7 @@ class _CsvNameLookup:
         self.variant: dict[str, list[FoodCanonicalRecord]] = {}
         self.produce: dict[str, list[FoodCanonicalRecord]] = {}
         self.in_state: dict[tuple[str, str], list[FoodCanonicalRecord]] = {}
+        self.complex_states: dict[tuple[str, str], list[FoodCanonicalRecord]] = {}
         self.pooled: dict[tuple[str, str], list[FoodCanonicalRecord]] = {}
         self.variety: dict[tuple[str, str], list[FoodCanonicalRecord]] = {}
         self.reps: set[str] = set()
@@ -962,7 +963,15 @@ class _CsvNameLookup:
         for record, item in rows:
             if item is None:
                 if (record.metadata.get("data_type") or "").startswith("원재료"):
-                    self.unparsed_foods.update(_food_names(_ROW_FOOD_RE.match(record.metadata["name"])[1]))
+                    name = record.metadata["name"]
+                    foods = _food_names(_ROW_FOOD_RE.match(name)[1])
+                    self.unparsed_foods.update(foods)
+                    # The state a preparation ended in is known, even when its variety is not.
+                    # These rows can validate retrieval, but cannot stand in for a plain CSV lookup.
+                    for state, changed in _ROW_STATE_RE.findall(_PAREN_RE.sub(" ", name)):
+                        if not changed:
+                            for food in foods:
+                                self._put(self.complex_states, (food, state), record)
                 continue
             self._foods.update(item.foods)
             for word in (*item.words, *item.varieties):
@@ -1597,15 +1606,23 @@ class FoodSearchEngine:
             # Keep a confirmed cooking state even when vectors yield no admissible row.
             # If several cultivars fit, the vector ranking may still choose among them.
             stated = lookup.split_state(food_name)
-            matching = lookup.rows_in_state(*stated, _qualifiers(food_name)) if stated else []
+            qualifiers = _qualifiers(food_name)
+            matching = lookup.rows_in_state(*stated, qualifiers) if stated else []
             record = self._match_csv_row(analysis, search_queries, unit)
-            if record and (not matching or len(matching) == 1):
+            complex_rows = lookup.complex_states.get(stated, ()) if stated else ()
+            alternatives = [row for row in complex_rows if _is_named_with(row, qualifiers)]
+            if not record and qualifiers and len(alternatives) == 1 and not matching:
+                # The user named the preceding step or part, e.g. 삶아서 말린 갯나물.
+                record = self._one_recipe(alternatives, unit)
+            if record and (_name_key(food_name) == _name_key(record.metadata["name"])
+                           or (not alternatives and len(matching or ()) <= 1) or record in alternatives):
                 return self._nutrition_result(
                     dict(record.metadata), 1.0, analysis.normalized_query, food_name, amount, unit, small_portion,
                     whole_name=True)
 
-            if record and matching:
-                acceptable_varieties = {build_food_candidate_dedupe_key(row) for row in matching}
+            if record:
+                acceptable_varieties = {build_food_candidate_dedupe_key(row)
+                                        for row in (matching or []) + alternatives}
                 fallback = record
 
         result_groups = None
@@ -1643,10 +1660,14 @@ class FoodSearchEngine:
         if reordered and not any(_compact_name(c) == "".join(analysis.normalized_query.split()) for c in candidates):
             # the exact dish in MFDS word order beats the generic head row (돈가스 for 고구마돈가스)
             candidates = reordered + [c for c in candidates if c.dedupe_key != reordered[0].dedupe_key]
-        if acceptable_varieties and (not candidates or candidates[0].dedupe_key not in acceptable_varieties):
-            return self._nutrition_result(
-                dict(fallback.metadata), 1.0, analysis.normalized_query, food_name, amount, unit, small_portion,
-                whole_name=True)
+        if acceptable_varieties:
+            if (not candidates or candidates[0].dedupe_key not in acceptable_varieties
+                    or 1.0 - candidates[0].vector_score < SIMILARITY_THRESHOLD):
+                return self._nutrition_result(
+                    dict(fallback.metadata), 1.0, analysis.normalized_query, food_name, amount, unit, small_portion,
+                    whole_name=True)
+            # Unit preference below must not promote a different ingredient or preparation.
+            candidates = [c for c in candidates if c.dedupe_key in acceptable_varieties]
         state = self._stated_state(analysis, search_queries)
         if state and candidates and self._in_another_state(candidates[0].document.metadata or {}, state, food_name):
             # Embeddings put every state of a food side by side, but 건표고버섯 has 8 times the energy of the
