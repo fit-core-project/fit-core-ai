@@ -55,7 +55,7 @@ ALIAS_REGISTRY: tuple[AliasEntry, ...] = (
     AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "iron", ("철분", "iron", "Fe")),
     AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "vitamin a", ("비타민A", "비타민 A", "vitamin a")),
     AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "vitamin c", ("비타민C", "비타민 C", "비타민씨", "비타민 씨", "아스코르브산", "아스코빅산", "vitamin c", "ascorbic acid")),
-    AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "vitamin d", ("비타민D", "비타민 D", "비타민디", "비타민 디", "칼마디", "vitamin d", "d3", "vitamin d3")),
+    AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "vitamin d", ("비타민D", "비타민 D", "비타민디", "비타민 디", "칼마디", "vitamin d", "d3", "vitamin d3", "비타밍D", "비탐민D")),
     AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "vitamin e", ("비타민E", "비타민 E", "vitamin e")),
     AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "omega3", ("오메가3", "오메가-3", "오메가 3", "오메가쓰리", "오메가 쓰리", "오매가3", "오매가", "오메가", "피쉬오일", "피시오일", "생선 기름", "생선기름", "omega3", "omega-3", "fish oil")),
     AliasEntry(EntityType.SUPPLEMENT_INGREDIENT, "creatine", ("크레아틴", "creatine")),
@@ -94,6 +94,8 @@ ALIAS_REGISTRY: tuple[AliasEntry, ...] = (
     AliasEntry(EntityType.DRUG_OR_DRUG_CLASS, "acetaminophen", ("타이레놀", "아세트아미노펜", "acetaminophen", "paracetamol")),
     AliasEntry(EntityType.DRUG_OR_DRUG_CLASS, "pain reliever", ("진통제", "pain reliever")),
     AliasEntry(EntityType.DRUG_OR_DRUG_CLASS, "medication", ("감기약", "종합감기약", "cold medicine")),
+    AliasEntry(EntityType.DRUG_OR_DRUG_CLASS, "medication", ("항우울제", "항우울약", "antidepressant", "antidepressants")),
+    AliasEntry(EntityType.DRUG_OR_DRUG_CLASS, "erectile dysfunction medication", ("발기부전 치료제", "발기부전 약", "발기부전약")),
     AliasEntry(EntityType.DRUG_OR_DRUG_CLASS, "blood pressure medication", ("혈압약", "blood pressure medication")),
     AliasEntry(EntityType.DRUG_OR_DRUG_CLASS, "tamoxifen", ("타목시펜", "tamoxifen")),
     AliasEntry(EntityType.DRUG_OR_DRUG_CLASS, "diabetes medication", ("당뇨약", "메트포르민", "metformin", "다이아벡스", "diabetes medication")),
@@ -108,6 +110,7 @@ ALIAS_REGISTRY: tuple[AliasEntry, ...] = (
     AliasEntry(EntityType.CONDITION, "hypertension", ("고혈압", "혈압이 높", "혈압이 다소 높", "혈압 높", "high blood pressure", "hypertension")),
     AliasEntry(EntityType.CONDITION, "kidney disease", ("신장 기능 저하", "신장 질환", "신장병", "renal impairment")),
     AliasEntry(EntityType.CONDITION, "liver disease", ("간 질환",)),
+    AliasEntry(EntityType.CONDITION, "kidney disease", ("ckd", "chronic kidney disease")),
     AliasEntry(EntityType.RISK_CONTEXT, "pregnancy", ("임신", "임산부", "임테기", "아기 갖", "아이 갖", "아기 계획", "임신 준비", "임신 계획", "임신테스트", "입덧", "태아", "산모", "예비맘", "pregnancy", "pregnant")),
     AliasEntry(EntityType.RISK_CONTEXT, "breastfeeding", ("수유", "모유", "젖 먹이", "breastfeeding")),
     AliasEntry(EntityType.RISK_CONTEXT, "high dose", ("고용량", "고함량", "메가도스", "megadose", "high dose")),
@@ -119,7 +122,7 @@ ALIAS_REGISTRY: tuple[AliasEntry, ...] = (
     # about the mother (breastfeeding), so a bare 아기 is not enough
     AliasEntry(EntityType.RISK_CONTEXT, "child", (
         "아기한테", "아기에게", "애기한테", "애기에게", "아이한테", "아이에게", "영유아", "어린이", "초등학생",
-        "중학생", "고등학생", "청소년", "소아", "돌 지난", "돌지난", "먹여도", "먹여요", "먹여볼", "먹일",
+        "중학생", "고등학생", "청소년", "소아", "돌 지난", "돌지난", "먹여도", "머겨도", "먹여요", "먹여볼", "먹일",
         "중1", "중2", "중3", "고1", "고2", "고3", "초등", "child", "kid", "teen")),
     AliasEntry(EntityType.RISK_CONTEXT, "digestive symptom", ("속이 안 좋음", "속이 안 좋은", "메스꺼움", "설사", "복통", "위장 불편")),
 )
@@ -152,16 +155,21 @@ _TIMING_VARIANT_RE = re.compile(
     r"|(?<![가-힣])빈\s*속"
     r"|(?:(?<![가-힣])|(?<=[침심녁]))밥\s*먹(?:고|기\s*전|은\s*[뒤후])"
     r"|(?:먹는|복용)시간|몇시(?!간)"
+    r"|\bwhen\s+(?:should|can|do|would)\s+(?:i|we|you)\s+(?:take|drink)\b|\bbest time (?:of day )?to take\b"
+    r"|(?:첫|마지막)\s*끼|(?:운동|라이딩|달리기|뛰는|타는)\s*중(?:에|에도)?|뛸\s*때|끝나고",
+    re.IGNORECASE,
 )
 _SIDE_EFFECT_VARIANT_RE = re.compile(
     # "빈 속 안 좋나요" is about timing, "흡수 속도 안 좋나요" about speed
     r"(?<![가-힣])(?<!빈\s)속이?\s*(?:안\s*(?:좋|편)|쓰[리려린림립릴렸라])"
     r"|메스껍|어지[럽럼]|가렵"  # before a consonant ending: "메스껍습니다", next to "메스꺼워요" above
     r"|(?<![가-힣])배가?\s*아[프파픈픕팠플]"
+    r"|토할\s*뻔|(?:손|발)(?:끝|가락)[이가는]?\s*(?:찌릿|저[리려림])"
     # 붓다 before a vowel: "부었어요". Pouring is spelled the same, so the swollen part has to be the subject.
     r"|(?:얼굴|눈|입술|혀|목|손|발|다리|몸)[이가]\s*(?:퉁퉁\s*)?부(?:었|어|은|으)"
 )
-_AFTER_INTAKE_VARIANT_RE = re.compile(r"(?:복용|섭취)후(?!기)|먹고나서|먹고속|먹으면속")
+_AFTER_INTAKE_VARIANT_RE = re.compile(r"(?:복용|섭취)\s*(?:후(?!기)|중)|먹고나서|먹고속|먹으면속|먹[었엇]더니")
+_DRINK_PAIR = re.compile(r"우유(?:랑|와|를|하고)|(?:과일|오렌지|자몽)\s*주스|몬스터\s*(?:\d+|한|두|세)\s*캔")
 # "한 번에 먹나요", not an amount: "한 번에 몇 알", "한 번에 두 알씩"
 _AT_ONCE_VARIANT_RE = re.compile(r"한\s+번에(?!\s*(?:몇|얼마|\d|[한두세네]\s))")
 
@@ -348,7 +356,7 @@ def _infer_intents(query: str, entities: list[ParsedEntity]) -> list[IntentType]
     other_drugs = [e for e in drug_entities if e.canonical != "acetaminophen"]
     if "acetaminophen" in canonical_set and (
         "liver disease" in canonical_set or "alcohol use" in canonical_set or "high dose" in canonical_set
-        or other_drugs  # 감기약 + 타이레놀: duplicate acetaminophen
+        or other_drugs or "surgery" in canonical_set
     ):
         intents.append(IntentType.MEDICATION_SAFETY)
 
@@ -367,7 +375,8 @@ def _infer_intents(query: str, entities: list[ParsedEntity]) -> list[IntentType]
     if has_symptom:
         intents.append(IntentType.SIDE_EFFECT)
 
-    if any(needle in query for needle in _LONG_TERM_NEEDLES) or "long-term use" in canonical_set:
+    if (any(needle in query for needle in _LONG_TERM_NEEDLES) or "long-term use" in canonical_set
+            or re.search(r"오래\s*머[거그]|몇\s*달(?:째|간|씩)", query)):
         intents.append(IntentType.LONG_TERM_USE)
 
     goal_hits = [needle for needle in _GOAL_NEEDLES if needle in query]
@@ -380,7 +389,7 @@ def _infer_intents(query: str, entities: list[ParsedEntity]) -> list[IntentType]
                           or any(n in query for n in _INTERACTION_NEEDLES)):
         intents.append(IntentType.DRUG_INTERACTION)
 
-    if supplement_entities and food_entities:
+    if supplement_entities and (food_entities or _DRINK_PAIR.search(query)):
         intents.append(IntentType.FOOD_COMPOUND_INTERACTION)
 
     if len(supplement_entities) >= 2 and (any(needle in query for needle in _INTERACTION_NEEDLES)

@@ -329,6 +329,11 @@ def compose_supplement_response(
             answer = f"{answer} {_CONSULT_TEXT}"
     if answer and _has_risk_context(parsed_query) and not _CONSULT_WORDS_RE.search(answer)             and not (caution and _CONSULT_WORDS_RE.search(caution)):
         answer = f"{answer} {_CONSULT_TEXT}"  # a drug / condition / risk context always gets the consult line
+    if answer and _CONSULT_TEXT not in answer and _owes_consult(question, parsed_query, risk_query) \
+            and not _has_consult_sentence(answer, caution):
+        # the caution is cut to a few sentences and a parser can miss the risk: whoever asks about a risk, a way of
+        # taking or a treatment is still told whom to ask, once, and nothing is decided for them
+        caution = f"{caution or ''} {_CONSULT_TEXT}".strip()
     answer = _plain_text(_strip_dose_numbers(answer))
     caution = _plain_text(_strip_dose_numbers(caution)) if caution else caution
 
@@ -361,6 +366,36 @@ _REFUSED_LEAD = "확보된 근거 문서에서는 질문하신 내용을 직접 
 def _has_risk_context(parsed_query: ParsedSupplementQuery) -> bool:
     return any(e.type in (EntityType.DRUG_OR_DRUG_CLASS, EntityType.CONDITION, EntityType.RISK_CONTEXT)
                for e in parsed_query.entities)
+
+
+# Whom to ask and what to do, in one sentence: "전문가용 제품" or "확인할 수 없습니다" alone sends nobody anywhere.
+_CONSULT_WHO_RE = re.compile(r"의사|약사|의료진|전문가|주치의")
+_CONSULT_ACT_RE = re.compile(r"상담|상의|문의|알리|확인(?:하|해|받)")
+
+
+def _has_consult_sentence(*texts: str | None) -> bool:
+    return any(
+        _CONSULT_WHO_RE.search(sentence) and _CONSULT_ACT_RE.search(sentence)
+        for text in texts if text for sentence in _split_answer_sentences(text)
+    )
+
+
+def _owes_consult(question: str, parsed_query: ParsedSupplementQuery, risk_query: bool) -> bool:
+    """Whether the question is one that a doctor or pharmacist has to settle, whatever intent was inferred for it.
+
+    Read from the question itself: a risk intent or context, a condition in the user's own words, a high dose, long
+    use, a use as treatment or a change of medicine. Nothing is said about the ingredient.
+    """
+    if describes_urgent_symptom(question):
+        return False  # next to an emergency the only instruction is where to go now
+    return bool(
+        risk_query
+        or _has_risk_context(parsed_query)
+        or _THERAPEUTIC_USE.search(question or "")
+        or _asks_medication_change(question, parsed_query)
+        or _asked_contexts(question, parsed_query)
+        or any(_asked_about(question, parsed_query, wording, modifier=True)[0] for wording, _way, _words in _WAYS_OF_TAKING)
+    )
 
 
 _MD_EMPHASIS_RE = re.compile(r"(\*\*|__)(.+?)\1")
@@ -1766,6 +1801,9 @@ def _josa(word: str, with_final: str, without_final: str) -> str:
 # Outcome predicates ("주름 펴져요", "톤이 밝아지나요", "코로나 안 걸린다던데"): a claimed health
 # result, whatever the verb. Used only when the question is not a timing / pairing question.
 _OUTCOME_RE = re.compile(
+    r"(?:머리(?:카락)?|모발)[이가]?\s*(?:다시\s*)?(?:나[요나]|자라)|(?:피로|숙취)[가를]?\s*(?:싹\s*)?(?:풀리|없애|안\s*생)"
+    r"|(?:수치|농도|면역력)[를을]?\s*(?:올려|높여|낮춰|떨어뜨려)|(?:살|체중)[이가]?\s*빠[진질짐]|잔병치레\s*안"
+    r"|"
     r"(?:아|어|여|펴|커|빠|꺼|쳐|켜|낮아|높아|밝아|좋아|나아|없어|줄어|늘어)\s*(?:지|져)"
     r"|안\s*걸|걸리지\s*않|막아\s*주|막아줘|막을|낮춰|높여|올려\s*주|줄여\s*주|생기지\s*않|된다던데|다던데"
     r"|멈추|멈출|키\s*(?:큼|크|커)|올라가|덜\s*피곤|(?:아|어)진다|좋다고|좋대|효과\s*있|내려가|내려감|내려갈"
@@ -1781,7 +1819,17 @@ _CERTAINTY_RE = _asked(
 _CERTAINTY_BACKGROUND = _asked(
     r"확실했(?:어요|습니다|는데)|(?:확실한지|입증됐는지|증명됐는지) (?:묻는|궁금한) (?:게|것이) 아니"
 )
-_EFFICACY_RE = re.compile("|".join([*map(re.escape, _EFFICACY_NEEDLES), _OUTCOME_RE.pattern, _CERTAINTY_RE.pattern]))
+# "도움이 되나요", "도움은 될까요", "도움이 됩니까": the generic question with a particle in between
+_HELPS_PATTERN = r"도움[이은도]\s?(?:안\s?)?(?:되|돼|될|됩|된)"
+_EFFICACY_RE = re.compile(
+    "|".join([*map(re.escape, _EFFICACY_NEEDLES), _HELPS_PATTERN, _OUTCOME_RE.pattern, _CERTAINTY_RE.pattern])
+)
+# How a document words that an effect is not established. Only used to find such a sentence, never to write one.
+_EVIDENCE_LIMIT_RE = re.compile(
+    r"근거[가는도]?\s?(?:충분하지|확실하지|부족|제한적)|(?:입증|확립|증명)되지 않|일관되지 않|확실하지 않|분명하지 않"
+)
+_LIMIT_MATCH_STOPWORDS = frozenset({"복용", "섭취", "효과", "근거", "도움", "경우", "사람", "제품", "보충제", "영양제"})
+_MAX_STATED_LIMITS = 2
 # "치료 중" only describes the user's situation. A proposed treatment or
 # substitution needs its own limit, even beside a legitimate question on uses.
 _THERAPEUTIC_USE = _asked(
@@ -1846,7 +1894,22 @@ def _claim_words(question: str, entity_texts: set[str]) -> list[str]:
         if any(word.startswith(n) or n.startswith(word) for n in _EFFICACY_NEEDLES):
             continue
         out.append(re.sub(r"(에|에는|을|를|이|가|은|는|도|으로|로)$", "", word))
-    return [w for w in out if len(w) >= 1]
+    return [w for w in out if len(w) >= 1 and w not in _EFFICACY_STOPWORDS]  # "도움이" is no claimed effect either
+
+
+def _stated_limits(entity: Any, docs: list[Any], words: list[str]) -> list[str]:
+    """Sentences of the ingredient's own selected profile that limit the evidence for what was asked, word for word.
+
+    A sentence counts only when it both words such a limit and shares a word with the question, so a limit on another
+    effect is not passed off as an answer. Nothing is reworded and no other profile is read.
+    """
+    profile = _profile_doc_for(entity.canonical, docs)
+    asked = [word for word in dict.fromkeys(words) if len(word) >= 2 and word not in _LIMIT_MATCH_STOPWORDS]
+    sentences = [
+        sentence for line in _list_items(getattr(profile, "page_content", "") or "", "Cautions")
+        for sentence in _split_answer_sentences(_soften_recommendation_phrasing(line))
+    ]
+    return [s for s in sentences if _EVIDENCE_LIMIT_RE.search(s) and any(word in s for word in asked)]
 
 
 def _apply_efficacy_policy(answer: str, question: str, parsed_query: ParsedSupplementQuery, docs: list[Any]) -> str:
@@ -1880,11 +1943,15 @@ def _apply_efficacy_policy(answer: str, question: str, parsed_query: ParsedSuppl
     leads: list[str] = []
     unconfirmed: list[str] = []
     listed: list[str] = []
+    limits: list[str] = []
+    outcomes = [needle for needle in hits if needle not in _GENERIC_EFFICACY_NEEDLES]
     for entity in about or entities[:1]:
         if not _documented(entity, docs):
             continue  # said already: nothing is documented about it
         label = _entity_label(entity.canonical)
         uses = _documented_uses(entity, docs)
+        if entity not in explained:
+            limits.extend(_stated_limits(entity, docs, [*claims, *outcomes]))
         matching = [use for use in uses if any(claim and claim in use for claim in claims)]
         if entity in explained:  # "무슨 효과가 있나요": claims nothing, and the uses are shown or said to be missing
             listed.extend([label] if uses else [])
@@ -1901,6 +1968,10 @@ def _apply_efficacy_policy(answer: str, question: str, parsed_query: ParsedSuppl
         leads.append(f"확보된 근거 문서에는 {', '.join(listed)}의 용도만 안내되어 있고, 질문하신 효과를 직접 확인한 근거는 없습니다.")
     if not leads:
         return answer
+    limits = list(dict.fromkeys(limits))[:_MAX_STATED_LIMITS]
+    if limits:
+        # what the profile itself says about the evidence goes next to the lead, where no later cut can drop it
+        leads.append(f"근거 문서에는 효과의 근거에 대해 다음과 같이 안내되어 있습니다. {' '.join(limits)}")
     return f"{' '.join(leads)} 아래 내용은 일반적인 참고 정보이며 개인에 따라 다를 수 있습니다. {answer}"
 
 
@@ -1935,6 +2006,15 @@ _TOPIC_WORDS = ("보관", "냉장", "실온", "유통기한", "상한", "산패"
 _TOPICS = (
     (_TOPIC_WORDS, "보관 방법"),
     (("동물성", "식물성", "비건", "채식", "원료", "유래", "vegan", "wool", "gelatin", "젤라틴"), "원료·유래"),
+    (("숙취", "hangover"), "숙취 관련 효과"),
+    (("갱년기", "폐경"), "갱년기·폐경 관련 정보"),
+    # not a bare "검사": a blood test is a different question, and some profiles do speak of one
+    (("도핑", "금지약물", "금지 약물", "금지목록", "금지 목록", "금지성분", "금지 성분", "doping"), "도핑·금지약물 해당 여부"),
+)
+# "A vs B", "둘 중 뭐가 나아요", "어느 쪽이 더": asks for a ranking. Not "비교적", not "식전이 나아요".
+_COMPARISON_RE = re.compile(
+    r"(?<![a-z])vs\.?(?![a-z])|(?:둘|셋) ?중|중에? ?(?:뭐|뭘|어느|어떤)"
+    r"|(?:뭐|뭘|어느 ?(?:쪽|것|게)|어떤 ?(?:쪽|것|게))[이가]? ?(?:더|덜|그나마|제일|가장)|뭐가 나[아을]|비교(?!적)"
 )
 _CONDITION_WORDS = {
     "kidney disease": ("신장", "투석", "신부전", "콩팥"),
@@ -1956,7 +2036,7 @@ _DENIED_CONTEXT_WORDS = {
     for context, words in {**_CONTEXT_WORDS, **_CONDITION_WORDS}.items()
 }
 _DENIED_CONTEXT_RE = re.compile("|".join(pattern.pattern for pattern in _DENIED_CONTEXT_WORDS.values()))
-_SYMPTOM_WORDS = ("가스", "더부룩", "메스꺼", "설사", "변비", "두드러기", "속쓰림", "복통", "트림", "두통", "어지러")
+_SYMPTOM_WORDS = ("가스", "더부룩", "메스꺼", "설사", "변비", "두드러기", "속쓰림", "복통", "트림", "두통", "어지러", "여드름", "탈모")
 
 
 @functools.lru_cache(maxsize=1)
@@ -2046,6 +2126,27 @@ def _uncovered_pair_lead(entities: list[Any], parsed_query: ParsedSupplementQuer
         f"확보된 근거 문서에는 {', '.join(named[:_MAX_NAMED_PAIRS])}{more}의 병용에 대한 자료가 없어, "
         "아래 내용은 각 성분 자료와 일반적인 참고 정보입니다."
     )
+
+
+def _uncompared_note(question: str, entities: list[Any], parsed_query: ParsedSupplementQuery) -> str | None:
+    """"크레아틴 vs 마그네슘 뭐가 나아요": the documents describe each ingredient on its own and rank nothing.
+
+    Said only for documented ingredients of which no curated document about one names the other, from either side: a
+    profile that sets two forms or two ingredients against each other is left to speak for itself.
+    """
+    if len(entities) < 2 or not _COMPARISON_RE.search(_collapsed(question)):
+        return None
+    sides: dict[frozenset[str], set[str]] = {}
+    for entity in entities:
+        canonical = entity.canonical.lower()
+        for other in _uncovered_partners(entity, parsed_query):
+            if other.type == EntityType.SUPPLEMENT_INGREDIENT and any(other.canonical == e.canonical for e in entities):
+                sides.setdefault(frozenset({canonical, other.canonical.lower()}), set()).add(canonical)
+    open_pairs = {name for pair, seen in sides.items() if seen == set(pair) for name in pair}
+    compared = [entity for entity in entities if entity.canonical.lower() in open_pairs]
+    if len(compared) < 2:
+        return None
+    return f"확보된 근거 문서에는 {_labels(compared)}의 비교에 대한 자료가 없어, 어느 쪽이 더 나은지는 판단하지 않습니다."
 
 
 def _uncovered_partners(entity: Any, parsed_query: ParsedSupplementQuery) -> list[Any]:
@@ -2146,6 +2247,12 @@ def _coverage_notes(question: str, parsed_query: ParsedSupplementQuery, docs: li
     notes = _undocumented_notes(question, [e for e in entities if e not in documented], parsed_query, docs)
 
     if not describes_urgent_symptom(question):
+        if re.search(r"(?:같은|동일한?)\s*(?:건|거|것|성분|원료)|(?:같|동일)나요|\bthe same\b", question, re.I):
+            for entity in documented:
+                names = [use for use in _documented_uses(entity, docs) if "원료명" in use]
+                if names:
+                    notes.append(f"{_entity_label(entity.canonical)} 문서의 용도 표기는 ‘{names[0]}’입니다. "
+                                 "이 표기만으로 두 원료의 조성과 함량이 같은지 확인할 수 없습니다.")
         if _asks_medication_change(question, parsed_query):
             notes.append("확보된 근거 문서만으로는 약을 대체하거나 복용을 중단해도 되는지 확인할 수 없습니다. "
                          "임의로 약을 중단하거나 바꾸지 마세요. 처방한 의료진과 상담하세요.")
@@ -2179,6 +2286,10 @@ def _coverage_notes(question: str, parsed_query: ParsedSupplementQuery, docs: li
                 notes.append(f"확보된 근거 문서에는 {label}의 {_condition_label(context, [first])} 관련 안전성 자료가 없습니다.")
             notes.append("복용 전 반드시 의사 또는 약사와 상담하세요.")
         notes.extend(_uncovered_context_notes(documented[1:], contexts))
+        # a question on taking them together has its own lead above; this one is about which to choose
+        uncompared = _uncompared_note(question, documented, parsed_query)
+        if uncompared:
+            notes.append(uncompared)
 
     def lacking_any(words: list[str]) -> list[Any]:
         """The ingredients a sentence with these words is about, as far as no document about them has one."""
