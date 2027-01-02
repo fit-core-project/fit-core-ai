@@ -1800,8 +1800,9 @@ def _josa(word: str, with_final: str, without_final: str) -> str:
 
 # Outcome predicates ("주름 펴져요", "톤이 밝아지나요", "코로나 안 걸린다던데"): a claimed health
 # result, whatever the verb. Used only when the question is not a timing / pairing question.
+_HAIR_GROWTH = re.compile(r"(?:머리(?:카락|칼)?|모발)[이가을를은는]?\s*(?:다시\s*)?(?:나[요나]|자라|자란|돋)")
 _OUTCOME_RE = re.compile(
-    r"(?:머리(?:카락)?|모발)[이가]?\s*(?:다시\s*)?(?:나[요나]|자라)|(?:피로|숙취)[가를]?\s*(?:싹\s*)?(?:풀리|없애|안\s*생)"
+    _HAIR_GROWTH.pattern + r"|(?:피로|숙취)[가를]?\s*(?:싹\s*)?(?:풀리|없애|안\s*생)"
     r"|(?:수치|농도|면역력)[를을]?\s*(?:올려|높여|낮춰|떨어뜨려)|(?:살|체중)[이가]?\s*빠[진질짐]|잔병치레\s*안"
     r"|"
     r"(?:아|어|여|펴|커|빠|꺼|쳐|켜|낮아|높아|밝아|좋아|나아|없어|줄어|늘어)\s*(?:지|져)"
@@ -1847,6 +1848,13 @@ _CHANGE_BACKGROUND = _asked(
     r"|[^?!.。\n]{0,20}(?:처방[을]? 받(?:았|은 (?:후|뒤|다음))|먹는 (?:게|건|것이) 아[니닌닙])"
 )
 _STOP_DENIAL = _asked(r"(?:생각|의도)[은는이가]? 없|(?:게|건|것이) 아[니닌닙]")
+# A later question can refer back to the medicine without naming it a second time.
+# Require a new time cue or intake clause, not a new object ("마그네슘을 끊어도").
+_RENEWED_STOP = _asked(
+    r"(?:먹고 (?:나니|나서|부터)|먹으면|복용 (?:후|하면)|섭취 (?:후|하면)|없었는데|없는데) "
+    r"(?:(?:지금|이제|오늘부터)(?:은|는)? )?"
+    r"(?:(?:끊어|중단해|안 먹어)도 (?:되|될|돼|괜찮)|(?:끊을|중단할) 수 있)"
+)
 
 
 def _asks_medication_change(question: str, parsed_query: ParsedSupplementQuery) -> bool:
@@ -1859,8 +1867,10 @@ def _asks_medication_change(question: str, parsed_query: ParsedSupplementQuery) 
     for end in ends:
         tail = re.sub(r"^ ?[을를은는도]? ?", "", text[end:])
         stop = _STOP_DRUG.match(tail)
-        if stop and not _STOP_DENIAL.match(tail[stop.end():].lstrip()):
-            return True
+        if stop:
+            following = tail[stop.end():].lstrip()
+            if not _STOP_DENIAL.match(following) or _RENEWED_STOP.search(following):
+                return True
         change = _REPLACE_DRUG.match(tail)
         if change and not _CHANGE_BACKGROUND.match(tail[change.end():].lstrip()):
             return True
@@ -1924,7 +1934,7 @@ def _apply_efficacy_policy(answer: str, question: str, parsed_query: ParsedSuppl
     stripped = re.sub(r"효과\s*(?:가|이|는)?\s*(?:없어지|없어져|떨어지|떨어져|줄어)", "효과", question or "")
     hits = [n for n in _EFFICACY_NEEDLES if n in stripped]
     # an outcome predicate alone counts as generic: pairing questions say "흡수가 떨어지나요"
-    generic_only = all(n in _GENERIC_EFFICACY_NEEDLES for n in hits)
+    generic_only = not _HAIR_GROWTH.search(stripped) and all(n in _GENERIC_EFFICACY_NEEDLES for n in hits)
     if generic_only and not _CERTAINTY_RE.search(question) and set(parsed_query.intents) & {
         IntentType.TIMING, IntentType.SUPPLEMENT_INTERACTION,
         IntentType.DRUG_INTERACTION, IntentType.FOOD_COMPOUND_INTERACTION,
@@ -2302,7 +2312,15 @@ def _coverage_notes(question: str, parsed_query: ParsedSupplementQuery, docs: li
         asked_topics = [word for word in topic_words if word in (question or "")]
         if asked_topics and (lacking := lacking_any(asked_topics)):
             notes.append(f"확보된 근거 문서에는 {_labels(lacking)}의 {topic_label}에 대한 자료가 없어, 아래 내용은 일반적인 참고 정보입니다.")
-    asked_symptoms = [word for word in _SYMPTOM_WORDS if word in (question or "")]
+    # A reason to consider a supplement is not a symptom after taking it.
+    # Only strip the opening premise; a later symptom still needs its own note.
+    symptom_question = question or ""
+    if _is_efficacy_question(symptom_question) and not re.search(r"중단|끊|부작용|먹고\s*나|복용\s*후", symptom_question):
+        symptom_question = re.sub(
+            r"^\s*(?:저는\s*)?(?:탈모|여드름)\s*(?:때문에|고민으로|예방을?\s*위해)",
+            "", symptom_question,
+        )
+    asked_symptoms = [word for word in _SYMPTOM_WORDS if word in symptom_question]
     if asked_symptoms and (lacking := lacking_any(asked_symptoms)):
         notes.append(
             f"확보된 근거 문서에서는 {_labels(lacking)} 복용 후 이런 증상에 대한 자료를 확인할 수 없습니다. "

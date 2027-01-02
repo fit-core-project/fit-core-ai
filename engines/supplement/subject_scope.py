@@ -1,4 +1,4 @@
-"""Leave out the supplements a question names only to say that it is not about them.
+"""Leave out explicit supplement asides and standalone present medication non-use before timing questions.
 
 "밀크씨슬은 물어보는 거 아니에요. 마그네슘은 언제 먹나요?" asks about magnesium alone. Only a clause worded entirely in
 the ways listed here is removed. A reason, a condition or a medicine inside it is not listed, so "아연은 속이 쓰려서
@@ -215,10 +215,46 @@ def _has_subject(text: str) -> bool:
     )
 
 
+_MEDICINE = "|".join(sorted({
+    re.escape(alias) for entry in ALIAS_REGISTRY if entry.entity_type == EntityType.DRUG_OR_DRUG_CLASS
+    for alias in entry.aliases if len(alias) > 1
+}, key=len, reverse=True))
+_NON_USE = re.compile(
+    rf"^\s*(?:저는\s*|제가\s*)?(?:(?:현재|지금)[은는]?\s*)?(?:{_MEDICINE})[은는을를]?\s*"
+    r"(?:안\s*먹|(?:먹|복용하)지(?:는)?\s*않)(?:어요|아요|습니다|는데요?|고\s*있(?:어요|습니다))"
+    r"(?:[.,。]\s*|\s+)", re.I,
+)
+_DRUG_FOLLOWUP = re.compile(
+    r"다시|중단|끊|처방|바꾸|대신|시작|재개|예정|약|같이|함께|병용|상호작용|출혈|부작용|증상"
+)
+
+
+def _separate_non_use(question: str) -> str:
+    """Only an independent timing question may drop an explicit present non-use preface.
+
+    A condition, another drug, stopped treatment or an ambiguous follow-up must stay visible.
+    """
+    match = _NON_USE.match(question)
+    if not match:
+        return question
+    rest = question[match.end():]
+    if not re.match(_NAME, rest, re.I) or _DRUG_FOLLOWUP.search(rest):
+        return question
+    parsed = parse_supplement_query(rest)
+    timing = parsed.intents == (IntentType.TIMING,)
+    spacing = (len(parsed.entities) >= 2 and "간격" in rest
+               and set(parsed.intents) <= {IntentType.UNKNOWN, IntentType.TIMING, IntentType.SUPPLEMENT_INTERACTION})
+    if ((timing or spacing) and parsed.entities
+            and all(e.type == EntityType.SUPPLEMENT_INGREDIENT for e in parsed.entities)):
+        return rest
+    return question
+
+
 def scoped_question(question: str) -> str:
     """Remove explicit asides. An empty result means there is no remaining subject to rank."""
     if not question:
         return question
+    question = _separate_non_use(question)
     spans = list(_EXCLUDED.finditer(question))
     # A clause that stays names its supplement again, which the others are then checked against.
     while spans:
