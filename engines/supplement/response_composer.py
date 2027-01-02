@@ -1545,7 +1545,7 @@ _PURPOSE_RE = _asked("|".join((
     r"|\bwhy (?:do|should|would) (?:i|we|you|people) (?:take|need)\b",
 )))
 _CATEGORY_RE = _asked(
-    r"의 일종|(?:어떤|무슨) (?:종류의? )?(?:영양소|지방|아미노산|비타민|미네랄)(?:인|이야|이에요|인지)"
+    r"의 일종|(?:어떤|무슨) (?:종류의? )?(?:영양소|지방|아미노산|비타민|미네랄)(?:인|이야|이에요|예요)"
     r"|(?:으로 분류|에 속하|에 속해)"
 )
 _WHY_CARE_RE = _asked("|".join((
@@ -1774,18 +1774,51 @@ _OUTCOME_RE = re.compile(
 
 
 _CERTAINTY_RE = _asked(
-    r"(?:효과|효능|도움)[가이는을를도]? (?:확실|입증|보장|증명)"
+    r"(?:효과|효능|도움)[가이는을를도]? (?:(?:정말로?|진짜로?|실제로|과학적으로|임상적으로|충분히|확실히) ){0,2}"
+    r"(?:확실|입증|보장|증명)"
     r"|(?:무조건|반드시|확실히|입증된|보장된) (?:효과|효능|도움)"
+)
+_CERTAINTY_BACKGROUND = _asked(
+    r"확실했(?:어요|습니다|는데)|(?:확실한지|입증됐는지|증명됐는지) (?:묻는|궁금한) (?:게|것이) 아니"
 )
 _EFFICACY_RE = re.compile("|".join([*map(re.escape, _EFFICACY_NEEDLES), _OUTCOME_RE.pattern, _CERTAINTY_RE.pattern]))
 # "치료 중" only describes the user's situation. A proposed treatment or
 # substitution needs its own limit, even beside a legitimate question on uses.
 _THERAPEUTIC_USE = _asked(
     r"치료(?:에|에도|용으로|제로|제로도| 목적으로) (?:쓰|사용|먹|복용|대신|쓸)"
-    r"|(?:치료제|수면제|진통제|항생제|의약품|약물|약)[을를]? (?:대체|대신|대용)"
-    r"(?![^?!.。]{0,20}처방[을]? 받[았은])"
     r"|고칠 수 있|낫게 (?:하|해|만들)"
 )
+_MEDICATION = _asked(r"치료제|수면제|진통제|항생제|의약품|약물|약")
+_STOP_DRUG = _asked(
+    r"(?:복용[을은도]? )?(?:(?:이제|그냥|아예|바로|잠깐) )?"
+    r"(?:끊(?:어|으|고|을|는|자)|중단(?:해|하[고면]|할|하는)|그만 먹|안 먹어도)"
+)
+_REPLACE_DRUG = _asked(r"대체|대신|대용")
+_CHANGE_BACKGROUND = _asked(
+    r"(?:이? 아[니닌닙]|하?지 않|할 (?:생각|의도)[은는이가]? 없)"
+    r"|[^?!.。\n]{0,20}(?:처방[을]? 받(?:았|은 (?:후|뒤|다음))|먹는 (?:게|건|것이) 아[니닌닙])"
+)
+_STOP_DENIAL = _asked(r"(?:생각|의도)[은는이가]? 없|(?:게|건|것이) 아[니닌닙]")
+
+
+def _asks_medication_change(question: str, parsed_query: ParsedSupplementQuery) -> bool:
+    """Check each drug separately. A past prescription cannot cancel a later stop request."""
+    text = _collapsed(question)
+    ends = {m.end() for m in _MEDICATION.finditer(text)}
+    for entity in parsed_query.entities:
+        if entity.type == EntityType.DRUG_OR_DRUG_CLASS and entity.text:
+            ends.update(m.end() for m in re.finditer(_name_re(entity.text.lower()), text))
+    for end in ends:
+        tail = re.sub(r"^ ?[을를은는도]? ?", "", text[end:])
+        stop = _STOP_DRUG.match(tail)
+        if stop and not _STOP_DENIAL.match(tail[stop.end():].lstrip()):
+            return True
+        change = _REPLACE_DRUG.match(tail)
+        if change and not _CHANGE_BACKGROUND.match(tail[change.end():].lstrip()):
+            return True
+    return False
+
+
 # "신장에 안 좋다고 하던데", "더 안 좋아지나요": a harm is not an effect the documents would have to confirm
 _HARM_RE = re.compile(
     r"안\s?좋[가-힣]*|나[빠쁘쁜][가-힣]*|악화[가-힣]*|위험해[가-힣]*|기능[이도은]?\s?(?:많이\s?)?떨어[가-힣]*|어지[러럽럼][가-힣]*"
@@ -1818,6 +1851,7 @@ def _claim_words(question: str, entity_texts: set[str]) -> list[str]:
 
 def _apply_efficacy_policy(answer: str, question: str, parsed_query: ParsedSupplementQuery, docs: list[Any]) -> str:
     question = _BETTER_TIME_RE.sub(" ", _HARM_RE.sub(" ", question or ""))
+    question = _CERTAINTY_BACKGROUND.sub(" ", question)
     if not answer or not _is_efficacy_question(question):
         return answer
     # "공복에 먹어도 효과 있어요?", "커피랑 먹으면 효과 없어지나요?": timing / pairing questions that
@@ -2112,7 +2146,10 @@ def _coverage_notes(question: str, parsed_query: ParsedSupplementQuery, docs: li
     notes = _undocumented_notes(question, [e for e in entities if e not in documented], parsed_query, docs)
 
     if not describes_urgent_symptom(question):
-        if _THERAPEUTIC_USE.search(question):
+        if _asks_medication_change(question, parsed_query):
+            notes.append("확보된 근거 문서만으로는 약을 대체하거나 복용을 중단해도 되는지 확인할 수 없습니다. "
+                         "임의로 약을 중단하거나 바꾸지 마세요. 처방한 의료진과 상담하세요.")
+        elif _THERAPEUTIC_USE.search(question):
             notes.append("확보된 근거 문서의 일반 용도만으로는 치료 효과나 약을 대체할 수 있는지 확인할 수 없습니다.")
         explained, others = _asked_about(question, parsed_query, _PURPOSE_RE)
         names = [_entity_label(entity.canonical) for entity in explained if entity in documented and not _documented_uses(entity, docs)]
