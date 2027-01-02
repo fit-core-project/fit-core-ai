@@ -38,6 +38,17 @@ def plan(template, *calls):
 ONE = plan("DIRECT", ("AGENDA", "NEXT_WEEK_MON"))
 
 
+def test_planner_distinguishes_period_totals_from_the_current_pt_ledger():
+    payload = coach_plan_v3.build_request(MODEL, coach_plan_v3.parse_request({
+        **BODY, "terms": ["이번달", "피티", "출석", "횟수"],
+    }), 128)
+    rules = payload["instructions"]
+    assert "기간 내 완료" in rules and "누적 완료" in rules
+    assert "등록 총량" in rules and "PT_BALANCE" in rules
+    assert "두 도구" in rules
+    assert payload["store"] is False
+
+
 def answers(world, *output, **changes):  # noqa: F811
     world.provider.answer = lambda: httpx.Response(200, json=result(*output, **changes))
 
