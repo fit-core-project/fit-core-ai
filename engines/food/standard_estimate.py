@@ -106,6 +106,21 @@ class StandardTable:
         return table
 
 
+    def measured_ingredient(self, name: str, grams: float) -> dict | None:
+        """Use a single literal ingredient in the verified catalog, never a variant or a dish."""
+        if not self._verified or not grams or grams <= 0:
+            return None
+        rows = self._names.named.get(_name_key(name), ())
+        if len(rows) != 1:
+            return None
+        meta = rows[0].metadata
+        if (meta.get("data_type") != "원재료성 식품" or _literal(meta["name"]) != _literal(name)
+                or meta.get("basis_unit") != "g" or not _is_complete_and_possible(meta)):
+            return None
+        factor = grams / meta["basis_value"]
+        return {key: round(meta[field] * factor, 1) for key, field in (
+            ("protein_g", "protein_g"), ("carbs_g", "carb_g"), ("fat_g", "fat_g"), ("kcal", "kcal"))}
+
     def estimate(self, food_name: str | None, amount, unit: str | None, *, model_estimate: dict | None = None) -> Optional[StandardEstimate]:
         """The published values for a weight or volume of a dish called exactly `food_name`. None when the measure is
         not one, or no single checked row describes the named dish in the stated unit.

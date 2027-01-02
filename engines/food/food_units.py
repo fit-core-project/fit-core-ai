@@ -638,7 +638,7 @@ _SPOON_UNITS = {"큰술", "큰 술", "작은술", "작은 술", "티스푼", "�
 # Words after a unit that are still about the same amount ("1키로 둘이서 나눠", "1큰술 반"). Any other word may
 # be the food the amount belongs to ("치킨에 500cc 맥주") or say it was no food ("5키로 뛰고 닭가슴살").
 _SAME_AMOUNT_WORDS = (
-    "정도", "쯤", "먹", "마[시셨신심]", "아니", "말고", "넣", "구워", "사서", "시켜", "반(?![가-힣])",
+    "정도", "쯤", "먹", "마[시셨신심]", "아니", "말고", "넣", "구워", "사서", "시켜", "곁들[여였인임]", "반(?![가-힣])",
     "[아앗엇어](?![가-힣])", "정정",  # "1큰술 아 아니다 2큰술"
     "중(?:에서?)?(?![가-힣])",  # "1kg 중에 300g 남겼어"
     # at most one more word, unless it says they ate it: "5키로 혼자 뛰고 닭가슴살", but "1kg 둘이서 먹었는데 …"
